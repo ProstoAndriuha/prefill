@@ -9,6 +9,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
+use chrono::{DateTime, Utc};
 use prefill_account::Error as AccountError;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
@@ -26,7 +27,10 @@ pub const MAX_SHARE_BYTES: usize = 40 * 1024 * 1024;
 const MIN_SHARE_BYTES: usize = 40;
 
 fn valid_token(token: &str) -> bool {
-    (16..=96).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    (16..=96).contains(&token.len())
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn valid_sealed_key(value: &str) -> bool {
@@ -40,6 +44,9 @@ pub struct CreateRequest {
     public: bool,
     owner_key: String,
     ciphertext: String,
+    // Millis since epoch
+    // None: Indefinite
+    expires_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +55,7 @@ pub struct UpdateRequest {
     owner_key: Option<String>,
     token: Option<String>,
     ciphertext: Option<String>,
+    expires_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -73,6 +81,7 @@ pub struct ShareOut {
     owner_key: String,
     updated_at: i64,
     grants: Vec<GrantOut>,
+    expires_at: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -83,6 +92,7 @@ struct ShareRow {
     public: bool,
     owner_key: String,
     updated_at: i64,
+    expires_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -92,6 +102,7 @@ pub struct ShareSummary {
     token: String,
     public: bool,
     updated_at: i64,
+    expires_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -108,7 +119,14 @@ async fn grants_for(db: &PgPool, share_id: Uuid) -> Result<Vec<GrantOut>, ApiErr
     .fetch_all(db)
     .await
     .map_err(auth::db_error)?;
-    Ok(rows.into_iter().map(|r| GrantOut { user_id: r.user_id, email: r.email, created_at: r.created_at }).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| GrantOut {
+            user_id: r.user_id,
+            email: r.email,
+            created_at: r.created_at,
+        })
+        .collect())
 }
 
 fn into_out(row: ShareRow, grants: Vec<GrantOut>) -> ShareOut {
@@ -119,6 +137,7 @@ fn into_out(row: ShareRow, grants: Vec<GrantOut>) -> ShareOut {
         public: row.public,
         owner_key: row.owner_key,
         updated_at: row.updated_at,
+        expires_at: row.expires_at,
         grants,
     }
 }
@@ -135,35 +154,52 @@ pub async fn create(
     }
     let ciphertext = b64_decode(&req.ciphertext, MIN_SHARE_BYTES..=MAX_SHARE_BYTES)
         .ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_share"))?;
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM records WHERE user_id = $1 AND id = $2 AND NOT deleted)")
-        .bind(me.id)
-        .bind(req.item_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(auth::db_error)?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM records WHERE user_id = $1 AND id = $2 AND NOT deleted)",
+    )
+    .bind(me.id)
+    .bind(req.item_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(auth::db_error)?;
     if !exists {
         return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
     }
 
+    // Validation of expires_at if exists
+    let expires_at = req
+        .expires_at
+        .map(|ms| {
+            if ms <= 0 {
+                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_share"));
+            }
+            let secs = ms / 1000;
+            DateTime::<Utc>::from_timestamp(secs, 0)
+                .ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_expiry_date"))
+        })
+        .transpose()?;
+
     let new_size = ciphertext.len() as i64;
     let mut tx = state.db.begin().await.map_err(auth::db_error)?;
     crate::members::lock(&mut tx, me.id).await?;
-    let already: Option<Uuid> = sqlx::query_scalar("SELECT id FROM shares WHERE owner_id = $1 AND item_id = $2")
-        .bind(me.id)
-        .bind(req.item_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(auth::db_error)?;
+    let already: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM shares WHERE owner_id = $1 AND item_id = $2")
+            .bind(me.id)
+            .bind(req.item_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(auth::db_error)?;
     if already.is_some() {
         return Err(ApiError(StatusCode::CONFLICT, "share_exists"));
     }
     let reserved = crate::members::reserve(&state, me.id, new_size).await?;
     let inserted = async {
         let row: ShareRow = sqlx::query_as(
-            "INSERT INTO shares (token, owner_id, item_id, public, owner_key, ciphertext)
-             VALUES ($1, $2, $3, $4, $5, $6)
+            "INSERT INTO shares (token, owner_id, item_id, public, owner_key, ciphertext, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              RETURNING id, item_id, token, public, owner_key,
-                       (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at",
+                       (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
+                       (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at",
         )
         .bind(&req.token)
         .bind(me.id)
@@ -171,6 +207,7 @@ pub async fn create(
         .bind(req.public)
         .bind(&req.owner_key)
         .bind(&ciphertext)
+        .bind(expires_at)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -202,7 +239,10 @@ pub async fn update(
     let me = auth::me(&state, &headers).await?;
     check_can_write(&state, &me)?;
     let new_cipher = match req.ciphertext.as_deref() {
-        Some(c) => Some(b64_decode(c, MIN_SHARE_BYTES..=MAX_SHARE_BYTES).ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_share"))?),
+        Some(c) => Some(
+            b64_decode(c, MIN_SHARE_BYTES..=MAX_SHARE_BYTES)
+                .ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_share"))?,
+        ),
         None => None,
     };
     if let Some(key) = req.owner_key.as_deref() {
@@ -219,17 +259,31 @@ pub async fn update(
             return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_share"));
         }
     }
+
+    // Validate expires_at if provided
+    let next_expires_at = req
+        .expires_at
+        .map(|ms| {
+            if ms <= 0 {
+                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_share"));
+            }
+            let secs = ms / 1000;
+            DateTime::<Utc>::from_timestamp(secs, 0)
+                .ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_expiry_date"))
+        })
+        .transpose()?;
+
     let mut tx = state.db.begin().await.map_err(auth::db_error)?;
     crate::members::lock(&mut tx, me.id).await?;
-    let old: Option<(i64, String, bool, String)> = sqlx::query_as(
-        "SELECT octet_length(ciphertext)::BIGINT, owner_key, public, token FROM shares WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+    let old: Option<(i64, String, bool, String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT octet_length(ciphertext)::BIGINT, owner_key, public, token, expires_at FROM shares WHERE id = $1 AND owner_id = $2 FOR UPDATE",
     )
     .bind(id)
     .bind(me.id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(auth::db_error)?;
-    let Some((old_size, old_key, old_public, old_token)) = old else {
+    let Some((old_size, old_key, old_public, old_token, _old_expires_at)) = old else {
         return Err(ApiError(StatusCode::NOT_FOUND, "share_not_found"));
     };
     let next_size = new_cipher.as_ref().map_or(old_size, |c| c.len() as i64);
@@ -241,10 +295,13 @@ pub async fn update(
     let updated = async {
         let row: ShareRow = sqlx::query_as(
             "UPDATE shares SET public = $3, owner_key = $4, token = $5,
-                               ciphertext = COALESCE($6, ciphertext), updated_at = now()
+                               ciphertext = COALESCE($6, ciphertext), 
+                               expires_at = COALESCE($7, expires_at),
+                               updated_at = now()
              WHERE id = $1 AND owner_id = $2
              RETURNING id, item_id, token, public, owner_key,
-                       (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at",
+                       (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
+                       (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at",
         )
         .bind(id)
         .bind(me.id)
@@ -252,6 +309,7 @@ pub async fn update(
         .bind(next_key)
         .bind(next_token)
         .bind(new_cipher.as_deref())
+        .bind(next_expires_at)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -308,7 +366,8 @@ pub async fn item_share(
     let me = auth::me(&state, &headers).await?;
     let row: ShareRow = sqlx::query_as(
         "SELECT id, item_id, token, public, owner_key,
-                (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at
+                (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
+                (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at
          FROM shares WHERE owner_id = $1 AND item_id = $2",
     )
     .bind(me.id)
@@ -326,8 +385,9 @@ pub async fn list(
     headers: HeaderMap,
 ) -> Result<Json<ListOut>, ApiError> {
     let me = auth::me(&state, &headers).await?;
-    let rows: Vec<(Uuid, Uuid, String, bool, i64)> = sqlx::query_as(
-        "SELECT id, item_id, token, public, (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at
+    let rows: Vec<(Uuid, Uuid, String, bool, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT id, item_id, token, public, (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
+                (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at
          FROM shares WHERE owner_id = $1 ORDER BY created_at",
     )
     .bind(me.id)
@@ -336,7 +396,16 @@ pub async fn list(
     .map_err(auth::db_error)?;
     let shares = rows
         .into_iter()
-        .map(|(id, item_id, token, public, updated_at)| ShareSummary { id, item_id, token, public, updated_at })
+        .map(
+            |(id, item_id, token, public, updated_at, expires_at)| ShareSummary {
+                id,
+                item_id,
+                token,
+                public,
+                updated_at,
+                expires_at,
+            },
+        )
         .collect();
     Ok(Json(ListOut { shares }))
 }
@@ -358,16 +427,18 @@ pub async fn add_grant(
     if user_id == me.id {
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_grant"));
     }
-    let email = normalize_email(&req.email).ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_grant"))?;
+    let email =
+        normalize_email(&req.email).ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_grant"))?;
     if !valid_sealed_key(&req.wrapped_key) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_grant"));
     }
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM shares WHERE id = $1 AND owner_id = $2)")
-        .bind(id)
-        .bind(me.id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(auth::db_error)?;
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM shares WHERE id = $1 AND owner_id = $2)")
+            .bind(id)
+            .bind(me.id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(auth::db_error)?;
     if !exists {
         return Err(ApiError(StatusCode::NOT_FOUND, "share_not_found"));
     }
@@ -383,7 +454,11 @@ pub async fn add_grant(
     .fetch_one(&state.db)
     .await
     .map_err(auth::db_error)?;
-    Ok(Json(GrantOut { user_id, email, created_at }))
+    Ok(Json(GrantOut {
+        user_id,
+        email,
+        created_at,
+    }))
 }
 
 pub async fn remove_grant(
@@ -422,16 +497,24 @@ pub async fn shared(
     headers: HeaderMap,
     Path(token): Path<String>,
 ) -> Result<Json<SharedOut>, ApiError> {
-    let row: Option<(Uuid, Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT id, owner_id, item_id, public FROM shares WHERE token = $1",
+    let row: Option<(Uuid, Uuid, Uuid, bool, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, owner_id, item_id, public, expires_at FROM shares WHERE token = $1",
     )
     .bind(&token)
     .fetch_optional(&state.db)
     .await
     .map_err(auth::db_error)?;
-    let Some((id, owner_id, item_id, public)) = row else {
+    let Some((id, owner_id, item_id, public, expires_at)) = row else {
         return Err(ApiError(StatusCode::NOT_FOUND, "share_not_found"));
     };
+
+    // Check if share has expired
+    if let Some(expiry) = expires_at {
+        if expiry < Utc::now() {
+            return Err(ApiError(StatusCode::NOT_FOUND, "share_not_found"));
+        }
+    }
+
     if public {
         let ciphertext: Vec<u8> = sqlx::query_scalar("SELECT ciphertext FROM shares WHERE id = $1")
             .bind(id)
@@ -448,7 +531,9 @@ pub async fn shared(
     }
     let session = match state.accounts.session(&headers).await {
         Ok(s) => s,
-        Err(AccountError::Unauthorized) => return Err(ApiError(StatusCode::UNAUTHORIZED, "sign_in_required")),
+        Err(AccountError::Unauthorized) => {
+            return Err(ApiError(StatusCode::UNAUTHORIZED, "sign_in_required"))
+        }
         Err(e) => return Err(ApiError(e.status(), e.code())),
     };
     if session.id == owner_id {
@@ -460,12 +545,14 @@ pub async fn shared(
             item_id: Some(item_id),
         }));
     }
-    let wrapped: Option<String> = sqlx::query_scalar("SELECT wrapped_key FROM share_grants WHERE share_id = $1 AND user_id = $2")
-        .bind(id)
-        .bind(session.id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(auth::db_error)?;
+    let wrapped: Option<String> = sqlx::query_scalar(
+        "SELECT wrapped_key FROM share_grants WHERE share_id = $1 AND user_id = $2",
+    )
+    .bind(id)
+    .bind(session.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(auth::db_error)?;
     let Some(wrapped_key) = wrapped else {
         return Err(ApiError(StatusCode::FORBIDDEN, "not_shared"));
     };
