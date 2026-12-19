@@ -54,6 +54,8 @@ const inPlace = (t: Entry<Task>, recent: ReadonlySet<string>, day?: string, show
 
 export type TodayView = {
   overdue: Entry<Task>[];
+  /** The overdue tasks eligible for rescheduling, regardless of completion visibility. */
+  openOverdue: Entry<Task>[];
   due: Entry<Task>[];
   /** Finished today and no longer shown in place. */
   doneEarlier: Entry<Task>[];
@@ -84,7 +86,8 @@ export function today(tasks: Entry<Task>[], day: string, recent: ReadonlySet<str
   overdue.sort((a, b) => (a.data.due! < b.data.due! ? -1 : a.data.due! > b.data.due! ? 1 : byOrder(a, b)));
   due.sort(byTimeThenOrder);
   doneEarlier.sort((a, b) => b.data.done! - a.data.done!);
-  return { overdue, due, doneEarlier, total, finished };
+  const openOverdue = overdue.filter((t) => t.data.done === null);
+  return { overdue, openOverdue, due, doneEarlier, total, finished };
 }
 
 /** Tasks with a time come first, earliest first; the rest keep their manual order. */

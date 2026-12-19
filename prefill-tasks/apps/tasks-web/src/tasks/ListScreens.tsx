@@ -135,7 +135,7 @@ export function TodayScreen({
   const [doneOpen, setDoneOpen] = useState(false);
   // Rows kept in place by the "Show completed" setting (or the Undo window) stay in these lists,
   // so the tick animation plays and the completed task does not vanish under the pointer.
-  const openOverdue = v.overdue.filter((t) => t.data.done === null);
+  const { openOverdue } = v;
   const openDue = v.due.filter((t) => t.data.done === null);
   const doneOverdue = v.overdue.length - openOverdue.length;
   const doneDue = v.due.length - openDue.length;

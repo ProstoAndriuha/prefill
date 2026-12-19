@@ -441,7 +441,7 @@ export function TasksApp({
           day={day}
           onAdd={openQuick}
           onUpcoming={() => go({ kind: "upcoming" })}
-          onMoveAll={() => todayView.overdue.forEach((t) => store.editTask(t.id, { due: day }))}
+          onMoveAll={() => todayView.openOverdue.forEach((t) => store.editTask(t.id, { due: day }))}
           onPlan={() => setPlanning(true)}
           dayHours={prefs.dayHours ?? 8}
         />
