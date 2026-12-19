@@ -236,6 +236,37 @@ export function sectionOf(t: Task, sections: Section[]): string | null {
   return t.section && sections.some((s) => s.id === t.section) ? t.section : sections[0].id;
 }
 
+/**
+ * Fit a source list's sections onto the destination's when an import reuses it. An id the
+ * destination already has is kept; otherwise a section is matched by name only when that name is
+ * unambiguous on both sides. Anything else gets a new section of its own, so an imported task can
+ * never be moved into the destination's first column by accident.
+ */
+export function adoptSections(source: Section[], destination: Section[], newId: () => string = () => crypto.randomUUID()): { sections: Section[]; map: Map<string, string> } {
+  const key = (s: Section) => s.name.trim().toLowerCase();
+  const byId = new Set(destination.map((s) => s.id));
+  const destNames = new Map<string, number>();
+  const sourceNames = new Map<string, number>();
+  for (const s of destination) destNames.set(key(s), (destNames.get(key(s)) ?? 0) + 1);
+  for (const s of source) sourceNames.set(key(s), (sourceNames.get(key(s)) ?? 0) + 1);
+  const sections = [...destination];
+  const map = new Map<string, string>();
+  for (const s of source) {
+    const name = key(s);
+    const match = destination.find((d) => key(d) === name);
+    if (byId.has(s.id)) {
+      map.set(s.id, s.id);
+    } else if (match && destNames.get(name) === 1 && sourceNames.get(name) === 1) {
+      map.set(s.id, match.id);
+    } else {
+      const id = newId();
+      sections.push({ id, name: s.name });
+      map.set(s.id, id);
+    }
+  }
+  return { sections, map };
+}
+
 /** Open tasks by section, in the sections' order. With no sections, one group holds them all. */
 export function bySection(tasks: Entry<Task>[], sections: Section[]): { section: Section | null; tasks: Entry<Task>[] }[] {
   if (!sections.length) return [{ section: null, tasks }];
