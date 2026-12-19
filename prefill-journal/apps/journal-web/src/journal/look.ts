@@ -152,6 +152,34 @@ export function onThisDay<T extends { data: Pick<Page, "day" | "body"> }>(pages:
   return pages.filter((p) => p.data.day.slice(4) === md && p.data.day.slice(0, 4) < year && p.data.body.trim()).sort((a, b) => (a.data.day < b.data.day ? 1 : -1));
 }
 
+type MemoryDay = Pick<Page, "journal" | "day">;
+type MemoryPage = MemoryDay & Pick<Page, "body" | "prints" | "doodle" | "trashed">;
+
+/** A memory opens a journal day; multiple visible copies of that day are one choice. */
+export function memoryCandidates<T extends { data: MemoryPage }>(pages: readonly T[], today: Date): T[] {
+  const currentDay = localDay(today);
+  const seen = new Set<string>();
+  return pages.filter(({ data: p }) => {
+    if (p.trashed || p.day >= currentDay || !(p.body.trim() || p.prints?.length || p.doodle?.length)) return false;
+    const key = JSON.stringify([p.journal, p.day]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function pickMemory<T extends { data: MemoryDay }>(
+  candidates: readonly T[],
+  previous: MemoryDay | undefined,
+  random = Math.random,
+): T | undefined {
+  const alternatives = previous
+    ? candidates.filter(({ data }) => data.journal !== previous.journal || data.day !== previous.day)
+    : candidates;
+  const choices = alternatives.length ? alternatives : candidates;
+  return choices.length ? choices[Math.floor(random() * choices.length)] : undefined;
+}
+
 /** How many days in a row, ending today or yesterday, have a page. */
 export function currentRun(days: Iterable<string>, today: Date): number {
   const set = new Set(days);

@@ -55,6 +55,7 @@ export function Desk({
   const [undo, setUndo] = useState("");
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("Recent");
+  const [lastSurprise, setLastSurprise] = useState<{ journal: string; day: string }>();
   const previous = useRef<View>({ kind: "home" });
   const details = (id: string) => {
     previous.current = view;
@@ -186,7 +187,10 @@ export function Desk({
   const openedDay = view.kind === "page" ? view.day : undefined;
   const editing = view.kind === "edit" ? store.journals.find((j) => j.id === view.id) : undefined;
   const isToday = !!opened && !!daily && opened.id === daily.id && openedDay === localDay(today);
-  const place: Place = view.kind === "calendar" ? "calendar" : view.kind === "settings" ? "settings" : isToday ? "today" : "page";
+  const place: Place =
+    view.kind === "calendar" || view.kind === "memories" || view.kind === "settings"
+      ? view.kind
+      : isToday ? "today" : "page";
   const home = () => {
     setView({ kind: "home" });
     setShowList(true);
@@ -219,7 +223,18 @@ export function Desk({
       <Calendar key={(view.focus ?? "now") + view.journal} initialJournal={view.journal} store={store} today={today} focus={view.focus} onOpen={openDay} />
     );
   } else if (view.kind === "memories") {
-    main = <Memories store={store} today={today} onOpen={openDay} />;
+    main = (
+      <Memories
+        store={store}
+        today={today}
+        onOpen={openDay}
+        lastSurprise={lastSurprise}
+        onSurprise={(journal, day) => {
+          setLastSurprise({ journal, day });
+          openDay(journal, day);
+        }}
+      />
+    );
   } else if (opened) {
     main = (
       <Editor
@@ -278,6 +293,7 @@ export function Desk({
               activeDay={openedDay}
               onToday={goToday}
               onCalendar={() => show({ kind: "calendar" })}
+              onMemories={() => show({ kind: "memories" })}
               onSearch={search}
               onTrash={() => setAction({ kind: "trash", id: "" })}
               onBrowse={browse}

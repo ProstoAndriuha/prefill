@@ -19,7 +19,7 @@ export function shortDay(day: string, today = new Date()): string {
   return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", ...(d.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) }).replace(",", "");
 }
 
-export type Place = "today" | "calendar" | "settings" | "page";
+export type Place = "today" | "calendar" | "memories" | "settings" | "page";
 
 /**
  * The tree on the left: the places, then each journal with its written days under it, the way
@@ -33,6 +33,7 @@ export function Sidebar({
   activeDay,
   onToday,
   onCalendar,
+  onMemories,
   onSearch,
   onTrash,
   onBrowse,
@@ -50,6 +51,7 @@ export function Sidebar({
   activeDay?: string;
   onToday: () => void;
   onCalendar: () => void;
+  onMemories: () => void;
   onSearch: (filter?: string) => void;
   onTrash: () => void;
   onBrowse: (id: string) => void;
@@ -163,6 +165,9 @@ export function Sidebar({
       <nav aria-label="Journals" className="min-h-0 flex-1 overflow-y-auto px-1 py-1.5">
         <Nav icon="file" label="Today" hint="T" active={place === "today"} onClick={onToday} />
         <Nav icon="grid" label="Calendar" active={place === "calendar"} onClick={onCalendar} />
+        <div className="max-md:hidden">
+          <Nav icon="pin" label="Memories" active={place === "memories"} onClick={onMemories} />
+        </div>
         <Nav icon="search" label="Search" hint={`${modKey} K`} onClick={() => onSearch()} />
 
         <div className="mt-2 grid grid-cols-2 gap-x-1 px-1 text-[13px]">

@@ -146,3 +146,36 @@ test("journal search includes attached filenames and captions and skips removed 
     "Walk Oak leaf.png",
   );
 });
+
+import { memoryCandidates, pickMemory } from "./look.ts";
+
+test("surprise memories include unstarred entries on other days but exclude blank, today, future and trash", () => {
+  const page = (day: string, body: string, journal = "journal-a", trashed?: number) => ({ data: { day, body, journal, trashed } });
+  const old = page("2025-05-19", "A walk");
+  const other = page("2026-12-10", "Yesterday", "journal-b");
+  const candidates = memoryCandidates([
+    old,
+    page("2025-05-19", "Another copy visible on the same day"),
+    page("2025-05-20", " \n "),
+    page("2026-12-11", "Today"),
+    page("2026-12-12", "Future"),
+    page("2025-05-21", "Deleted", "journal-a", 1),
+    other,
+  ], new Date(2026, 11, 11, 23, 59));
+  assert.deepEqual(candidates, [old, other]);
+  assert.equal(pickMemory(candidates, old.data, () => 0), other);
+  assert.equal(pickMemory(candidates, other.data, () => 0), old);
+  assert.equal(pickMemory([other], other.data, () => 0), other);
+  assert.equal(pickMemory([], undefined, () => assert.fail("random called on an empty list")), undefined);
+});
+
+test("a photo or drawing without text is still a surprise memory", () => {
+  const page = { day: "2026-12-01", body: "" };
+  const photo = { data: { ...page, journal: "a", prints: [{ file: "sample-photo", style: "instant" as const, stick: "tape" as const, x: 0, y: 0, tilt: 0 }] } };
+  const doodle = { data: { ...page, journal: "b", doodle: [{ w: 1, pts: [0, 0, 1, 1] }] } };
+  const moodOnly = { data: { ...page, journal: "c", mood: "calm" } };
+  const entries = [photo, moodOnly, doodle];
+  assert.deepEqual(memoryCandidates(entries, new Date(2026, 11, 11)), [photo, doodle]);
+  assert.equal(pickMemory([photo, doodle], undefined, () => 0.99), doodle);
+  assert.deepEqual(entries, [photo, moodOnly, doodle]);
+});
