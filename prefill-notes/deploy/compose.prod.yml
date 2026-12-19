@@ -1,7 +1,7 @@
 # Production stack for prefill.here/notes/ on the prefill VPS.
 #
-# Runs the landing page, the Notes app and the Notes API. All three join the code stack's
-# network (prefill-code-prod_default), where:
+# Runs the landing page, the Notes app and the Notes API. All three join the infrastructure stack's
+# network (prefill-shared), where:
 #   - the shared Caddy routes prefill.here/notes/* to them (prefix stripped)
 #     via the snippet in deploy/shared-caddy.Caddyfile
 #   - the shared Postgres is `postgres`; notes, files and the waitlist live in schema prefill_notes
@@ -102,4 +102,4 @@ services:
 networks:
   shared:
     external: true
-    name: ${SHARED_NETWORK:-prefill-code-prod_default}
+    name: ${SHARED_NETWORK:-prefill-shared}

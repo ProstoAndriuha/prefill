@@ -103,4 +103,4 @@ volumes:
 networks:
   shared:
     external: true
-    name: ${SHARED_NETWORK:-prefill-code-prod_default}
+    name: ${SHARED_NETWORK:-prefill-shared}

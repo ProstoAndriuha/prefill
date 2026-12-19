@@ -134,7 +134,7 @@ and the old `journal.prefill.here` address redirects to the new path. Journal br
 or Postgres of its own:
 
 - `deploy/compose.prod.yml` runs `journal-app` (static files behind a small Caddy with a strict
-  CSP, `deploy/app.Caddyfile`) and `journal-api` on the code stack's network.
+  CSP, `deploy/app.Caddyfile`) and `journal-api` on the infrastructure stack's network.
 - Sign-in, plans and billing are the shared account service, `accounts-api`, on the same network.
 - Import the `prefill_journal` snippet from `deploy/shared-caddy.Caddyfile` inside the
   `prefill.here` site block of the shared Caddyfile: `/journal/*` goes (prefix stripped) to

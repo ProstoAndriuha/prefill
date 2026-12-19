@@ -42,14 +42,14 @@ services:
 networks:
   default:
     external: true
-    name: ${SHARED_NETWORK:-prefill-code-prod_default}
+    name: ${SHARED_NETWORK:-prefill-shared}
 volumes:
   pgdata:
     external: true
-    name: ${PG_VOLUME:-prefill-code-prod_pgdata}
+    name: ${PG_VOLUME:-prefill-infra_pgdata}
   caddy_data:
     external: true
-    name: ${CADDY_DATA_VOLUME:-prefill-code-prod_caddy_data}
+    name: ${CADDY_DATA_VOLUME:-prefill-infra_caddy_data}
   caddy_config:
     external: true
-    name: ${CADDY_CONFIG_VOLUME:-prefill-code-prod_caddy_config}
+    name: ${CADDY_CONFIG_VOLUME:-prefill-infra_caddy_config}

@@ -1,5 +1,5 @@
-# The shared prefill account service on the prefill VPS. It joins the code stack's network
-# (prefill-code-prod_default), where the shared Caddy and the one shared Postgres (`postgres`) are.
+# The shared prefill account service on the prefill VPS. It joins the infrastructure stack's network
+# (prefill-shared), where the shared Caddy and the one shared Postgres (`postgres`) are.
 # Its tables live in schema prefill_accounts.
 #
 # Usage, from /opt/prefill-accounts (.env is described in the README, mode 600):
@@ -30,4 +30,4 @@ services:
 networks:
   shared:
     external: true
-    name: ${SHARED_NETWORK:-prefill-code-prod_default}
+    name: ${SHARED_NETWORK:-prefill-shared}

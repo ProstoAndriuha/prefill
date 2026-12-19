@@ -164,7 +164,7 @@ Tasks is built with `/tasks/` as its base path; the shared Caddy strips that pre
 its own:
 
 - `deploy/compose.prod.yml` runs `tasks-app` (static files behind a small Caddy with a strict
-  CSP, `deploy/app.Caddyfile`) and `tasks-api` on the code stack's network.
+  CSP, `deploy/app.Caddyfile`) and `tasks-api` on the infrastructure stack's network.
 - Import the `prefill_tasks` snippet from `deploy/shared-caddy.Caddyfile` inside the
   `prefill.here` site block of the shared Caddyfile: `/tasks/*` goes (prefix stripped) to
   `tasks-api` for records/files/reminders/push, to `accounts-api` for auth/account/billing, to

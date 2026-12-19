@@ -36,7 +36,7 @@ function readMeta(raw) {
 /** @returns {import('shiki').ShikiTransformer} */
 export function codeFrame() {
   return {
-    name: 'prefill-code-frame',
+    name: 'prefill-learn-code-frame',
     root(root) {
       const pre = root.children.find((n) => n.type === 'element' && n.tagName === 'pre');
       if (!pre || pre.type !== 'element') return;

@@ -2,7 +2,7 @@
 # Back up the Journal schema: one compressed, restorable file per run, old ones pruned.
 #
 #   DATABASE_URL=postgres://… ./deploy/backup.sh [dir]        (pg_dump on this machine)
-#   PG_CONTAINER=prefill-code-postgres-1 ./deploy/backup.sh   (pg_dump inside a Postgres container)
+#   PG_CONTAINER=prefill-infra-postgres-1 ./deploy/backup.sh   (pg_dump inside a Postgres container)
 #
 # The dump holds only ciphertext and account rows, so a leaked backup is no worse than a leaked
 # database, but still keep it private. Run it daily from cron and copy the folder off the machine

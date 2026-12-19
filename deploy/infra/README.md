@@ -1,10 +1,12 @@
 # Shared production infrastructure
 
 The prefill-infra Compose project runs the public Caddy proxy and PostgreSQL 18.
-The suite and operations projects share its external Docker network. The old
-prefix on the network and three volume names is intentional. These are live
-resources. Preserve them across releases and never run two PostgreSQL servers
-against the same data directory.
+The suite and operations projects use the external network `prefill-shared`.
+Set `SHARED_NETWORK=prefill-shared` in the production suite release environment.
+PostgreSQL uses `prefill-infra_pgdata`. Caddy stores certificates and settings
+in `prefill-infra_caddy_data` and `prefill-infra_caddy_config`. Preserve these
+external volumes across releases. Never start two database servers on the
+same data directory.
 
 ## Deployment
 

@@ -259,11 +259,11 @@ Notes brings no Caddy or Postgres of its own:
 
 - `deploy/compose.prod.yml` runs `notes-web` (the old landing-page image, still built but no
   longer routed), `notes-app` (the combined Notes, Drive, Docs and Sheets app under `/notes/`
-  and the sibling paths), `notes-api` and `drive-api` on the code stack's network,
-  `prefill-code-prod_default`. The app container is static files behind a small Caddy; it has
+  and the sibling paths), `notes-api` and `drive-api` on the infrastructure stack's network,
+  `prefill-shared`. The app container is static files behind a small Caddy; it has
   a stricter CSP (`deploy/app.Caddyfile`) that allows WebAssembly for libsodium, Tiptap and
   IronCalc.
-- The shared Caddy (`/opt/prefill-code/Caddyfile`) terminates HTTPS. Import the
+- The shared Caddy (`/opt/prefill-suite/infra/Caddyfile`) terminates HTTPS. Import the
   `prefill_notes` snippet from `deploy/shared-caddy.Caddyfile` inside the `prefill.here` site
   block: `/notes/*`, `/drive/*`, `/docs/*` and `/sheets/*` are routed with the prefix stripped
   to `accounts-api` (auth, account, billing), the product API (`notes-api:8080` for Notes,
@@ -326,9 +326,9 @@ screen shows a short report code a user can send you. Source maps are not upload
 stack traces are minified.
 
 The shared Caddy needs the updated snippet too: copy
-`deploy/shared-caddy.Caddyfile` into `/opt/prefill-code/Caddyfile`, import `prefill_notes` in the `prefill.here` site block and reload it. The notes browser app is built for the `/notes/` base path; `R2` bucket CORS must allow `https://prefill.here`.
+`deploy/shared-caddy.Caddyfile` into `/opt/prefill-suite/infra/Caddyfile`, import `prefill_notes` in the `prefill.here` site block and reload it. The notes browser app is built for the `/notes/` base path; `R2` bucket CORS must allow `https://prefill.here`.
 
-The code stack's nightly backup dumps the whole shared database, so it covers
+The infrastructure stack's nightly backup dumps the whole shared database, so it covers
 the waitlist.
 
 ## License

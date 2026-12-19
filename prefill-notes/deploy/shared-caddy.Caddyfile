@@ -1,6 +1,6 @@
 # Path routing for Notes on the single prefill origin: https://prefill.here/notes/
 #
-# The shared Caddy on the VPS (/opt/prefill-code/Caddyfile) owns one site block for prefill.here.
+# The shared Caddy on the VPS (/opt/prefill-suite/infra/Caddyfile) owns one site block for prefill.here.
 # Define this snippet at the top level of that Caddyfile and import it inside the prefill.here block:
 #   import prefill_notes
 #
