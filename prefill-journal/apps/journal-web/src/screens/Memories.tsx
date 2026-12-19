@@ -1,19 +1,25 @@
-import { firstLine, onThisDay, pageDate } from "../journal/look";
+import { firstLine, memoryCandidates, onThisDay, pageDate, pickMemory } from "../journal/look";
 import type { Journals } from "../journal/store";
 import type { Page } from "../journal/types";
+import { ToolButton } from "../ui";
 import { moodOf, PhotoThumb, photoPrints } from "./MoodBits";
 
-/** A quiet place to rediscover: On this day, starred entries and pages with photos. */
+/** A quiet place to rediscover earlier entries. */
 export function Memories({
   store,
   today,
   onOpen,
+  lastSurprise,
+  onSurprise,
 }: {
   store: Journals;
   today: Date;
   onOpen: (journal: string, day: string) => void;
+  lastSurprise?: Pick<Page, "journal" | "day">;
+  onSurprise: (journal: string, day: string) => void;
 }) {
   const custom = store.settings.customMoods ?? [];
+  const surprise = memoryCandidates(store.pages, today);
   const nameOf = (p: Page) => {
     const j = store.journals.find((x) => x.id === p.journal)?.data;
     return j ? `${j.name || "Untitled"}${j.volume > 1 ? ` ${j.volume}` : ""}` : "";
@@ -56,6 +62,23 @@ export function Memories({
         <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted">Journal · memories</p>
         <h1 className="mt-1 text-[26px] font-semibold tracking-[-0.02em]">Look back</h1>
       </div>
+      <section aria-labelledby="mem-surprise" className="flex flex-col gap-2">
+        <h2 id="mem-surprise" className="font-mono text-[11.5px] uppercase tracking-[0.08em] text-muted">A random memory</h2>
+        {surprise.length ? (
+          <ToolButton
+            type="button"
+            className="self-start"
+            onClick={() => {
+              const page = pickMemory(surprise, lastSurprise);
+              if (page) onSurprise(page.data.journal, page.data.day);
+            }}
+          >
+            Surprise me
+          </ToolButton>
+        ) : (
+          <p className="text-[13.5px] text-muted">There are no earlier entries to revisit yet.</p>
+        )}
+      </section>
       <section aria-labelledby="mem-otd" className="flex flex-col gap-2">
         <h2 id="mem-otd" className="font-mono text-[11.5px] uppercase tracking-[0.08em] text-muted">On this day</h2>
         {memories.length ? (
