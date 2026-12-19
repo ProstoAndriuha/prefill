@@ -86,3 +86,19 @@ export function importBody(text: string): string {
   if (/^#{1,3}\s/.test(lines[0] ?? "") && (dayFromName(lines[0]) || /\b(19|20)\d{2}\b/.test(lines[0]))) lines.shift();
   return lines.join("\n").trim();
 }
+
+/**
+ * The writes one import batch makes: every file for a day is appended to what the day already has,
+ * in selection order, so a batch that names the same day twice cannot overwrite its first file.
+ * Days are returned in the order they first appear.
+ */
+export function groupImports(entries: readonly { day: string; body: string }[], before: (day: string) => string): { day: string; body: string }[] {
+  const days = new Map<string, string>();
+  for (const entry of entries) {
+    const text = entry.body.trim();
+    if (!text) continue;
+    const have = days.get(entry.day) ?? before(entry.day).trim();
+    days.set(entry.day, have ? `${have}\n\n${text}` : text);
+  }
+  return [...days].map(([day, body]) => ({ day, body }));
+}
