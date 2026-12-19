@@ -12,6 +12,7 @@ import { formatBytes } from "../format";
 import { usePhone } from "../device";
 import { modKey } from "../platform";
 import { exportFolder } from "./export";
+import { moveWouldCycle } from "./move";
 import { Review } from "./Review";
 import { Docs } from "./Docs";
 import {
@@ -1059,6 +1060,8 @@ export default function Suite(props: Props) {
       return n;
     });
   const checkedItems = items.filter((i) => checked.has(i.id) && !i.data.driveTrash);
+  const moveNodes = items.map((i) => ({ id: i.id, parent: i.data.parent ?? "" }));
+  const checkedIds = new Set(checkedItems.map((i) => i.id));
   const allVisibleChecked = visible.length > 0 && visible.every((i) => checked.has(i.id));
   const toggleAll = () => setChecked(allVisibleChecked ? new Set() : new Set(visible.map((i) => i.id)));
   async function bulkTrash() {
@@ -1079,6 +1082,10 @@ export default function Suite(props: Props) {
     for (const i of checkedItems.filter(isFile)) await download(i.data.name, new Blob([(await bytes(i)) as BlobPart]));
   }
   async function bulkMoveTo(target: string) {
+    if (moveWouldCycle(moveNodes, checkedIds, target)) {
+      fail("That folder is inside the selection. Choose another place.");
+      return;
+    }
     for (const i of checkedItems) await save({ ...i, data: { ...i.data, parent: target } });
     setChecked(new Set());
     setBulkMove(false);
@@ -1867,7 +1874,7 @@ export default function Suite(props: Props) {
         <Modal close={() => setBulkMove(false)}>
           <h2>Move {checkedItems.length} items</h2>
           <div className="dialog-actions">
-            {["", ...folders.map((f) => f.id)].map((id) => (
+            {["", ...folders.filter((f) => !moveWouldCycle(moveNodes, checkedIds, f.id)).map((f) => f.id)].map((id) => (
               <button type="button" className="choice" key={id || "root"} onClick={() => act(() => bulkMoveTo(id))}>
                 My files {id ? "/ " + parents(id).map((p) => p.data.name).join(" / ") : ""}
               </button>
