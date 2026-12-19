@@ -11,9 +11,17 @@ export function safeName(name: string, fallback = "Untitled"): string {
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/^\.+/, "")
-    .slice(0, 80);
-  return s || fallback;
+    .replace(/^\.+/, "");
+  // Cut by character, not UTF-16 unit, so a shortened name never ends in half an emoji.
+  return Array.from(s).slice(0, 80).join("") || fallback;
+}
+
+/** A saved path as a Markdown link target: every name is encoded, the directory separators stay. */
+export function linkPath(path: string): string {
+  return path
+    .split("/")
+    .map((part) => encodeURIComponent(part).replace(/[()]/g, (c) => (c === "(" ? "%28" : "%29")))
+    .join("/");
 }
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -47,9 +55,9 @@ export function pageMarkdown(pages: Page[], files: Map<string, FileRec>): string
       const rec = files.get(p.file);
       if (!rec) continue;
       n++;
-      const path = printFileName(day, n, rec);
+      const href = linkPath(printFileName(day, n, rec));
       const label = (p.caption ?? "").replace(/[[\]]/g, "");
-      parts.push(rec.mime.startsWith("image/") ? `![${label}](${encodeURI(path)})` : `[${label || rec.name.replace(/[[\]]/g, "")}](${encodeURI(path)})`);
+      parts.push(rec.mime.startsWith("image/") ? `![${label}](${href})` : `[${label || rec.name.replace(/[[\]]/g, "")}](${href})`);
     }
     if (page.doodle?.length) parts.push(`![Doodle](files/${day}-doodle${i ? `-${i + 1}` : ""}.svg)`);
   });

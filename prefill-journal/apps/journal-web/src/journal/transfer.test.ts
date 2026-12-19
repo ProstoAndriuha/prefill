@@ -1,7 +1,7 @@
 import { matchesSave } from "./copies.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayFromName, doodleSvg, groupImports, importBody, pageMarkdown, printFileName, safeName } from "./transfer.ts";
+import { dayFromName, doodleSvg, groupImports, importBody, linkPath, pageMarkdown, printFileName, safeName } from "./transfer.ts";
 import type { FileRec, Page } from "./types.ts";
 
 test("names are safe on every system", () => {
@@ -20,6 +20,22 @@ test("a day becomes Markdown with its prints beside it", () => {
   assert.equal(md, "# Friday 11 December 2026\n\nFirst frost.\n\n![the car](files/2026-12-11-1-IMG-2041.jpg)\n\n![Doodle](files/2026-12-11-doodle.svg)\n");
   assert.equal(printFileName("2026-12-11", 1, photo), "files/2026-12-11-1-IMG-2041.jpg");
   assert.match(doodleSvg([{ w: 2, pts: [0.5, 10] }]), /<path d="M300 10h0.01"/);
+});
+
+test("Markdown links resolve to the saved file names", () => {
+  assert.equal(linkPath("a b/c#d(e).txt"), "a%20b/c%23d%28e%29.txt");
+  const print = (rec: FileRec) =>
+    pageMarkdown([page({ prints: [{ file: "f", style: "instant", stick: "tape", x: 0, y: 0, tilt: 0 }] })], new Map([["f", rec]]));
+  assert.match(print({ ...photo, name: "trip#1.jpg" }), /!\[\]\(files\/2026-12-11-1-trip%231\.jpg\)/);
+  assert.match(print({ ...photo, name: "50%.png" }), /!\[\]\(files\/2026-12-11-1-50%25\.png\)/);
+  assert.match(print({ ...photo, name: "plan (draft).pdf", mime: "application/pdf" }), /\[plan \(draft\)\.pdf\]\(files\/2026-12-11-1-plan-%28draft%29\.pdf\)/);
+});
+
+test("a long name is cut by character, so its link stays valid", () => {
+  const name = `${"a".repeat(79)}😀.jpg`;
+  assert.equal(Array.from(safeName(name.replace(/\.\w{1,8}$/, ""))).length, 80);
+  const md = pageMarkdown([page({ prints: [{ file: "f", style: "instant", stick: "tape", x: 0, y: 0, tilt: 0 }] })], new Map([["f", { ...photo, name }]]));
+  assert.match(md, /%F0%9F%98%80\.jpg\)/);
 });
 
 test("imported files are dated by their names", () => {

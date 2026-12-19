@@ -251,36 +251,40 @@ export function ExportAll({ store, journal, day: onlyDay }: { store: Journals; j
     const enc = new TextEncoder();
     const used = new Set<string>();
     const text = (name: string, body: string, date: Date) => entries.push({ name, date, load: async () => enc.encode(body) });
-    for (const j of store.journals) {
-      if (journal && journal !== j.id) continue;
-      let folder = safeName(`${j.data.name}${j.data.volume > 1 ? ` vol ${j.data.volume}` : ""}`);
-      while (used.has(folder)) folder += " (2)";
-      used.add(folder);
-      const byDay = new Map<string, Entry<Page>[]>();
-      for (const p of store.pages)
-        if (p.data.journal === j.id && (!onlyDay || p.data.day === onlyDay)) byDay.set(p.data.day, [...(byDay.get(p.data.day) ?? []), p]);
-      for (const [day, list] of [...byDay].sort(([a], [b]) => a.localeCompare(b))) {
-        const pages = list.sort((a, b) => a.data.created - b.data.created).map((p) => p.data);
-        const recs = new Map<string, FileRec>();
-        for (const p of pages)
-          for (const x of p.prints ?? []) {
-            const f = store.files.get(x.file);
-            if (f) recs.set(x.file, f.data);
-          }
-        const date = new Date(pages[0].updated);
-        text(`${folder}/${day}.md`, pageMarkdown(pages, recs), date);
-        let n = 0;
-        for (const p of pages)
-          for (const x of p.prints ?? []) {
-            const rec = recs.get(x.file);
-            if (!rec) continue;
-            n++;
-            entries.push({ name: `${folder}/${printFileName(day, n, rec)}`, size: rec.size, date: new Date(rec.created), load: () => fileBytes(x.file, rec) });
-          }
-        pages.forEach((p, i) => {
-          if (p.doodle?.length) text(`${folder}/files/${day}-doodle${i ? `-${i + 1}` : ""}.svg`, doodleSvg(p.doodle), date);
-        });
+    try {
+      for (const j of store.journals) {
+        if (journal && journal !== j.id) continue;
+        let folder = safeName(`${j.data.name}${j.data.volume > 1 ? ` vol ${j.data.volume}` : ""}`);
+        while (used.has(folder)) folder += " (2)";
+        used.add(folder);
+        const byDay = new Map<string, Entry<Page>[]>();
+        for (const p of store.pages)
+          if (p.data.journal === j.id && (!onlyDay || p.data.day === onlyDay)) byDay.set(p.data.day, [...(byDay.get(p.data.day) ?? []), p]);
+        for (const [day, list] of [...byDay].sort(([a], [b]) => a.localeCompare(b))) {
+          const pages = list.sort((a, b) => a.data.created - b.data.created).map((p) => p.data);
+          const recs = new Map<string, FileRec>();
+          for (const p of pages)
+            for (const x of p.prints ?? []) {
+              const f = store.files.get(x.file);
+              if (f) recs.set(x.file, f.data);
+            }
+          const date = new Date(pages[0].updated);
+          text(`${folder}/${day}.md`, pageMarkdown(pages, recs), date);
+          let n = 0;
+          for (const p of pages)
+            for (const x of p.prints ?? []) {
+              const rec = recs.get(x.file);
+              if (!rec) continue;
+              n++;
+              entries.push({ name: `${folder}/${printFileName(day, n, rec)}`, size: rec.size, date: new Date(rec.created), load: () => fileBytes(x.file, rec) });
+            }
+          pages.forEach((p, i) => {
+            if (p.doodle?.length) text(`${folder}/files/${day}-doodle${i ? `-${i + 1}` : ""}.svg`, doodleSvg(p.doodle), date);
+          });
+        }
       }
+    } catch {
+      return setState({ busy: false, note: "Couldn't prepare the export. Try again." });
     }
     if (!entries.length) return setState({ busy: false, note: "There's nothing to export yet." });
     try {
