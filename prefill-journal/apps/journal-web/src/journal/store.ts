@@ -1,3 +1,4 @@
+import { watchVisibleSync } from "../../../../../prefill-web/src/visible-sync";
 import {reference} from "../DrivePicker";
 import { matchesSave } from "./copies";
 import {destinationError} from "./entries";
@@ -32,7 +33,6 @@ export type SaveState = { kind: "saved" } | { kind: "saving" } | { kind: "offlin
 
 const SAVE_DELAY_MS = 600;
 const RETRY_MS = 5000;
-const POLL_MS = 15000;
 
 /** Files whose stored bytes still have to be deleted, kept across reloads until the bucket says yes. */
 const PENDING_BLOBS = "prefill-journal-blobs-to-free";
@@ -148,15 +148,11 @@ export function useJournals() {
       },
       (e) => !stopped && setState({ status: "error", error: errorMessage(e) }),
     );
-    const timer = setInterval(sync, POLL_MS);
-    addEventListener("focus", sync);
-    addEventListener("online", sync);
+    const stopSync = watchVisibleSync(sync);
     const pending = timers.current;
     return () => {
       stopped = true;
-      clearInterval(timer);
-      removeEventListener("focus", sync);
-      removeEventListener("online", sync);
+      stopSync();
       pending.forEach(clearTimeout);
     };
   }, [pull]);

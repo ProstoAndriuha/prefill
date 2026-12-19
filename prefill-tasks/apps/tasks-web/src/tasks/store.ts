@@ -1,3 +1,4 @@
+import { watchVisibleSync } from "../../../../../prefill-web/src/visible-sync";
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, ApiError, errorMessage } from "../api";
 import { vault } from "../crypto/client";
@@ -14,7 +15,6 @@ export type SaveState = { kind: "saved" } | { kind: "saving" } | { kind: "offlin
 
 const SAVE_DELAY_MS = 400;
 const RETRY_MS = 5000;
-const POLL_MS = 15000;
 
 /** Where records come from and go to. The real one encrypts; the preview one keeps them in this browser. */
 export type Backend = {
@@ -113,17 +113,10 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
       () => !stopped && setState({ status: "ready" }),
       (e) => !stopped && setState({ status: "error", error: errorMessage(e) }),
     );
-    const timer = setInterval(sync, POLL_MS);
-    const onVisible = () => document.visibilityState === "visible" && sync();
-    addEventListener("focus", sync);
-    addEventListener("online", sync);
-    document.addEventListener("visibilitychange", onVisible);
+    const stopSync = watchVisibleSync(sync);
     return () => {
       stopped = true;
-      clearInterval(timer);
-      removeEventListener("focus", sync);
-      removeEventListener("online", sync);
-      document.removeEventListener("visibilitychange", onVisible);
+      stopSync();
       timers.current.forEach(clearTimeout);
     };
   }, [pull]);

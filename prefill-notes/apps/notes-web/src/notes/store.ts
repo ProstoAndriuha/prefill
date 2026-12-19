@@ -1,3 +1,4 @@
+import { watchVisibleSync } from "../../../../../prefill-web/src/visible-sync";
 import {reference} from "../DrivePicker";
 import { retention, trashGroups } from "./tree";
 import { emptyDoc, serialize } from "./draw";
@@ -14,7 +15,6 @@ export type SaveState = { kind: "saved" } | { kind: "saving" } | { kind: "offlin
 
 const SAVE_DELAY_MS = 600;
 const RETRY_MS = 5000;
-const POLL_MS = 15000;
 
 /**
  * The notebooks and pages of one signed-in, unlocked account.
@@ -108,14 +108,10 @@ export function useNotes(onUsage: (bytes: number) => void) {
       },
       (e) => !stopped && setState({ status: "error", error: errorMessage(e) }),
     );
-    const timer = setInterval(sync, POLL_MS);
-    addEventListener("focus", sync);
-    addEventListener("online", sync);
+    const stopSync = watchVisibleSync(sync);
     return () => {
       stopped = true;
-      clearInterval(timer);
-      removeEventListener("focus", sync);
-      removeEventListener("online", sync);
+      stopSync();
       timers.current.forEach(clearTimeout);
     };
   }, [pull]);
