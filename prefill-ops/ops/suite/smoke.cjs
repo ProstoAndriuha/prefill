@@ -152,6 +152,22 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     if (values !== '"4"\r\n"5"\r\n"9"') throw Error("IronCalc save or formula failed");
     if (process.env.SCREENSHOT_DIR) await p.screenshot({ path: process.env.SCREENSHOT_DIR + "/sheets-page.png" });
     await go("Drive");
+    const bulk = p.getByRole("region", { name: "Bulk actions" });
+    const pair = ["Data.txt", "My project"];
+    for (const layout of ["Grid", "List"]) {
+      await p.getByTitle(layout + " view").click();
+      await p.getByLabel("Star Data.txt", { exact: true }).click();
+      await p.getByLabel("Unstar Data.txt", { exact: true }).waitFor();
+      for (const action of ["Star", "Unstar"]) {
+        for (const name of pair) await p.getByLabel("Select " + name, { exact: true }).check();
+        await bulk.getByRole("button", { name: new RegExp("\\b" + action + "$") }).click();
+        await bulk.waitFor({ state: "hidden" });
+        const next = action === "Star" ? "Unstar " : "Star ";
+        for (const name of pair) await p.getByLabel(next + name, { exact: true }).waitFor();
+        await p.getByLabel("Star Budget", { exact: true }).waitFor();
+      }
+    }
+    console.log("Mixed Drive selection starred and unstarred in both layouts");
     await p.click('.listing a:has-text("My project")');
     await p.waitForSelector(".ProseMirror");
     await p.locator(".ProseMirror").getByText("Testing the editor", {exact: true}).waitFor();
