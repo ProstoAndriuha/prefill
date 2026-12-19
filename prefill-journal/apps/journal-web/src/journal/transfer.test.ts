@@ -1,7 +1,7 @@
 import { matchesSave } from "./copies.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayFromName, doodleSvg, importBody, pageMarkdown, printFileName, safeName } from "./transfer.ts";
+import { dayFromName, doodleSvg, groupImports, importBody, pageMarkdown, printFileName, safeName } from "./transfer.ts";
 import type { FileRec, Page } from "./types.ts";
 
 test("names are safe on every system", () => {
@@ -48,6 +48,41 @@ test("importBody keeps meaningful headings with years or mismatched dates and st
   assert.equal(importBody(exported, "2026-01-03"), "# My goals for 2026\n\nRun");
   const exportedPlain = pageMarkdown([page({ day: "2026-12-11", body: "First frost." })], new Map());
   assert.equal(importBody(exportedPlain, "2026-12-11"), "First frost.");
+});
+
+test("a batch appends every file for a day instead of overwriting the first", () => {
+  const before = (day: string) => (day === "2026-12-11" ? "Existing" : "");
+  assert.deepEqual(
+    groupImports(
+      [
+        { day: "2026-12-11", body: "Morning" },
+        { day: "2026-12-11", body: "Evening" },
+      ],
+      before,
+    ),
+    [{ day: "2026-12-11", body: "Existing\n\nMorning\n\nEvening" }],
+  );
+});
+
+test("a batch keeps selection order across days and writes each day once", () => {
+  assert.deepEqual(
+    groupImports(
+      [
+        { day: "2026-12-12", body: "Noon" },
+        { day: "2026-12-11", body: "Morning" },
+        { day: "2026-12-12", body: "Night" },
+      ],
+      () => "",
+    ),
+    [
+      { day: "2026-12-12", body: "Noon\n\nNight" },
+      { day: "2026-12-11", body: "Morning" },
+    ],
+  );
+});
+
+test("empty files add nothing and do not make a day", () => {
+  assert.deepEqual(groupImports([{ day: "2026-12-11", body: " \n" }], () => "Existing"), []);
 });
 
 test("empty extra pages leave no divider, but drawings and other drafts survive", () => {
