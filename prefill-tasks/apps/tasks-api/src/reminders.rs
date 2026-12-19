@@ -369,26 +369,40 @@ pub async fn set(State(state): State<AppState>, headers: HeaderMap, Path(record)
 /// Take the reminders that are due, mark them sent, and push to each person's devices.
 /// Returns how many people were reminded.
 pub async fn send_due(state: &AppState) -> anyhow::Result<usize> {
+    let send = state
+        .push
+        .as_ref()
+        .map(|push| move |user| push_user(state, push, user));
+    send_due_with(&state.db, send).await
+}
+
+pub(super) async fn send_due_with<F, Fut>(db: &sqlx::PgPool, send: Option<F>) -> anyhow::Result<usize>
+where
+    F: Fn(Uuid) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<usize>>,
+{
+    let Some(send) = send else { return Ok(0) };
+    let cutoff = Utc::now() - TOO_LATE;
+    // Claim fresh reminders first so an outage backlog cannot delay delivery.
     let due: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
         "UPDATE reminders SET sent_at = now()
          WHERE (user_id, record_id) IN (
              SELECT user_id, record_id FROM reminders
              WHERE sent_at IS NULL AND fire_at <= now()
-             ORDER BY fire_at LIMIT 1000 FOR UPDATE SKIP LOCKED)
+             ORDER BY (fire_at < $1), fire_at LIMIT 1000 FOR UPDATE SKIP LOCKED)
          RETURNING user_id, fire_at",
     )
-    .fetch_all(&state.db)
+    .bind(cutoff)
+    .fetch_all(db)
     .await?;
-    let Some(push) = &state.push else { return Ok(0) };
-    let now = Utc::now();
     let mut people: HashMap<Uuid, usize> = HashMap::new();
     for (user, at) in due {
-        if now - at <= TOO_LATE {
+        if at >= cutoff {
             *people.entry(user).or_default() += 1;
         }
     }
     for user in people.keys() {
-        push_user(state, push, *user).await?;
+        send(*user).await?;
     }
     Ok(people.len())
 }
@@ -440,6 +454,54 @@ pub fn print_new_keys() {
 mod tests {
     use super::*;
     use p256::ecdsa::{signature::Verifier, VerifyingKey};
+
+    #[tokio::test]
+    async fn disabled_sender_keeps_due_reminders_for_recovery() {
+        let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+            eprintln!("TEST_DATABASE_URL not set; skipping");
+            return;
+        };
+        let schema = format!("t_{}", Uuid::new_v4().simple());
+        let db = crate::connect(&url, &schema).await.unwrap();
+        let due_user = Uuid::new_v4();
+        let expired_user = Uuid::new_v4();
+
+        sqlx::query(
+            "INSERT INTO reminders (user_id, record_id, fire_at)
+             VALUES ($1, $2, now() - interval '1 minute')",
+        )
+        .bind(due_user)
+        .bind(Uuid::new_v4())
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO reminders (user_id, record_id, fire_at)
+             SELECT $1, gen_random_uuid(), now() - interval '13 hours'
+             FROM generate_series(1, 1001)",
+        )
+        .bind(expired_user)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let deliveries = std::sync::Mutex::new(Vec::new());
+        let deliver = |user| {
+            deliveries.lock().unwrap().push(user);
+            std::future::ready(Ok(1))
+        };
+        let disabled = None::<fn(Uuid) -> std::future::Ready<anyhow::Result<usize>>>;
+        assert_eq!(send_due_with(&db, disabled).await.unwrap(), 0);
+        let claimed: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM reminders WHERE sent_at IS NOT NULL")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(claimed, 0, "a disabled sender must not consume reminders");
+        assert_eq!(send_due_with(&db, Some(&deliver)).await.unwrap(), 1);
+        assert_eq!(send_due_with(&db, Some(&deliver)).await.unwrap(), 0);
+        assert_eq!(*deliveries.lock().unwrap(), vec![due_user]);
+    }
 
     #[test]
     fn only_browser_push_services() {
