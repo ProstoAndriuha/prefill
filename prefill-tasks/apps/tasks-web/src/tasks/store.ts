@@ -7,6 +7,7 @@ import { DEFAULT_PREFS, normalize, type Content, type Entry, type List, type Pre
 import { PATTERNS, newTask, type Repeat } from "./types";
 import { dayKey, parseDay } from "./dates";
 import { followingDue } from "./when";
+import { adoptSections } from "./views";
 import { preserveAttachment,fileStore, type FileStore } from "./files";
 
 export type Status = "loading" | "ready" | "error";
@@ -293,16 +294,35 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
      */
     importAll: (data: { lists: List[]; listIds: string[]; tasks: Task[] }) => {
       const byName = new Map(lists.map((l) => [l.data.name.trim().toLowerCase(), l.id]));
+      const byId = new Map(lists.map((l) => [l.id, l.data]));
       const map = new Map<string, string>();
+      const sections = new Map<string, Map<string, string>>();
       let order = Math.max(0, ...lists.map((l) => l.data.order));
       data.lists.forEach((l, i) => {
         const name = l.name.trim().toLowerCase();
-        const id = byName.get(name) ?? create({ ...l, order: ++order, created: l.created || Date.now() });
+        const existing = byName.get(name);
+        let id: string;
+        if (existing !== undefined) {
+          id = existing;
+          const dest = byId.get(existing);
+          const adopted = adoptSections(l.sections ?? [], dest?.sections ?? []);
+          if (adopted.sections.length !== (dest?.sections ?? []).length) {
+            change<List>(existing, { sections: adopted.sections });
+            if (dest) byId.set(existing, { ...dest, sections: adopted.sections });
+          }
+          sections.set(data.listIds[i], adopted.map);
+        } else {
+          id = create({ ...l, sections: l.sections ?? [], order: ++order, created: l.created || Date.now() });
+          sections.set(data.listIds[i], new Map((l.sections ?? []).map((s) => [s.id, s.id])));
+        }
         byName.set(name, id);
         map.set(data.listIds[i], id);
       });
       // Files are kept per account, so an import keeps their names out rather than point at nothing.
-      for (const t of data.tasks) create(newTask({ ...t, list: map.get(t.list) ?? "", files: [] }));
+      for (const t of data.tasks) {
+        const section = t.section ? sections.get(t.list)?.get(t.section) ?? null : null;
+        create(newTask({ ...t, list: map.get(t.list) ?? "", section, files: [] }));
+      }
       return data.tasks.length;
     },
     addList: (name: string) => {

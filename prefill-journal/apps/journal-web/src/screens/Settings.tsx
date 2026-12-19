@@ -3,7 +3,7 @@ import type { Me } from "../api";
 import { fileBytes } from "../journal/files";
 import { PEN_LABEL } from "../journal/look";
 import type { Journals } from "../journal/store";
-import { dayFromName, doodleSvg, importBody, pageMarkdown, printFileName, safeName } from "../journal/transfer";
+import { dayFromName, doodleSvg, groupImports, importBody, pageMarkdown, printFileName, safeName } from "../journal/transfer";
 import { saveAll, savedNote, type Item } from "../download";
 import { LOCK_MINUTES, PAGE_COUNTS, PENS, TEXT_SIZES, type Entry, type FileRec, type Page, type Settings as Prefs } from "../journal/types";
 import { ACCENTS, setAccent, setTheme, THEMES, useAccent, useTheme, type AccentMode } from "../theme";
@@ -321,23 +321,30 @@ function ImportFiles({ store }: { store: Journals }) {
 
   async function take(files: File[]) {
     if (!into) return;
-    let added = 0;
     const skipped: string[] = [];
+    const failed: string[] = [];
+    const read: { day: string; body: string }[] = [];
     for (const f of files) {
       const day = dayFromName(f.name);
       if (!day || f.size > 2 * 1024 * 1024) {
         skipped.push(f.name);
         continue;
       }
-      const body = importBody(await f.text(), day);
-      if (!body) continue;
-      const have = store.pages.find((p) => p.data.journal === into && p.data.day === day);
-      const before = have?.data.body.trim() ?? "";
-      store.writePage(into, day, { body: before ? `${before}\n\n${body}` : body });
-      added++;
+      try {
+        read.push({ day, body: importBody(await f.text(), day) });
+      } catch {
+        failed.push(f.name);
+      }
     }
+    const writes = groupImports(
+      read,
+      (day) => store.pages.find((p) => p.data.journal === into && p.data.day === day)?.data.body.trim() ?? "",
+    );
+    for (const w of writes) store.writePage(into, w.day, { body: w.body });
+    const added = writes.length;
+    const names = (list: string[]) => `${list.slice(0, 3).join(", ")}${list.length > 3 ? "…" : ""}`;
     setNote(
-      `${added ? `Added ${added} day${added > 1 ? "s" : ""}.` : "Nothing was added."}${skipped.length ? ` Skipped ${skipped.length} without a date in the name: ${skipped.slice(0, 3).join(", ")}${skipped.length > 3 ? "…" : ""}.` : ""}`,
+      `${added ? `Added ${added} day${added > 1 ? "s" : ""}.` : "Nothing was added."}${skipped.length ? ` Skipped ${skipped.length} without a date in the name: ${names(skipped)}.` : ""}${failed.length ? ` Couldn't read ${failed.length} file${failed.length > 1 ? "s" : ""}: ${names(failed)}. Try again.` : ""}`,
     );
   }
 

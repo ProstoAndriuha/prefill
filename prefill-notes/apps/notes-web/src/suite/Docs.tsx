@@ -15,6 +15,7 @@ import { modKey } from "../platform";
 import { base64ToBytes, type SharedAttachment } from "./share";
 import { download, isFile, type Data, type Item } from "./storage";
 import { docxBlob } from "./docx";
+import { docDate } from "./docs-date";
 import { AttachmentErrorNotice, useAttachmentImage, useSheetPreview } from "./bits";
 import { Modal } from "./Modal";
 
@@ -273,6 +274,7 @@ function docCommands(sheets: { id: string; name: string }[]): DocCmd[] {
     { title: "Quote", hint: ">", keywords: "blockquote callout cite", run: (e, r) => line(e, r).toggleBlockquote().run() },
     { title: "Code block", hint: "```", keywords: "code pre snippet", run: (e, r) => line(e, r).toggleCodeBlock().run() },
     { title: "Divider", hint: "---", keywords: "rule hr line separator", run: (e, r) => line(e, r).setHorizontalRule().run() },
+    { title: "Today's date", hint: "date", keywords: "today date now calendar", run: (e, r) => line(e, r).insertContent(docDate()).run() },
     { title: "Table", hint: "3×3", keywords: "grid rows columns table", run: (e, r) => line(e, r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
     ...sheets.map(
       (s): DocCmd => ({
@@ -830,6 +832,9 @@ export function Docs({
       </button>
       <button type="button" role="menuitem" onClick={() => (chain().setHorizontalRule().run(), setMenu(null))}>
         Divider
+      </button>
+      <button type="button" role="menuitem" onClick={() => (chain().insertContent(docDate()).run(), setMenu(null))}>
+        Today's date
       </button>
       {active.table && (
         <>

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, parseDay, timeLabel } from "./dates.ts";
 import { parseQuick, cleanTag } from "./quick.ts";
 import { parseEstimate, parseSentence, tokenKey } from "./sentence.ts";
-import { byList, bySection, counts, inList, logbook, minutesLeft, orderBetween, retag, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
+import { adoptSections, byList, bySection, counts, inList, logbook, minutesLeft, orderBetween, retag, sectionOf, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
 import { newTask, normalize, type Entry, type Task } from "./types.ts";
 
 const DAY = "2026-12-11"; // a Friday
@@ -387,4 +387,36 @@ test("manual dates and typed properties combine without losing the start", () =>
   assert.equal(nextDue(rule.due!,rule.repeat!), "2027-01-04");
   assert.equal(repeatLabel(rule.repeat,rule.due),"Every 2 weeks · Mon, Wed");
   assert.equal(parseSentence("Rent every month on the 1st",DAY,[]).due,"2027-01-01");
+});
+
+test("reusing a list maps sections by id first, then by an unambiguous name", () => {
+  const dest = [{ id: "d-inbox", name: "Inbox" }, { id: "d-review", name: "Review" }];
+  const source = [{ id: "d-review", name: "Review" }, { id: "s-inbox", name: "Inbox" }];
+  const { sections, map } = adoptSections(source, dest, () => "new");
+  assert.deepEqual(sections, dest);
+  assert.equal(map.get("d-review"), "d-review");
+  assert.equal(map.get("s-inbox"), "d-inbox");
+});
+
+test("a section the destination does not have is added instead of using the first column", () => {
+  const dest = [{ id: "d-inbox", name: "Inbox" }, { id: "d-review", name: "Review" }];
+  const { sections, map } = adoptSections([{ id: "s-done", name: "Done" }], dest, () => "new-done");
+  assert.deepEqual(sections, [...dest, { id: "new-done", name: "Done" }]);
+  assert.equal(sectionOf({ ...task({}).data, section: map.get("s-done") }, sections), "new-done");
+});
+
+test("an ambiguous section name stays distinct instead of merging into one column", () => {
+  const dest = [{ id: "d1", name: "Review" }, { id: "d2", name: "Review" }];
+  const { sections, map } = adoptSections([{ id: "s1", name: "Review" }], dest, () => "new1");
+  assert.equal(map.get("s1"), "new1");
+  assert.equal(sections.length, 3);
+});
+
+test("duplicate source sections with one name each get their own section", () => {
+  const dest = [{ id: "d1", name: "Review" }];
+  let n = 0;
+  const { sections, map } = adoptSections([{ id: "s1", name: "Review" }, { id: "s2", name: "Review" }], dest, () => `new${++n}`);
+  assert.equal(map.get("s1"), "new1");
+  assert.equal(map.get("s2"), "new2");
+  assert.equal(sections.length, 3);
 });

@@ -4,6 +4,7 @@ import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
 import { col, csv, selectionSummary } from "./grid";
+import { chartRange, MAX_CHART_CELLS } from "./viz";
 import { download } from "./storage";
 import { burstOn } from "../celebrate";
 import { usePhone } from "../device";
@@ -107,6 +108,8 @@ type Selection = {
   right: number;
   cells: { r: number; c: number; text: string; value: number | null }[];
   single: boolean;
+  total: number;
+  tooLarge: boolean;
 };
 
 function readSelection(model: Model, numericCellsOnly = false): Selection | null {
@@ -117,15 +120,17 @@ function readSelection(model: Model, numericCellsOnly = false): Selection | null
       left = Math.min(c1, c2),
       bottom = Math.max(r1, r2),
       right = Math.max(c1, c2);
+    const range = chartRange(top, left, bottom, right);
     const cells: Selection["cells"] = [];
-    for (let r = top; r <= bottom && cells.length < 2000; r++)
-      for (let c = left; c <= right && cells.length < 2000; c++) {
-        const text = model.getFormattedCellValue(v.sheet, r, c);
-        // IronCalc uses Excel TYPE() codes: 1 is a number, not digit-like text.
-        const value = !numericCellsOnly || model.getCellType(v.sheet, r, c) === 1 ? numOf(text) : null;
-        cells.push({ r, c, text, value });
-      }
-    return { sheet: v.sheet, top, left, bottom, right, cells, single: top === bottom && left === right };
+    if (!range.tooLarge)
+      for (let r = top; r <= bottom; r++)
+        for (let c = left; c <= right; c++) {
+          const text = model.getFormattedCellValue(v.sheet, r, c);
+          // IronCalc uses Excel TYPE() codes: 1 is a number, not digit-like text.
+          const value = !numericCellsOnly || model.getCellType(v.sheet, r, c) === 1 ? numOf(text) : null;
+          cells.push({ r, c, text, value });
+        }
+    return { sheet: v.sheet, ...range, cells, single: top === bottom && left === right };
   } catch {
     return null;
   }
@@ -135,13 +140,15 @@ const address = (s: Selection) => (s.single ? `${col(s.left - 1)}${s.top}` : `${
 
 function selectionFromRange(model: Model, sheet: number, top: number, left: number, bottom: number, right: number): Selection | null {
   try {
+    const range = chartRange(top, left, bottom, right);
     const cells: Selection["cells"] = [];
-    for (let r = top; r <= bottom && cells.length < 2000; r++)
-      for (let c = left; c <= right && cells.length < 2000; c++) {
-        const text = model.getFormattedCellValue(sheet, r, c);
-        cells.push({ r, c, text, value: numOf(text) });
-      }
-    return { sheet, top, left, bottom, right, cells, single: top === bottom && left === right };
+    if (!range.tooLarge)
+      for (let r = top; r <= bottom; r++)
+        for (let c = left; c <= right; c++) {
+          const text = model.getFormattedCellValue(sheet, r, c);
+          cells.push({ r, c, text, value: numOf(text) });
+        }
+    return { sheet, ...range, cells, single: top === bottom && left === right };
   } catch {
     return null;
   }
@@ -264,17 +271,41 @@ function vizFrom(sel: Selection): VizData {
 }
 
 function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; suggested?: boolean; onClose: () => void; onSelectData?: () => void }) {
-  const data = useMemo(() => vizFrom(sel), [sel]);
-  const numeric = data.values.length > 0;
-  const [type, setType] = useState<VizType>(() => {
-    if (!numeric) return "status";
-    return data.labels.length > 6 ? "bar" : "bar";
-  });
+  const data = useMemo(() => (sel.tooLarge ? null : vizFrom(sel)), [sel]);
+  const numeric = data !== null && data.values.length > 0;
+  const [type, setType] = useState<VizType>(() => (numeric ? "bar" : "status"));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [onClose]);
+  if (data === null) {
+    return (
+      <div className="viz-panel" role="dialog" aria-modal="true" aria-label="Visualize selection">
+        <div className="viz-head">
+          <div className="min-w-0">
+            <div>
+              <strong className="text-[14px]">Visualize</strong>
+              <span className="ml-2 font-mono text-[11.5px] text-muted">{address(sel)}</span>
+            </div>
+            {suggested && <span className="font-mono text-[10.5px] text-muted">Suggested from the data around your cursor</span>}
+          </div>
+          <button type="button" aria-label="Close Visualize" onClick={onClose} className="size-8 text-lg">
+            ×
+          </button>
+        </div>
+        <div className="viz-body">
+          <div className="viz-status">
+            <div className="viz-need-data">
+              <p>
+                This range has {sel.total.toLocaleString()} cells. Charts can read up to {MAX_CHART_CELLS.toLocaleString()} cells. Select a smaller range to draw one.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const max = Math.max(1, ...data.values.map((v) => Math.abs(v)));
   const min = Math.min(0, ...data.values);
   const W = 520,

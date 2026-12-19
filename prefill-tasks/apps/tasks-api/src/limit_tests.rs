@@ -409,7 +409,16 @@ async fn due_reminders_are_sent_once() {
     assert_eq!(h.put(id, 0, 100).await.0, StatusCode::OK);
     let past = chrono::Utc::now().timestamp_millis() - 1000;
     assert_eq!(remind(&h, id, Some(past)).await, StatusCode::OK);
-    crate::reminders::send_due(&h.state).await.unwrap();
+    let sent = crate::reminders::send_due_with(
+        &h.state.db,
+        Some(|user| {
+            assert_eq!(user, h.user);
+            std::future::ready(Ok(1))
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent, 1);
     assert!(pending(&h).await.is_empty());
     // Setting the same time again doesn't send it twice; a new time does.
     assert_eq!(remind(&h, id, Some(past)).await, StatusCode::OK);
@@ -460,7 +469,16 @@ async fn snooze_brings_back_what_was_just_sent() {
     let id = Uuid::new_v4();
     assert_eq!(h.put(id, 0, 100).await.0, StatusCode::OK);
     assert_eq!(remind(&h, id, Some(chrono::Utc::now().timestamp_millis() - 1000)).await, StatusCode::OK);
-    crate::reminders::send_due(&h.state).await.unwrap();
+    let sent = crate::reminders::send_due_with(
+        &h.state.db,
+        Some(|user| {
+            assert_eq!(user, h.user);
+            std::future::ready(Ok(1))
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent, 1);
     assert!(pending(&h).await.is_empty());
     let later = chrono::Utc::now().timestamp_millis() + 3_600_000;
     let r = h.http.post(format!("{}/api/reminders/snooze", h.api)).header("cookie", cookie()).json(&json!({ "until": later })).send().await.unwrap();
