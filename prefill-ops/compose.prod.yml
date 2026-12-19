@@ -1,6 +1,6 @@
 # Errors (Bugsink), visitor analytics (Umami) and logs (Dozzle) for every prefill product.
 #
-# Bugsink and Umami join the code stack's network (prefill-code-prod_default), where the shared
+# Bugsink and Umami join the shared infrastructure network, where the shared
 # Caddy and the shared Postgres (`postgres`) are. Each has its own database and login there.
 # Dozzle stays off that network and is only reachable through an SSH tunnel.
 #
@@ -17,7 +17,6 @@ x-logging: &logging
 
 services:
   # Error tracker. The apps' `/bugs/*` route and the errors site both point at `bugsink:8000`.
-  # Do not also turn on the `errors` profile of prefill-code: that would be a second `bugsink`.
   bugsink:
     image: bugsink/bugsink:2.7.1
     restart: unless-stopped

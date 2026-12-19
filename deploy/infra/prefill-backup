@@ -1,0 +1,1 @@
+17 3 * * * root /opt/prefill-suite/infra/backup-db.sh >> /var/log/prefill-backup.log 2>&1

@@ -4,6 +4,8 @@ This configuration is for staging review. It does not publish ports, create
 a database, change the shared proxy or deploy the separate Workers. There is
 no automatic push or deployment on commit.
 
+The [shared infrastructure](infra/README.md) runs Caddy and PostgreSQL separately from application releases.
+
 ## Configuration
 
 Build from the repository root with `pnpm install --frozen-lockfile` and

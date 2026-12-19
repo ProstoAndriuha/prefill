@@ -3,7 +3,7 @@
 # nothing to copy back. Writes to the database, so it needs no Umami password. Safe to run again.
 # Run it after Umami's first start.
 set -eu
-pg="${POSTGRES_CONTAINER:-prefill-code-prod-postgres-1}"
+pg="${POSTGRES_CONTAINER:-prefill-infra-postgres-1}"
 admin="${POSTGRES_ADMIN:-prefill}"
 docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -U "$admin" -d umami <<'SQL'
 INSERT INTO website (website_id, name, domain, user_id, created_by, updated_at)

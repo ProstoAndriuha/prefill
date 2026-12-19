@@ -1,4 +1,4 @@
-# Site blocks for the shared Caddy on the VPS (/opt/prefill-code/Caddyfile).
+# Site blocks for the shared Caddy on the VPS (/opt/prefill-suite/infra/Caddyfile).
 # The prefill sign-in cookie covers every subdomain; neither tool has any use for it.
 # If the file already has a `{$ERRORS_ADDRESS}` block, keep only one for the errors address.
 errors.prefill.here {

@@ -2,7 +2,7 @@
 # Daily: dumps the bugsink and umami databases. Keeps 14 days in /root/backups.
 set -eu
 umask 077
-pg="${POSTGRES_CONTAINER:-prefill-code-prod-postgres-1}"
+pg="${POSTGRES_CONTAINER:-prefill-infra-postgres-1}"
 admin="${POSTGRES_ADMIN:-prefill}"
 dir="${BACKUP_DIR:-/root/backups}"
 keep="${BACKUP_KEEP_DAYS:-14}"

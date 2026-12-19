@@ -1,0 +1,276 @@
+# prefill on this server: Notes, Journal and Tasks, served under https://prefill.here/notes,
+# /journal and /tasks.
+#
+# The apex prefill.here is a Cloudflare Worker (prefill-home) that serves the static home page,
+# routes /learn* to the prefill-learn Worker, and proxies /notes*, /journal* and /tasks* here.
+# The Worker reaches the VPS through each app's old prefill.here hostname, where the path
+# snippets below handle the prefixed routes. Direct visits to an old hostname's other paths
+# redirect to the new path on prefill.here.
+
+{
+	servers {
+		# The prefill-home Worker sets X-Forwarded-For to the visitor's CF-Connecting-IP. Trust
+		# only Cloudflare's published ranges so apps see the real client IP, not the Worker's
+		# egress address.
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		trusted_proxies_strict
+	}
+}
+
+(prefill_notes) {
+  redir /notes /notes/ 308
+  handle_path /notes/* {
+    encode zstd gzip
+    @account_notes path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_notes {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App notes
+      }
+    }
+    @product_notes path /api/*
+    handle @product_notes {
+      rewrite * /notes{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_notes path /internal /internal/* /api /api/*
+    handle @blocked_notes {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /notes{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+  redir /drive /drive/ 308
+  handle_path /drive/* {
+    encode zstd gzip
+    @account_drive path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_drive {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App drive
+      }
+    }
+    @product_drive path /api/*
+    handle @product_drive {
+      rewrite * /drive{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_drive path /internal /internal/* /api /api/*
+    handle @blocked_drive {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /drive{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+  redir /docs /docs/ 308
+  handle_path /docs/* {
+    encode zstd gzip
+    @account_docs path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_docs {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App docs
+      }
+    }
+    @product_docs path /api/*
+    handle @product_docs {
+      rewrite * /drive{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_docs path /internal /internal/* /api /api/*
+    handle @blocked_docs {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /docs{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+  redir /sheets /sheets/ 308
+  handle_path /sheets/* {
+    encode zstd gzip
+    @account_sheets path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_sheets {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App sheets
+      }
+    }
+    @product_sheets path /api/*
+    handle @product_sheets {
+      rewrite * /drive{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_sheets path /internal /internal/* /api /api/*
+    handle @blocked_sheets {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /sheets{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+}
+
+(prefill_journal) {
+  redir /journal /journal/ 308
+  handle_path /journal/* {
+    encode zstd gzip
+    @account_journal path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_journal {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App journal
+      }
+    }
+    @product_journal path /api/*
+    handle @product_journal {
+      rewrite * /journal{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_journal path /internal /internal/* /api /api/*
+    handle @blocked_journal {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /journal{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+}
+
+(prefill_tasks) {
+  redir /tasks /tasks/ 308
+  handle_path /tasks/* {
+    encode zstd gzip
+    @account_tasks path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_tasks {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App tasks
+      }
+    }
+    @product_tasks path /api/records /api/records/* /api/blobs /api/blobs/* /api/reminders /api/reminders/* /api/push/* /api/health
+    handle @product_tasks {
+      rewrite * /tasks{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_tasks path /internal /internal/* /api /api/*
+    handle @blocked_tasks {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /tasks{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+}
+
+# The old per-app addresses. The path imports also act as the origin for the prefill-home Worker;
+# everything else redirects to the app's new path on prefill.here.
+notes.prefill.here {
+	import prefill_notes
+	# Old billing webhook URLs (POST) keep reaching the account service directly.
+	handle /api/billing/webhook {
+        rewrite * /accounts{uri}
+		reverse_proxy prefill-api:8090 {
+			header_up X-Prefill-App notes
+		}
+	}
+	handle {
+		redir https://prefill.here/notes{uri} 308
+	}
+}
+
+journal.prefill.here {
+	import prefill_journal
+	# Old billing webhook URLs (POST) keep reaching the account service directly.
+	handle /api/billing/webhook {
+        rewrite * /accounts{uri}
+		reverse_proxy prefill-api:8090 {
+			header_up X-Prefill-App journal
+		}
+	}
+	handle {
+		redir https://prefill.here/journal{uri} 308
+	}
+}
+
+tasks.prefill.here {
+	import prefill_tasks
+	# Old billing webhook URLs (POST) keep reaching the account service directly.
+	handle /api/billing/webhook {
+        rewrite * /accounts{uri}
+		reverse_proxy prefill-api:8090 {
+			header_up X-Prefill-App tasks
+		}
+	}
+	handle {
+		redir https://prefill.here/tasks{uri} 308
+	}
+}
+
+# Site blocks for the shared Caddy on the VPS (/opt/prefill-suite/infra/Caddyfile).
+# The prefill sign-in cookie covers every subdomain; neither tool has any use for it.
+# If the file already has a `{$ERRORS_ADDRESS}` block, keep only one for the errors address.
+errors.prefill.here {
+	encode zstd gzip
+	reverse_proxy bugsink:8000 {
+		header_up Cookie "prefill_session=[^;]*(;\s*)?" ""
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+# Only the address pages report visits to is public. The dashboard is reached through an SSH
+# tunnel. To open it here too, after changing the default password, proxy everything.
+stats.prefill.here {
+	encode zstd gzip
+	handle /api/send {
+		reverse_proxy umami:3000 {
+			header_up Cookie "prefill_session=[^;]*(;\s*)?" ""
+		}
+	}
+	handle {
+		respond 404
+	}
+}

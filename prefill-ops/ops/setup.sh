@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
-pg="${POSTGRES_CONTAINER:-prefill-code-prod-postgres-1}"
+pg="${POSTGRES_CONTAINER:-prefill-infra-postgres-1}"
 admin="${POSTGRES_ADMIN:-prefill}"
 
 [ -f .env ] || : > .env
@@ -24,7 +24,7 @@ SELECT 'CREATE DATABASE $1 OWNER $1' WHERE NOT EXISTS (SELECT FROM pg_database W
 ALTER DATABASE $1 OWNER TO $1;
 REVOKE CONNECT ON DATABASE $1 FROM PUBLIC;
 SQL
-  # A database made earlier by another login (Bugsink ran in the code stack as the admin) is
+  # A database made earlier by another login is
   # handed over table by table, so its projects, keys and logins carry on.
   docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -q -U "$admin" -d "$1" <<SQL
 ALTER SCHEMA public OWNER TO $1;
