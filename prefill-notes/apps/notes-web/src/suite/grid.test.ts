@@ -4,6 +4,7 @@ import { parseCSV, insert, csv, position, col } from "./grid.ts";
 import { readFileSync } from "node:fs";
 import { initSync, Model } from "@ironcalc/wasm-xlsx";
 import { addView, encode, openWorkbook, sheetValues } from "./workbook.ts";
+import { readSelection, selectionFromRange, vizFrom } from "./viz.ts";
 import { Vault } from "../crypto/vault.ts";
 
 initSync({ module: readFileSync(new URL("wasm_bg.wasm", import.meta.resolve("@ironcalc/wasm-xlsx"))) });
@@ -90,4 +91,35 @@ test("native sorted and matching sheets follow edits and preserve identifiers", 
   model.setUserInput(0, 3, 2, "Changed");
   assert.equal(model.getFormattedCellValue(2, 2, 2), "Changed");
   model.free();
+});
+
+test("charts keep quarter labels for selected and suggested ranges", () => {
+  const cells = { A1: "Quarter", B1: "Sales", A2: "Q1", B2: "20", A3: "Q2", B3: "35" };
+  const model = openWorkbook({ tabs: [{ name: "Sales", cells }] });
+  try {
+    model.setSelectedRange(1, 1, 3, 2);
+    for (const selection of [readSelection(model), selectionFromRange(model, 0, 1, 1, 3, 2)]) {
+      assert.ok(selection);
+      const chart = vizFrom(selection);
+      assert.deepEqual(chart.labels, ["Q1", "Q2"]);
+      assert.deepEqual(chart.series, [{ name: "Sales", values: [20, 35] }]);
+    }
+  } finally {
+    model.free();
+  }
+});
+
+test("charts distinguish text with digits from zero and numeric formula results", () => {
+  const cells = { A1: "Room 101", B1: "0", A2: "002", B2: "=7-10", A3: "=1&2", B3: "4.5" };
+  const model = openWorkbook({ tabs: [{ name: "Rooms", cells }] });
+  try {
+    const selection = selectionFromRange(model, 0, 1, 1, 3, 2);
+    assert.ok(selection);
+    assert.deepEqual(selection.cells.map((cell) => cell.value), [null, 0, null, -3, null, 4.5]);
+    const chart = vizFrom(selection);
+    assert.deepEqual(chart.labels, ["Room 101", "002", "12"]);
+    assert.deepEqual(chart.values, [0, -3, 4.5]);
+  } finally {
+    model.free();
+  }
 });
