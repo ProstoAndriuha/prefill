@@ -75,5 +75,16 @@ export function selectionSummary(cells: { value: number | null }[], selectedCoun
   const numbers = cells.map((cell) => cell.value).filter((v): v is number => v !== null);
   if (!numbers.length) return null;
   const sum = numbers.reduce((a, b) => a + b, 0);
-  return { sum, avg: sum / numbers.length, count: numbers.length, min: Math.min(...numbers), max: Math.max(...numbers) };
+  const count = numbers.length;
+  const min = Math.min(...numbers);
+  const max = Math.max(...numbers);
+  numbers.sort((a, b) => a - b);
+  const middle = Math.floor(count / 2);
+  let median = numbers[middle];
+  if (count % 2 === 0) {
+    const lower = numbers[middle - 1];
+    const pairSum = lower + median;
+    median = Number.isFinite(pairSum) ? pairSum / 2 : lower / 2 + median / 2;
+  }
+  return { sum, avg: sum / count, count, min, max, median };
 }

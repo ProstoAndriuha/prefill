@@ -109,7 +109,7 @@ type Selection = {
   single: boolean;
 };
 
-function readSelection(model: Model): Selection | null {
+function readSelection(model: Model, numericCellsOnly = false): Selection | null {
   try {
     const v = model.getSelectedView();
     const [r1, c1, r2, c2] = v.range;
@@ -121,7 +121,9 @@ function readSelection(model: Model): Selection | null {
     for (let r = top; r <= bottom && cells.length < 2000; r++)
       for (let c = left; c <= right && cells.length < 2000; c++) {
         const text = model.getFormattedCellValue(v.sheet, r, c);
-        cells.push({ r, c, text, value: numOf(text) });
+        // IronCalc uses Excel TYPE() codes: 1 is a number, not digit-like text.
+        const value = !numericCellsOnly || model.getCellType(v.sheet, r, c) === 1 ? numOf(text) : null;
+        cells.push({ r, c, text, value });
       }
     return { sheet: v.sheet, top, left, bottom, right, cells, single: top === bottom && left === right };
   } catch {
@@ -904,7 +906,7 @@ export default function Sheets({
 
   if (!model) return <p role="status" className="p-4">{error || "Opening spreadsheet…"}</p>;
 
-  const sel = readSelection(model);
+  const sel = readSelection(model, true);
   const st = styleOf(model);
   const font = st?.style.font;
   const alignment = st?.style.alignment;
@@ -1189,12 +1191,13 @@ export default function Sheets({
           <span className="sheet-stats-nums">
             <span><b>Sum</b> {fmtNum(stats.sum)}</span>
             <span><b>Avg</b> {fmtNum(stats.avg)}</span>
+            <span><b>Median</b> {fmtNum(stats.median)}</span>
             <span><b>Count</b> {stats.count}</span>
             <span><b>Min</b> {fmtNum(stats.min)}</span>
             <span><b>Max</b> {fmtNum(stats.max)}</span>
           </span>
         ) : (
-          <span className="sheet-stats-hint">{selectionHint || "Select cells to see sum, average, count, min and max"}</span>
+          <span className="sheet-stats-hint">{selectionHint || "Select cells to see sum, average, median, count, min and max"}</span>
         )}
         <span className="sheet-toast" role="status" aria-live="polite">
           {notice}
@@ -1206,7 +1209,14 @@ export default function Sheets({
             <b>{sel?.single ? `${col(sel.left - 1)}${sel.top}` : sel ? `${selRows}×${selCols}` : "Cell"}</b>
             <span>{formatOpen ? "Done" : "Format"}</span>
           </button>
-          <span className="sheet-bottom-summary font-mono" data-incomplete={summary === "too-large" || undefined}>{sel?.single ? sel.cells[0]?.text || "Empty cell" : stats ? `Sum ${fmtNum(stats.sum)} · Avg ${fmtNum(stats.avg)}` : selectionHint}</span>
+          <span className="sheet-bottom-summary font-mono" data-incomplete={summary === "too-large" || undefined}>
+            {sel?.single ? sel.cells[0]?.text || "Empty cell" : stats ? (
+              <>
+                Sum {fmtNum(stats.sum)} · Avg {fmtNum(stats.avg)}
+                <span className="block">Median {fmtNum(stats.median)}</span>
+              </>
+            ) : selectionHint}
+          </span>
           <button type="button" onClick={() => setMobileView("records")}>
             Records
           </button>
