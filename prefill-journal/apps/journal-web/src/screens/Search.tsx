@@ -78,7 +78,9 @@ export function Search({
 
   type Row = { key: string; run: () => void; view: React.ReactNode };
   const rows: Row[] = [];
-  if (!q.trim() && !from && !to && kind === "Recent") {
+  // With a journal or date filter, Enter should only open matching entries.
+  const allowShortcuts = series === "all" && !from && !to;
+  if (allowShortcuts && !q.trim() && kind === "Recent") {
     const quick: [string, string, () => void][] = [
       ["Notes", "Capture a note", () => void handOffTo("notes", "/notes/?new=page")],
       ["Tasks", "Add a task", () => void handOffTo("tasks", "/tasks/?new=1")],
@@ -96,7 +98,7 @@ export function Search({
         ),
       });
   }
-  if (day)
+  if (allowShortcuts && day)
     rows.push({
       key: "goto",
       run: () => onGoto(day),
