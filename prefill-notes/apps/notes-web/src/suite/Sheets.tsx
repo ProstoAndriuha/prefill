@@ -3,7 +3,7 @@ import { IronCalc, init, darkThemeVariables } from "@ironcalc/workbook";
 import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
-import { col, csv } from "./grid";
+import { col, csv, selectionSummary } from "./grid";
 import { download } from "./storage";
 import { burstOn } from "../celebrate";
 import { usePhone } from "../device";
@@ -916,17 +916,9 @@ export default function Sheets({
   const frozen = model.getFrozenRowsCount(sheetIndex) > 0;
   const selCols = sel ? sel.right - sel.left + 1 : 1;
   const selRows = sel ? sel.bottom - sel.top + 1 : 1;
-  const numbers = sel ? sel.cells.map((c) => c.value).filter((v): v is number => v !== null) : [];
-  const stats =
-    numbers.length > 0
-      ? {
-          count: numbers.length,
-          sum: numbers.reduce((a, b) => a + b, 0),
-          avg: numbers.reduce((a, b) => a + b, 0) / numbers.length,
-          min: Math.min(...numbers),
-          max: Math.max(...numbers),
-        }
-      : null;
+  const summary = sel ? selectionSummary(sel.cells, selRows * selCols) : null;
+  const stats = summary === "too-large" ? null : summary;
+  const selectionHint = summary === "too-large" ? "Selection too large to summarize" : "";
   const fmtNum = (n: number) => (Math.abs(n) >= 1000 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(Math.round(n * 100) / 100));
   const applyStyle = (path: string, value: string) => {
     try {
@@ -1202,7 +1194,7 @@ export default function Sheets({
             <span><b>Max</b> {fmtNum(stats.max)}</span>
           </span>
         ) : (
-          <span className="sheet-stats-hint">Select cells to see sum, average, count, min and max</span>
+          <span className="sheet-stats-hint">{selectionHint || "Select cells to see sum, average, count, min and max"}</span>
         )}
         <span className="sheet-toast" role="status" aria-live="polite">
           {notice}
@@ -1214,7 +1206,7 @@ export default function Sheets({
             <b>{sel?.single ? `${col(sel.left - 1)}${sel.top}` : sel ? `${selRows}×${selCols}` : "Cell"}</b>
             <span>{formatOpen ? "Done" : "Format"}</span>
           </button>
-          <span className="sheet-bottom-summary font-mono">{sel?.single ? sel.cells[0]?.text || "Empty cell" : stats ? `Sum ${fmtNum(stats.sum)} · Avg ${fmtNum(stats.avg)}` : ""}</span>
+          <span className="sheet-bottom-summary font-mono" data-incomplete={summary === "too-large" || undefined}>{sel?.single ? sel.cells[0]?.text || "Empty cell" : stats ? `Sum ${fmtNum(stats.sum)} · Avg ${fmtNum(stats.avg)}` : selectionHint}</span>
           <button type="button" onClick={() => setMobileView("records")}>
             Records
           </button>

@@ -68,3 +68,12 @@ export function csv(cells: Cells) {
     }).join(","),
   ).join("\r\n");
 }
+
+/** A bounded selection sample is only enough for statistics if it covers the entire range. */
+export function selectionSummary(cells: { value: number | null }[], selectedCount: number) {
+  if (cells.length < selectedCount) return "too-large";
+  const numbers = cells.map((cell) => cell.value).filter((v): v is number => v !== null);
+  if (!numbers.length) return null;
+  const sum = numbers.reduce((a, b) => a + b, 0);
+  return { sum, avg: sum / numbers.length, count: numbers.length, min: Math.min(...numbers), max: Math.max(...numbers) };
+}

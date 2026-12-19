@@ -1646,6 +1646,7 @@ body.doc-focus .suite article { border: 0; margin-top: 0; min-height: 100vh; wid
 .suite .sheet-bottom-format b { font: 600 11px var(--font-mono); }
 .suite .sheet-bottom-format span { font-size: 12.5px; }
 .suite .sheet-bottom-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
+.suite .sheet-bottom-summary[data-incomplete] { white-space: normal; }
 .suite .sheet-bottom-sheet { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 8px); z-index: 35; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--ink); background: var(--paper); box-shadow: 3px 3px 0 var(--ink); }
 .suite .sheet-bottom-row { display: flex; flex-wrap: wrap; gap: 5px; }
 .suite .sheet-bottom-row button { flex: 1 1 auto; min-height: 36px; padding: 4px 10px; border: 1px solid var(--hair); background: var(--paper); font-size: 12.5px; white-space: nowrap; }
