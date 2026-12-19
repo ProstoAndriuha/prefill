@@ -1,0 +1,24 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<div id="root"></div>
+<script type="module">
+  import { createElement } from "react";
+  import { createRoot } from "react-dom/client";
+  import { Search } from "../src/screens/Search";
+  import "../src/styles.css";
+
+  const store = {
+    journals: ["Alpha", "Empty"].map(id => ({ id, data: { name: id, volume: 1 } })),
+    files: new Map(),
+    pages: [1, 2, 3, 4, 5].map(n => ({
+      id: String(n),
+      data: { journal: "Alpha", day: "2026-10-0" + n, body: "banana " + n, starred: n === 3 },
+    })),
+  };
+  window.actions = [];
+  createRoot(document.getElementById("root")).render(createElement(Search, {
+    initial: "Recent", store, today: new Date(2026, 9, 5),
+    onOpen: (journal, day) => window.actions.push([journal, day]),
+    onGoto: day => window.actions.push(["goto", day]),
+  }));
+</script>
