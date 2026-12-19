@@ -66,9 +66,25 @@ services:
       shared:
         aliases: [umami]
 
-  # Live container logs. Reading the Docker socket is as powerful as root on the server, so it is
-  # never published: only `127.0.0.1`, reached with `ssh -L 8888:127.0.0.1:8888`.
+  # Only the network-isolated proxy sees the real daemon socket.
+  log-proxy:
+    image: caddy:2
+    restart: unless-stopped
+    logging: *logging
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /data:size=8m,mode=0700
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./ops/log-proxy.Caddyfile:/etc/caddy/Caddyfile:ro
+      - log-socket:/filtered
+
   dozzle:
+    depends_on:
+      - log-proxy
     image: amir20/dozzle:v11.6.2
     restart: unless-stopped
     logging: *logging
@@ -80,7 +96,10 @@ services:
     ports:
       - "127.0.0.1:${DOZZLE_LOCAL_PORT:-8888}:8080"
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - log-socket:/var/run:ro
+
+volumes:
+  log-socket:
 
 networks:
   shared:

@@ -1,0 +1,10 @@
+[Unit]
+Description=Trim unused Docker build cache to a 16 GB target
+After=docker.service
+Requisite=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker buildx prune --builder default --force --max-used-space 16GB
+TimeoutStartSec=30min
+Nice=15

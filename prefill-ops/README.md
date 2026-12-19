@@ -98,3 +98,38 @@ socket, which is as powerful as root, so never publish it.
 cd /opt/prefill-accounts
 docker compose --env-file .env -f deploy/compose.prod.yml exec accounts-api accounts-api stats
 ```
+
+## VPS maintenance
+
+Dozzle connects through a private Unix socket. Deploy ops/log-proxy.Caddyfile
+with compose.prod.yml. The log-proxy service only accepts GET and HEAD requests
+for selected Docker endpoints. Treat the dashboard as sensitive because logs
+and container metadata can include secrets. Keep it on localhost behind SSH.
+
+The production host runs /opt/prefill-ops/ops/host-watch.sh through
+/etc/cron.d/prefill-watch at minute 12 each hour. Check journalctl -t prefill-watch
+or /run/prefill-watch.txt for local warnings. The SSH login banner reads that file.
+Checks cover root disk usage at 75%, missing or empty database dumps within
+26 hours, pending reboots and SSH password authentication. No external alerts
+are sent. Check restore readiness separately.
+
+When disk usage rises, inspect docker system df. To clear only unused build
+cache older than 48 hours, run docker builder prune --all --filter until=48h
+and review the confirmation. This can slow later builds.
+
+SSH settings in /etc/ssh/sshd_config.d/10-prefill-limits.conf limit concurrent
+unauthenticated sessions per source to eight with a 60 second login grace period.
+Keep a working session open and test a separate login after any SSH change.
+
+The production prefill-build-cache.timer runs at 00:40, 06:40, 12:40 and
+18:40 UTC. It trims unused cache on the default Docker builder toward 16 GB.
+This is a periodic target. Active builds and shared layers may exceed it.
+To install from this directory as root, run
+
+```sh
+install -m 644 ops/prefill-build-cache.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now prefill-build-cache.timer
+systemctl list-timers prefill-build-cache.timer
+journalctl -u prefill-build-cache.service -n 20
+```
