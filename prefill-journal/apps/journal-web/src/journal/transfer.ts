@@ -80,9 +80,34 @@ export function dayFromName(name: string): string | null {
   return `${m[1]}-${m[2]}-${m[3]}`;
 }
 
-/** What to keep of an imported file: a heading that is only the date (or the file's title) is dropped. */
-export function importBody(text: string): string {
-  const lines = text.replace(/\r\n?/g, "\n").replace(/^﻿/, "").split("\n");
-  if (/^#{1,3}\s/.test(lines[0] ?? "") && (dayFromName(lines[0]) || /\b(19|20)\d{2}\b/.test(lines[0]))) lines.shift();
+const STANDALONE_NUMERIC_DATE = /^\d{4}[-_.]?\d{2}[-_.]?\d{2}$/;
+const STANDALONE_LONG_DATE = new RegExp(
+  `^(?:(${WEEKDAYS.join("|")})\\s+)?(\\d{1,2})\\s+(${MONTHS.join("|")})\\s+(\\d{4})$`,
+  "i",
+);
+
+/** Day (YYYY-MM-DD) when a line is a standalone Markdown date heading, or null otherwise. */
+function standaloneDateHeadingDay(line: string): string | null {
+  const heading = line.match(/^#{1,3}[ \t]+(.+?)[ \t]*#*$/)?.[1]?.trim();
+  if (!heading) return null;
+  if (STANDALONE_NUMERIC_DATE.test(heading)) return dayFromName(heading);
+  const longMatch = heading.match(STANDALONE_LONG_DATE);
+  if (!longMatch) return null;
+  const [, weekday, rawDay, rawMonth, rawYear] = longMatch;
+  const y = Number(rawYear);
+  const mo = MONTHS.findIndex((m) => m.toLowerCase() === rawMonth.toLowerCase());
+  const d = Number(rawDay);
+  if (y < 1900 || mo < 0) return null;
+  const date = new Date(y, mo, d);
+  if (date.getFullYear() !== y || date.getMonth() !== mo || date.getDate() !== d) return null;
+  if (weekday && WEEKDAYS[date.getDay()].toLowerCase() !== weekday.toLowerCase()) return null;
+  return `${rawYear}-${String(mo + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/** What to keep of an imported file: drop a standalone date heading when it matches the imported day. */
+export function importBody(text: string, day?: string): string {
+  const lines = text.replace(/\r\n?/g, "\n").replace(/^\ufeff/, "").split("\n");
+  const headingDay = standaloneDateHeadingDay(lines[0] ?? "");
+  if (headingDay && (!day || headingDay === day)) lines.shift();
   return lines.join("\n").trim();
 }

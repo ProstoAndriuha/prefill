@@ -31,6 +31,25 @@ test("imported files are dated by their names", () => {
   assert.equal(importBody("# Groceries\nmilk"), "# Groceries\nmilk");
 });
 
+test("importBody keeps meaningful headings with years or mismatched dates and strips matching Journal headings", () => {
+  assert.equal(importBody("# My goals for 2026\nRun", "2026-01-03"), "# My goals for 2026\nRun");
+  assert.equal(importBody("# My goals for 2026", "2026-01-03"), "# My goals for 2026");
+  assert.equal(importBody("# 2026-01-03 recap\nRun", "2026-01-03"), "# 2026-01-03 recap\nRun");
+  assert.equal(importBody("# Friday 11 December 2026 — Notes\nWalked home.", "2026-12-11"), "# Friday 11 December 2026 — Notes\nWalked home.");
+
+  // Standalone date headings are stripped only when they match the imported day
+  assert.equal(importBody("# Saturday 3 January 2026\n\nRun", "2026-01-03"), "Run");
+  assert.equal(importBody("# 2026-01-03\n\nRun", "2026-01-03"), "Run");
+  assert.equal(importBody("# Friday 11 December 2026\n\nRemember that day.", "2026-12-12"), "# Friday 11 December 2026\n\nRemember that day.");
+  assert.equal(importBody("# 2026-12-11\n\nRemember that day.", "2026-12-12"), "# 2026-12-11\n\nRemember that day.");
+
+  // Round trip through Journal's Markdown exporter
+  const exported = pageMarkdown([page({ day: "2026-01-03", body: "# My goals for 2026\n\nRun" })], new Map());
+  assert.equal(importBody(exported, "2026-01-03"), "# My goals for 2026\n\nRun");
+  const exportedPlain = pageMarkdown([page({ day: "2026-12-11", body: "First frost." })], new Map());
+  assert.equal(importBody(exportedPlain, "2026-12-11"), "First frost.");
+});
+
 test("empty extra pages leave no divider, but drawings and other drafts survive", () => {
   const first = page({ body: "One" });
   const blank = page({ body: " \n" });

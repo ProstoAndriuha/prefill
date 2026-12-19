@@ -329,7 +329,7 @@ function ImportFiles({ store }: { store: Journals }) {
         skipped.push(f.name);
         continue;
       }
-      const body = importBody(await f.text());
+      const body = importBody(await f.text(), day);
       if (!body) continue;
       const have = store.pages.find((p) => p.data.journal === into && p.data.day === day);
       const before = have?.data.body.trim() ?? "";
