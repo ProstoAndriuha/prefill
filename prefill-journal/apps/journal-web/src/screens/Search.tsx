@@ -9,7 +9,7 @@ import { Kbd } from "../ui";
 import { seriesList, seriesOf } from "./Calendar";
 import { handOffTo } from "../cross";
 
-const MAX = 60;
+const PAGE_SIZE = 60;
 
 /**
  * Search every page on this device. Pages are decrypted here already, so the words never
@@ -42,6 +42,7 @@ export function Search({
   const [q, setQ] = useState("");
   const [series, setSeries] = useState("all");
   const [active, setActive] = useState(0);
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -71,10 +72,18 @@ export function Search({
         continue;
       if (!terms.length || matches(text(p.data), terms)) out.push(p);
     }
-    return out.sort((a, b) => (a.data.day < b.data.day ? 1 : -1));
+    return out.sort((a, b) => b.data.day.localeCompare(a.data.day) || a.id.localeCompare(b.id));
     // terms is derived from q
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, kind, from, to, series, store.pages, journals, store.files]);
+
+  const shown = Math.min(hits.length, limit);
+  const hasMore = shown < hits.length;
+  const resetResults = () => {
+    setActive(0);
+    setLimit(PAGE_SIZE);
+    if (list.current) list.current.scrollTop = 0;
+  };
 
   type Row = { key: string; run: () => void; view: React.ReactNode };
   const rows: Row[] = [];
@@ -111,7 +120,7 @@ export function Search({
         </span>
       ),
     });
-  for (const p of hits.slice(0, MAX)) {
+  for (const p of hits.slice(0, shown)) {
     const j = journals.get(p.data.journal)?.data;
     rows.push({
       key: p.id,
@@ -179,7 +188,10 @@ export function Search({
         <input
           ref={input}
           value={q}
-          onChange={(e) => (setQ(e.target.value), setActive(0))}
+          onChange={(e) => {
+            setQ(e.target.value);
+            resetResults();
+          }}
           onKeyDown={onKey}
           role="combobox"
           aria-expanded={rows.length > 0}
@@ -205,8 +217,9 @@ export function Search({
               type="button"
               aria-pressed={series === c.key}
               onClick={() => {
+                if (series === c.key) return;
                 setSeries(c.key);
-                setActive(0);
+                resetResults();
               }}
               className={`h-7 shrink-0 border px-2.5 text-[12.5px] font-medium ${series === c.key ? "border-ink bg-ink text-paper" : "border-hair bg-sheet"}`}
             >
@@ -223,8 +236,9 @@ export function Search({
               className="action"
               aria-pressed={kind === k}
               onClick={() => {
+                if (kind === k) return;
                 setKind(k);
-                setActive(0);
+                resetResults();
               }}
             >
               {k}
@@ -242,7 +256,7 @@ export function Search({
                 value={i ? to : from}
                 onChange={(e) => {
                   (i ? setTo : setFrom)(e.target.value);
-                  setActive(0);
+                  resetResults();
                 }}
               />
             </label>
@@ -266,11 +280,26 @@ export function Search({
           </li>
         ))}
       </ul>
-      <p className="border-t border-hair px-4 py-2 pb-[max(8px,env(safe-area-inset-bottom))] font-mono text-[11.5px] text-muted">
-        {terms.length
-          ? `${hits.length} ${hits.length === 1 ? "page" : "pages"}${hits.length > MAX ? `, showing the newest ${MAX}` : ""} · searched on this device`
-          : "Searched on this device. Your words never leave it."}
-      </p>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-hair px-4 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+        <p role="status" className="font-mono text-[11.5px] text-muted">
+          {hasMore
+            ? `Showing ${shown} of ${hits.length} pages · searched on this device`
+            : `${hits.length} ${hits.length === 1 ? "page" : "pages"} · searched on this device`}
+        </p>
+        {hasMore && (
+          <button
+            type="button"
+            aria-controls="search-results"
+            className="h-11 shrink-0 border border-ink px-3 text-sm font-medium"
+            onClick={() => {
+              if (limit + PAGE_SIZE >= hits.length) input.current?.focus({ preventScroll: true });
+              setLimit(limit + PAGE_SIZE);
+            }}
+          >
+            Show more
+          </button>
+        )}
+      </div>
     </dialog>
   );
 }
