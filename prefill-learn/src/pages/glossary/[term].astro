@@ -2,7 +2,7 @@
 import { render } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import LessonRows from '../../components/LessonRows.astro';
-import { lessonComponents } from '../../components/lesson';
+import LessonContent from '../../components/lesson/LessonContent.astro';
 import '../../styles/lesson.css';
 import { glossary, type TermView } from '../../lib/glossary';
 import { withBase } from '../../lib/paths';
@@ -29,7 +29,7 @@ const d = t.data;
 
       {hasBody && (
         <div class="prose term__body">
-          <Content components={lessonComponents} />
+          <LessonContent Content={Content} />
         </div>
       )}
     </article>

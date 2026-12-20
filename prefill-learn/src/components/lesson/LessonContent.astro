@@ -1,3 +1,5 @@
+---
+import type { RenderResult } from 'astro:content';
 // Components every lesson can use without importing them.
 import Callout from './Callout.astro';
 import Checkpoint from './Checkpoint.astro';
@@ -7,4 +9,12 @@ import Paper from './Paper.astro';
 import Step from './Step.astro';
 import Term from './Term.astro';
 
-export const lessonComponents = { Callout, Checkpoint, Figure, Output, Paper, Step, Term };
+interface Props {
+  Content: RenderResult['Content'];
+}
+
+const { Content } = Astro.props;
+const lessonComponents = { Callout, Checkpoint, Figure, Output, Paper, Step, Term };
+---
+
+<Content components={lessonComponents} />

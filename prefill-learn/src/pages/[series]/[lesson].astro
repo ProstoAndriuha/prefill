@@ -2,7 +2,7 @@
 import { render } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import PixelIcon from '../../components/PixelIcon.astro';
-import { lessonComponents } from '../../components/lesson';
+import LessonContent from '../../components/lesson/LessonContent.astro';
 import '../../styles/lesson.css';
 import { allSeries, pad, type LessonView, type SeriesView } from '../../lib/series';
 import { termsOf } from '../../lib/glossary';
@@ -71,7 +71,7 @@ const fmt = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', m
       )}
 
       <div class="prose">
-        <Content components={lessonComponents} />
+        <LessonContent Content={Content} />
       </div>
 
       {d.papers.length > 0 && (
