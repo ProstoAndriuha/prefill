@@ -13,6 +13,7 @@ import { usePhone } from "../device";
 import { modKey } from "../platform";
 import { exportFolder } from "./export";
 import { moveWouldCycle } from "./move";
+import { planBulkTrash } from "./trash";
 import { Review } from "./Review";
 import { Docs } from "./Docs";
 import {
@@ -1065,14 +1066,24 @@ export default function Suite(props: Props) {
   const allVisibleChecked = visible.length > 0 && visible.every((i) => checked.has(i.id));
   const toggleAll = () => setChecked(allVisibleChecked ? new Set() : new Set(visible.map((i) => i.id)));
   async function bulkTrash() {
-    const ns = checkedItems;
-    if (!ns.length) return;
-    if (!(await askConfirm(`Move ${ns.length} item${ns.length === 1 ? "" : "s"} to Trash everywhere?`, "Move to Trash"))) return;
-    for (const i of ns) {
-      if (i.data.type === "folder" && items.some((v) => v.data.parent === i.id && !v.data.driveTrash)) continue;
-      await save({ ...i, data: { ...i.data, driveTrash: Date.now() } });
+    if (!checkedItems.length) return;
+    const { eligible, blocked } = planBulkTrash(items, checkedItems);
+    const blockedNames = blocked.map((i) => `“${i.data.name}”`).join(", ");
+    if (!eligible.length) {
+      fail(`Nothing was moved. Move the contents out of ${blockedNames} first.`);
+      return;
     }
-    setChecked(new Set());
+    const count = eligible.length;
+    const warning = blocked.length ? ` Nonempty folders will stay selected: ${blockedNames}.` : "";
+    if (!(await askConfirm(`Move ${count} item${count === 1 ? "" : "s"} to Trash everywhere?${warning}`, "Move to Trash"))) return;
+    for (const i of eligible) {
+      await save({ ...i, data: { ...i.data, driveTrash: Date.now() } });
+      setChecked((selected) => {
+        const remaining = new Set(selected);
+        remaining.delete(i.id);
+        return remaining;
+      });
+    }
   }
   async function bulkStar() {
     for (const i of checkedItems) await save({ ...i, data: { ...i.data, star: !i.data.star } });
