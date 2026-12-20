@@ -1,0 +1,53 @@
+---
+import { formEndpoint, learnList } from '../lib/newsletter.mjs';
+---
+<form id="learn-subscribe" action={formEndpoint} method="post" data-pagefind-ignore>
+  <label for="learn-email">Email me new Prefill Learn lessons</label>
+  <input name="mailingLists" type="hidden" value={learnList} />
+  <div>
+    <input type="email" id="learn-email" name="email" autocomplete="email" placeholder="you@example.com" required />
+    <button type="submit">Subscribe</button>
+  </div>
+  <output aria-live="polite"></output>
+</form>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>('#learn-subscribe');
+  form?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button')!;
+    if (button.disabled) return;
+    const status = form.querySelector('output')!;
+    button.disabled = true;
+    status.value = 'Subscribing…';
+    try {
+      const body = new URLSearchParams();
+      new FormData(form).forEach((value, key) => body.set(key, String(value)));
+      const response = await fetch(form.action, {
+        method: 'POST', body, credentials: 'omit', referrerPolicy: 'no-referrer',
+        signal: AbortSignal.timeout(15000),
+      });
+      const result: unknown = await response.json();
+      if (!response.ok || !result || typeof result !== 'object' || !('success' in result) || result.success !== true) {
+        throw new Error('Subscription not confirmed');
+      }
+      form.reset();
+      status.value = 'Thanks! Check your inbox for any confirmation steps.';
+    } catch {
+      status.value = 'Couldn’t confirm your subscription. Please try again.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+</script>
+
+<style>
+  form { padding: 24px var(--gutter); border-top: 1px solid var(--hair); }
+  label { font-weight: 600; }
+  div { display: flex; gap: 8px; flex-wrap: wrap; max-width: 30rem; margin-top: 10px; }
+  input, button { font: inherit; border: 1px solid var(--ink); padding: 10px 14px; }
+  input { color: var(--ink); background: var(--paper); flex: 1 1 14rem; min-width: 0; }
+  button { color: var(--paper); background: var(--ink); cursor: pointer; }
+  button:disabled { opacity: .65; cursor: wait; }
+  output:not(:empty) { display: block; margin-top: 8px; font-size: .9rem; }
+</style>
