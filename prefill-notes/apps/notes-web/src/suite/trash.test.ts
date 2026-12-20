@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planBulkTrash } from "./trash.ts";
+import { confirmBulkTrash, planBulkTrash } from "./trash.ts";
 
 const folder = { id: "folder", data: { type: "folder" } };
 const child = { id: "child", data: { type: "file", parent: "folder" } };
@@ -34,4 +34,25 @@ test("allows empty folders and folders containing only trashed items", () => {
     eligible: [folder, empty],
     blocked: [],
   });
+});
+
+test("bulk confirmation groups shared references and cancellation writes nothing", async () => {
+  const writes: string[] = [];
+  const document = { app: "docs", id: "plan", name: "Project plan" };
+  await confirmBulkTrash(["diagram", "photo", "unreferenced"], "“Work folder”", (name) => ({
+    name, references: name === "unreferenced" ? [] : [document],
+  }), async (message) => {
+    assert.equal(message, "Move 3 items to Trash everywhere? Used in Project plan (diagram, photo). Nonempty folders will stay selected: “Work folder”.");
+    return false;
+  }, async (name) => { writes.push(name); });
+  assert.deepEqual(writes, []);
+});
+
+test("bulk confirmation stays compact for files with no references", async () => {
+  const writes: string[] = [];
+  await confirmBulkTrash(["photo"], "", (name) => ({ name, references: [] }), async (message) => {
+    assert.equal(message, "Move 1 item to Trash everywhere?");
+    return true;
+  }, async (name) => { writes.push(name); });
+  assert.deepEqual(writes, ["photo"]);
 });

@@ -14,7 +14,7 @@ import { usePhone } from "../device";
 import { modKey } from "../platform";
 import { exportFolder } from "./export";
 import { moveWouldCycle } from "./move";
-import { planBulkTrash } from "./trash";
+import { confirmBulkTrash, planBulkTrash } from "./trash";
 import { Review } from "./Review";
 import { Docs } from "./Docs";
 import {
@@ -1075,17 +1075,17 @@ export default function Suite(props: Props) {
       fail(`Nothing was moved. Move the contents out of ${blockedNames} first.`);
       return;
     }
-    const count = eligible.length;
-    const warning = blocked.length ? ` Nonempty folders will stay selected: ${blockedNames}.` : "";
-    if (!(await askConfirm(`Move ${count} item${count === 1 ? "" : "s"} to Trash everywhere?${warning}`, "Move to Trash"))) return;
-    for (const i of eligible) {
-      await save({ ...i, data: { ...i.data, driveTrash: Date.now() } });
-      setChecked((selected) => {
-        const remaining = new Set(selected);
-        remaining.delete(i.id);
-        return remaining;
+    await confirmBulkTrash(eligible, blockedNames,
+      (i) => ({ name: i.data.name, references: usedIn(i) }),
+      (message) => askConfirm(message, "Move to Trash"),
+      async (i) => {
+        await save({ ...i, data: { ...i.data, driveTrash: Date.now() } });
+        setChecked((selected) => {
+          const remaining = new Set(selected);
+          remaining.delete(i.id);
+          return remaining;
+        });
       });
-    }
   }
   async function bulkStar() {
     const star = !allStarred;
