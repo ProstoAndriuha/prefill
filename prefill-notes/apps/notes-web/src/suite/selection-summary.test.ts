@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { selectionSummary } from "./grid.ts";
-import { chartRange } from "./viz.ts";
+import { chartRange, populatedBlock } from "./viz.ts";
 
 test("a partial range never reports its sampled values as selection statistics", () => {
   // A1 = 1, A2001 = 99: the sample stops before the last selected row.
@@ -42,4 +42,41 @@ test("a chart reads a 2,000-cell range and explains anything larger", () => {
   assert.equal(chartRange(1, 1, 667, 3).tooLarge, true);
   // A smaller selection charts again.
   assert.deepEqual(chartRange(1, 1, 10, 2), { top: 1, left: 1, bottom: 10, right: 2, total: 20, tooLarge: false });
+});
+
+function workbook(rectangles: number[][]) {
+  let reads = 0;
+  function filled(row: number, column: number) {
+    return rectangles.some(([top, left, bottom, right]) =>
+      row >= top && row <= bottom && column >= left && column <= right);
+  }
+  return {
+    get reads() { return reads; },
+    getFormattedCellValue(_sheet: number, row: number, column: number) {
+      reads++;
+      return filled(row, column) ? "value" : "";
+    },
+  };
+}
+
+test("a suggested chart includes the cursor and the full table beyond row 200", () => {
+  assert.deepEqual(populatedBlock(workbook([[1, 1, 201, 2]]), 0, 201, 2), chartRange(1, 1, 201, 2));
+});
+
+test("a suggested chart can start at column AO, ignoring a separate table", () => {
+  const model = workbook([[1, 1, 5, 2], [13, 41, 16, 42]]);
+  assert.deepEqual(populatedBlock(model, 0, 14, 41), chartRange(13, 41, 16, 42));
+  assert.equal(populatedBlock(model, 0, 10, 40), null);
+});
+
+test("a large suggested chart warns rather than returning a partial chart", () => {
+  const model = workbook([[1, 1, 2000, 3]]);
+  assert.equal(populatedBlock(model, 0, 1, 1)?.tooLarge, true);
+  assert.ok(model.reads <= 4 * 2000 + 1, "discovery should not scan the whole workbook");
+  assert.deepEqual(populatedBlock(workbook([[1, 1, 1000, 2]]), 0, 1000, 2), chartRange(1, 1, 1000, 2));
+});
+
+test("an unconnected region inside a suggested rectangle requires manual selection", () => {
+  const model = workbook([[1, 1, 5, 1], [5, 1, 5, 5], [2, 4, 2, 4]]);
+  assert.equal(populatedBlock(model, 0, 1, 1), null);
 });

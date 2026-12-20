@@ -4,7 +4,7 @@ import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
 import { col, csv, selectionSummary } from "./grid";
-import { MAX_CHART_CELLS, readSelection, selectionFromRange, vizFrom, type Selection } from "./viz";
+import { MAX_CHART_CELLS, populatedBlock, readSelection, selectionFromRange, vizFrom, type Selection } from "./viz";
 import { download } from "./storage";
 import { burstOn } from "../celebrate";
 import { usePhone } from "../device";
@@ -95,36 +95,6 @@ function styleOf(model: Model) {
 
 const address = (s: Selection) => (s.single ? `${col(s.left - 1)}${s.top}` : `${col(s.left - 1)}${s.top}:${col(s.right - 1)}${s.bottom}`);
 
-/** The smallest block of cells that holds this sheet's data; used to suggest a chart range. */
-function populatedBlock(model: Model, sheet: number): { top: number; left: number; bottom: number; right: number } | null {
-  let top = Infinity, left = Infinity, bottom = 0, right = 0, count = 0;
-  for (let r = 1; r <= 200; r++) {
-    let cols: number[];
-    try {
-      cols = Array.from(model.getColumnsWithData(sheet, r));
-    } catch {
-      continue;
-    }
-    for (const c of cols) {
-      if (c < 1 || c > 40) continue;
-      let text = "";
-      try {
-        text = model.getFormattedCellValue(sheet, r, c).trim();
-      } catch {
-        text = "";
-      }
-      if (!text) continue;
-      count++;
-      top = Math.min(top, r);
-      bottom = Math.max(bottom, r);
-      left = Math.min(left, c);
-      right = Math.max(right, c);
-    }
-  }
-  if (!count || !Number.isFinite(top)) return null;
-  return { top, left, bottom, right };
-}
-
 const SUMMARY_ROW = /^(grand\s+)?(total|totals|subtotal|subtotals|sum|balance|net)\b/i;
 const numericText = (v: string) => /^[\s$€£¥]?[-+(]?[\d,.]+[)%]?$/.test(v.trim());
 /** A summary row (Total, Subtotal…) is shown apart from the records it adds up. */
@@ -201,7 +171,7 @@ function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; 
           <div className="min-w-0">
             <div>
               <strong className="text-[14px]">Visualize</strong>
-              <span className="ml-2 font-mono text-[11.5px] text-muted">{address(sel)}</span>
+              {!suggested && <span className="ml-2 font-mono text-[11.5px] text-muted">{address(sel)}</span>}
             </div>
             {suggested && <span className="font-mono text-[10.5px] text-muted">Suggested from the data around your cursor</span>}
           </div>
@@ -213,7 +183,9 @@ function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; 
           <div className="viz-status">
             <div className="viz-need-data">
               <p>
-                This range has {sel.total.toLocaleString()} cells. Charts can read up to {MAX_CHART_CELLS.toLocaleString()} cells. Select a smaller range to draw one.
+                {suggested
+                  ? `The data around your cursor exceeds the ${MAX_CHART_CELLS.toLocaleString()}-cell chart limit. Select a smaller range to draw one.`
+                  : `This range has ${sel.total.toLocaleString()} cells. Charts can read up to ${MAX_CHART_CELLS.toLocaleString()} cells. Select a smaller range to draw one.`}
               </p>
             </div>
           </div>
@@ -816,7 +788,7 @@ export default function Sheets({
     let suggested = false;
     // With a single cell selected, suggest the block of data around it so charts work right away.
     if (sel.single) {
-      const block = populatedBlock(book, sel.sheet);
+      const block = populatedBlock(book, sel.sheet, sel.top, sel.left);
       if (block && (block.right > block.left || block.bottom > block.top)) {
         const whole = selectionFromRange(book, sel.sheet, block.top, block.left, block.bottom, block.right);
         if (whole) {
