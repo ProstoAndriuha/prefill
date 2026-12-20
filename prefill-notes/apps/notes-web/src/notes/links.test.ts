@@ -30,7 +30,10 @@ test("a text page becomes stacked text boxes, and back to words", () => {
   const json = textToDrawing("# Title\n\nfirst para\nsecond line\n\n- a\n- b", () => `id${n++}`);
   const d = parse(json);
   assert.equal(d.els.length, 3);
-  assert.ok(d.els[1].t === "text" && d.els[1].y > d.els[0].y);
+  const [first, second] = d.els;
+  assert.equal(first.t, "text");
+  assert.equal(second.t, "text");
+  assert.ok(second.y > first.y);
   assert.match(drawingToText(d, "x1"), /^::drawing\[x1\]\n\nTitle\n\nfirst para second line/);
 });
 

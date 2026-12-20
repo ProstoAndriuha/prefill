@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "build": "node scripts/build-web.mjs",
-    "test": "pnpm --filter @prefill/notes-web --filter @prefill/journal-web --filter @prefill/tasks-web test && node --test prefill-ops/ops/suite/theme.test.mjs",
+    "test": "pnpm --filter @prefill/web exec tsc -p tsconfig.tests.json && pnpm --filter @prefill/notes-web --filter @prefill/journal-web --filter @prefill/tasks-web test && node --test prefill-ops/ops/suite/theme.test.mjs",
     "preview": "node prefill-ops/ops/suite/local.mjs",
     "build:api": "cargo build --locked -p prefill-api",
     "test:api": "cargo test --locked --workspace",

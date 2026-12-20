@@ -402,7 +402,9 @@ test("a section the destination does not have is added instead of using the firs
   const dest = [{ id: "d-inbox", name: "Inbox" }, { id: "d-review", name: "Review" }];
   const { sections, map } = adoptSections([{ id: "s-done", name: "Done" }], dest, () => "new-done");
   assert.deepEqual(sections, [...dest, { id: "new-done", name: "Done" }]);
-  assert.equal(sectionOf({ ...task({}).data, section: map.get("s-done") }, sections), "new-done");
+  const section = map.get("s-done");
+  assert.equal(section, "new-done");
+  assert.equal(sectionOf({ ...task({}).data, section }, sections), "new-done");
 });
 
 test("an ambiguous section name stays distinct instead of merging into one column", () => {
