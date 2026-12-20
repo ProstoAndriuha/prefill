@@ -4,7 +4,7 @@ import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
 import { col, csv, selectionSummary } from "./grid";
-import { chartRange, MAX_CHART_CELLS } from "./viz";
+import { MAX_CHART_CELLS, readSelection, selectionFromRange, vizFrom, type Selection } from "./viz";
 import { download } from "./storage";
 import { burstOn } from "../celebrate";
 import { usePhone } from "../device";
@@ -72,13 +72,6 @@ const Canvas = memo(function Canvas({ model, canEdit = true }: { model: Model; c
 
 const FMT = { general: "general", currency: '"$"#,##0.00', percent: "0.00%" };
 
-function numOf(text: string): number | null {
-  const t = text.trim();
-  if (!t || /^[A-Za-z#]+$/.test(t)) return null;
-  const n = Number(t.replace(/[^0-9.eE+-]/g, ""));
-  return Number.isFinite(n) ? n : null;
-}
-
 function area(model: Model) {
   const v = model.getSelectedView();
   const [r1, c1, r2, c2] = v.range;
@@ -100,59 +93,7 @@ function styleOf(model: Model) {
   }
 }
 
-type Selection = {
-  sheet: number;
-  top: number;
-  left: number;
-  bottom: number;
-  right: number;
-  cells: { r: number; c: number; text: string; value: number | null }[];
-  single: boolean;
-  total: number;
-  tooLarge: boolean;
-};
-
-function readSelection(model: Model, numericCellsOnly = false): Selection | null {
-  try {
-    const v = model.getSelectedView();
-    const [r1, c1, r2, c2] = v.range;
-    const top = Math.min(r1, r2),
-      left = Math.min(c1, c2),
-      bottom = Math.max(r1, r2),
-      right = Math.max(c1, c2);
-    const range = chartRange(top, left, bottom, right);
-    const cells: Selection["cells"] = [];
-    if (!range.tooLarge)
-      for (let r = top; r <= bottom; r++)
-        for (let c = left; c <= right; c++) {
-          const text = model.getFormattedCellValue(v.sheet, r, c);
-          // IronCalc uses Excel TYPE() codes: 1 is a number, not digit-like text.
-          const value = !numericCellsOnly || model.getCellType(v.sheet, r, c) === 1 ? numOf(text) : null;
-          cells.push({ r, c, text, value });
-        }
-    return { sheet: v.sheet, ...range, cells, single: top === bottom && left === right };
-  } catch {
-    return null;
-  }
-}
-
 const address = (s: Selection) => (s.single ? `${col(s.left - 1)}${s.top}` : `${col(s.left - 1)}${s.top}:${col(s.right - 1)}${s.bottom}`);
-
-function selectionFromRange(model: Model, sheet: number, top: number, left: number, bottom: number, right: number): Selection | null {
-  try {
-    const range = chartRange(top, left, bottom, right);
-    const cells: Selection["cells"] = [];
-    if (!range.tooLarge)
-      for (let r = top; r <= bottom; r++)
-        for (let c = left; c <= right; c++) {
-          const text = model.getFormattedCellValue(sheet, r, c);
-          cells.push({ r, c, text, value: numOf(text) });
-        }
-    return { sheet, ...range, cells, single: top === bottom && left === right };
-  } catch {
-    return null;
-  }
-}
 
 /** The smallest block of cells that holds this sheet's data; used to suggest a chart range. */
 function populatedBlock(model: Model, sheet: number): { top: number; left: number; bottom: number; right: number } | null {
@@ -234,7 +175,6 @@ function similarSheetGroups(names: string[]): { index: number; name: string }[][
 
 // ── the Visualize panel: charts & one-click data visualisations from the selected range
 
-type VizData = { labels: string[]; values: number[]; series: { name: string; values: number[] }[]; texts: string[]; hasHeader: boolean };
 const VIZ_TYPES = [
   ["bar", "Bar chart"],
   ["line", "Line chart"],
@@ -244,31 +184,6 @@ const VIZ_TYPES = [
   ["status", "Status chips"],
 ] as const;
 type VizType = (typeof VIZ_TYPES)[number][0];
-
-function vizFrom(sel: Selection): VizData {
-  const cols = sel.right - sel.left + 1;
-  const rows = Math.ceil(sel.cells.length / cols);
-  const grid = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => sel.cells[r * cols + c]));
-  // A header row is one whose cells are mostly text while the rows below are mostly numbers.
-  const rowHasNumbers = (r: number) => grid[r].slice(1).some((x) => x.value !== null);
-  const hasHeader = rows > 1 && grid[0].slice(1).some((x) => x.value === null && x.text.trim() !== "") && Array.from({ length: rows - 1 }, (_, i) => rowHasNumbers(i + 1)).some(Boolean);
-  const body = grid.slice(hasHeader ? 1 : 0);
-  // The first column is the label column only when it holds words rather than numbers.
-  const hasLabelCol = body.some((row) => row[0] && row[0].value === null && row[0].text.trim() !== "");
-  // Series: every numeric column (after the label column, when there is one).
-  const series: { name: string; values: number[] }[] = [];
-  for (let c = hasLabelCol ? 1 : 0; c < cols; c++) {
-    const values = body.map((row) => row[c]?.value).filter((v): v is number => v !== null && v !== undefined);
-    if (values.length) series.push({ name: hasHeader ? grid[0][c].text || `Column ${col(sel.left + c - 1)}` : `Column ${col(sel.left + c - 1)}`, values: body.map((row) => row[c]?.value ?? 0) });
-  }
-  return {
-    labels: body.map((row, i) => (hasLabelCol ? row[0]?.text || `Row ${i + 1}` : `Row ${i + 1}`)),
-    values: series[0]?.values ?? [],
-    series,
-    texts: body.map((row) => row[1]?.text || row[0]?.text || ""),
-    hasHeader,
-  };
-}
 
 function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; suggested?: boolean; onClose: () => void; onSelectData?: () => void }) {
   const data = useMemo(() => (sel.tooLarge ? null : vizFrom(sel)), [sel]);
@@ -937,7 +852,7 @@ export default function Sheets({
 
   if (!model) return <p role="status" className="p-4">{error || "Opening spreadsheet…"}</p>;
 
-  const sel = readSelection(model, true);
+  const sel = readSelection(model);
   const st = styleOf(model);
   const font = st?.style.font;
   const alignment = st?.style.alignment;
