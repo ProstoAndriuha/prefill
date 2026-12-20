@@ -32,7 +32,7 @@ const getLessons = () =>
       throw e;
     }));
 let pagefind: Promise<Pagefind | null> | undefined;
-const getPagefind = () => {
+const getPagefind = (): Promise<Pagefind | null> => {
   const path = `${BASE}/pagefind/pagefind.js`;
   return (pagefind ??= import.meta.env.DEV ? Promise.resolve(null) : import(/* @vite-ignore */ path).catch(() => null));
 };
@@ -67,24 +67,26 @@ function show(hits: Hit[], words: string[], empty: string) {
     a.href = h.url;
     a.dataset.row = '';
     const title = el('span', 'hit__title');
-    title.append(marked(h.title, words));
-    a.append(title, el('span', 'hit__meta', h.meta));
+    title.appendChild(marked(h.title, words));
+    a.appendChild(title);
+    a.appendChild(el('span', 'hit__meta', h.meta));
     if (h.excerpt) {
       const x = el('span', 'hit__excerpt');
       // Pagefind escapes the page text and adds only <mark>.
       if (h.html) x.innerHTML = h.excerpt;
-      else x.append(marked(h.excerpt, words));
-      a.append(x);
+      else x.appendChild(marked(h.excerpt, words));
+      a.appendChild(x);
     }
-    li.append(a);
+    li.appendChild(a);
     for (const s of h.sections) {
       const sec = el('a', 'hit__section');
       sec.href = s.url;
       sec.dataset.row = '';
-      sec.append(el('span', 'hit__hash', '#'), marked(s.title, words));
-      li.append(sec);
+      sec.appendChild(el('span', 'hit__hash', '#'));
+      sec.appendChild(marked(s.title, words));
+      li.appendChild(sec);
     }
-    list.append(li);
+    list.appendChild(li);
   }
   note.textContent = hits.length ? '' : empty;
   select(0);
@@ -103,7 +105,7 @@ async function search() {
       const lessons = all.filter((l) => l.kind === 'lesson');
       return show(lessons.map((l) => ({ url: l.url, title: l.title, meta: l.meta, sections: [] })), [], 'No lessons yet.');
     }
-    const pf = await getPagefind();
+    const pf = all.length ? await getPagefind() : null;
     if (pf) {
       const res = await pf.debouncedSearch(q, {}, 120);
       if (!res || mine !== asked) return;
@@ -114,12 +116,12 @@ async function search() {
         data.map((d) => {
           const l = byUrl.get(d.url);
           return {
-            url: `${BASE}${d.url}`,
+            url: d.url,
             title: d.meta.title ?? d.url,
             meta: l ? l.meta : '',
             excerpt: d.excerpt,
             html: true,
-            sections: d.sub_results.filter((s) => s.url !== d.url).slice(0, 3).map((s) => ({ title: s.title, url: `${BASE}${s.url}` })),
+            sections: d.sub_results.filter((s) => s.url !== d.url).slice(0, 3).map((s) => ({ title: s.title, url: s.url })),
           };
         }),
         words,

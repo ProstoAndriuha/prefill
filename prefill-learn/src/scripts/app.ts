@@ -175,7 +175,7 @@ $$('.prose :is(h2, h3)[id]').forEach((h) => {
   a.textContent = '#';
   a.setAttribute('aria-label', 'Link to this section');
   a.setAttribute('data-pagefind-ignore', '');
-  h.append(a);
+  h.appendChild(a);
 });
 
 applyPrefs();
