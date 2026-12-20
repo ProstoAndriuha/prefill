@@ -2,8 +2,6 @@ FROM rust:1-slim AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY prefill-api prefill-api
-COPY prefill-ruy/Cargo.toml prefill-ruy/Cargo.toml
-COPY prefill-ruy/src prefill-ruy/src
 COPY service-config service-config
 COPY prefill-accounts/crates prefill-accounts/crates
 COPY prefill-accounts/apps/accounts-api prefill-accounts/apps/accounts-api

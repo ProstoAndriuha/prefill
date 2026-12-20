@@ -21,7 +21,6 @@ The [React entry point](prefill-web/src/main.tsx) chooses a lazy product module 
 | Docs | [Editor](prefill-notes/apps/notes-web/src/suite/Docs.tsx) | [Shared snapshots](prefill-notes/apps/notes-api/src/shares.rs) |
 | Sheets | [Editor](prefill-notes/apps/notes-web/src/suite/Sheets.tsx) | [Shared records](prefill-notes/apps/notes-api/src/records.rs) |
 | Accounts | [Sign-in example](prefill-notes/apps/notes-web/src/screens/Login.tsx) | [Accounts API](prefill-accounts/apps/accounts-api/src/) |
-| Ruy | [Terminal UI](prefill-ruy/src/tui.rs) | [Agent and sessions](prefill-ruy/src/) |
 | Home | [Static site](prefill-home/public/) | [Worker](prefill-home/worker.js) |
 | Learn | [Interface scripts](prefill-learn/src/scripts/) | [Build scripts](prefill-learn/scripts/) |
 
@@ -38,11 +37,9 @@ Run the checks that exercise your change from the repository root. Mention any c
 | All web tests and theme checks | `pnpm test` |
 | Web build | `pnpm build` |
 | Product startup and offline reloads | `pnpm test:web` after building, with Playwright and Chromium |
-| One Rust package | `cargo test --locked -p tasks-api` (substitute `accounts-api`, `notes-api`, `journal-api` or `ruy`) |
+| One Rust package | `cargo test --locked -p tasks-api` (substitute `accounts-api`, `notes-api` or `journal-api`) |
 | Unified API build | `pnpm build:api` |
 | Workspace Rust tests | `pnpm test:api` |
-| Ruy offline smoke checks | `python3 prefill-ruy/evals/smoke/run.py` |
-| Ruy development evals | `cargo run -p ruy -- eval run --suite dev` |
 
 The web packages list test files explicitly in their package scripts. Register new test files there. For Home or Learn, run `npm ci` in the relevant directory. Use `npm run dev` in Home or `npm run build` in Learn.
 

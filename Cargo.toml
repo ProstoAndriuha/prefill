@@ -9,7 +9,6 @@ members = [
     "prefill-tasks/apps/tasks-api",
     "prefill-accounts/crates/prefill-account",
     "prefill-api",
-    "prefill-ruy",
     "service-config",
 ]
 

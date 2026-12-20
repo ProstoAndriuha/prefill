@@ -7,6 +7,5 @@ dist/
 .pnpm-store/
 .preview/
 prefill-ops/ops/suite/README.md
-prefill-ruy/RUST_CODING_AGENT_PLAN.md
 
 *.tsbuildinfo

@@ -1,6 +1,6 @@
 # Prefill
 
-Prefill brings notes, a journal, tasks, files, documents and spreadsheets together under one account. The six apps encrypt your work on your device and share a storage pool. This repository also includes **Ruy**, a local coding agent for the terminal.
+Prefill brings notes, a journal, tasks, files, documents and spreadsheets together under one account. The six apps encrypt your work on your device and share a storage pool.
 
 [Open Prefill](https://prefill.here/) · [Run locally](#run-locally) · [Contribute](CONTRIBUTING.md) · [Good first issues](https://github.com/sahil0x01/prefill/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
 
@@ -38,7 +38,6 @@ Press Ctrl-C to stop the server. Run `docker stop prefill-monorepo-preview-19405
 
 - [One React app](prefill-web/src/main.tsx) loads the module for the current product URL. [Notes](prefill-notes/apps/notes-web/src/), [Journal](prefill-journal/apps/journal-web/src/) and [Tasks](prefill-tasks/apps/tasks-web/src/) keep their own editors, offline storage and tests. [Drive, Docs and Sheets](prefill-notes/apps/notes-web/src/suite/) share file and editor components.
 - [One Rust API](prefill-api/src/main.rs) serves Accounts, Notes, Drive, Journal and Tasks on one listener. [Accounts](prefill-accounts/) manages sign-in, sessions and storage limits. Drive reuses the Notes storage code with its own schema. Docs and Sheets keep their encrypted records in Drive.
-- [Ruy](prefill-ruy/) runs separately. Try `cargo run -p ruy -- --help` from the repository root.
 - The [landing page](prefill-home/) and [Learn](prefill-learn/) have their own npm projects. See [deployment notes](deploy/README.md) for the production setup.
 
 ## Contribute

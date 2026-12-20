@@ -1,8 +1,0 @@
-[package]
-name = "capacity_batch"
-version = "0.1.0"
-edition = "2024"
-publish = false
-
-# Keep this fixture standalone even if the parent crate later gains a workspace.
-[workspace]
