@@ -342,7 +342,16 @@ pub async fn set(State(state): State<AppState>, headers: HeaderMap, Path(record)
     if !owned {
         return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
     }
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM reminders WHERE user_id = $1 AND record_id <> $2")
+    // Prune old sent history (> 7 days) so rows stay bounded while keeping recent rows for
+    // snooze (30 min) and duplicate-delivery protection. Only pending rows count against quota.
+    sqlx::query("DELETE FROM reminders WHERE user_id = $1 AND sent_at < now() - interval '7 days'")
+        .bind(user.id)
+        .execute(&state.db)
+        .await
+        .map_err(db_error)?;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM reminders WHERE user_id = $1 AND record_id <> $2 AND sent_at IS NULL",
+    )
         .bind(user.id)
         .bind(record)
         .fetch_one(&state.db)
@@ -404,6 +413,9 @@ where
     for user in people.keys() {
         send(*user).await?;
     }
+    sqlx::query("DELETE FROM reminders WHERE sent_at < now() - interval '7 days'")
+        .execute(db)
+        .await?;
     Ok(people.len())
 }
 

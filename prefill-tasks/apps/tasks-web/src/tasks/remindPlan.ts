@@ -21,3 +21,54 @@ export function diff(server: Map<string, number>, want: Map<string, number>): { 
   for (const id of server.keys()) if (!want.has(id)) clear.push(id);
   return { set, clear };
 }
+
+export type SyncRemindersResult = {
+  capacityExceeded: boolean;
+  retryableError: boolean;
+};
+
+/**
+ * Reconcile server reminders with `want`: process cancellations first so slots are freed
+ * before additions (allowing swaps at capacity and ensuring cancellations are never blocked
+ * by a refused addition).
+ */
+export async function syncReminders(
+  server: Map<string, number>,
+  want: Map<string, number>,
+  setReminder: (id: string, fireAt: number | null) => Promise<unknown>,
+): Promise<SyncRemindersResult> {
+  const { set, clear } = diff(server, want);
+  let capacityExceeded = false;
+  let retryableError = false;
+
+  for (const id of clear) {
+    try {
+      await setReminder(id, null);
+      server.delete(id);
+    } catch (e) {
+      const status = (e as { status?: number })?.status;
+      if (status === 404) {
+        // A task deleted here took its reminder with it on the server.
+        server.delete(id);
+      } else {
+        retryableError = true;
+      }
+    }
+  }
+
+  for (const [id, at] of set) {
+    try {
+      await setReminder(id, at);
+      server.set(id, at);
+    } catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === "too_many_reminders") {
+        capacityExceeded = true;
+      } else {
+        retryableError = true;
+      }
+    }
+  }
+
+  return { capacityExceeded, retryableError };
+}

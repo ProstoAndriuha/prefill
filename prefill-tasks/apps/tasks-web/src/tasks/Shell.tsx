@@ -73,7 +73,14 @@ export function TasksApp({
   // Settings that change how dates read, before anything is drawn.
   setClock(prefs.clock);
   setWeekStart(prefs.weekStart);
-  useReminderSync(store.tasks, store.status === "ready", remote, { dateOnlyTime: prefs.dateOnlyTime, quiet: prefs.quiet });
+  const [reminderError, setReminderError] = useState<string | null>(null);
+  useReminderSync(
+    store.tasks,
+    store.status === "ready",
+    remote,
+    { dateOnlyTime: prefs.dateOnlyTime, quiet: prefs.quiet },
+    setReminderError,
+  );
   const [settings, setSettings] = useState<string | null>(settingsAt ?? null);
   const onSettings = useCallback(() => setSettings((s) => (s === null ? "" : null)), []);
   // The notification's snooze buttons are drawn by the service worker, which can't read the
@@ -618,11 +625,18 @@ export function TasksApp({
     <div role="status" className="fixed bottom-6 left-1/2 z-30 flex -translate-x-1/2 gap-4 whitespace-nowrap bg-ink px-4 py-3 text-sm text-paper max-md:bottom-36">
       Task completed <button className="underline" onClick={()=>toggle(lastDone)}>Undo</button>
     </div>
-  ) : deleted && (
+  ) : deleted ? (
     <div role="status" className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4 border border-ink bg-ink px-4 py-2.5 text-[14px] text-paper shadow-[3px_3px_0_var(--color-hair)] max-md:bottom-24">
       <span className="max-w-[40ch] truncate">{`Deleted "${deleted.title || "Untitled"}"`}</span>
       <button type="button" onClick={restore} className="font-mono text-[13px] underline underline-offset-4">
         Undo
+      </button>
+    </div>
+  ) : reminderError && (
+    <div role="alert" className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4 border border-ink bg-ink px-4 py-2.5 text-[14px] text-paper shadow-[3px_3px_0_var(--color-hair)] max-md:bottom-24">
+      <span>{reminderError}</span>
+      <button type="button" onClick={() => setReminderError(null)} className="font-mono text-[13px] underline underline-offset-4">
+        Dismiss
       </button>
     </div>
   );
