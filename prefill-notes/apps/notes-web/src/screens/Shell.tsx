@@ -66,6 +66,7 @@ function StorageBar({ used, limit, segments = 20 }: { used: number; limit: numbe
 const SAVE_LABEL: Record<SaveState["kind"], string> = {
   saved: "Saved. Encrypted in this browser.",
   saving: "Saving…",
+  waiting: "Rate-limited. Waiting to save…",
   offline: "Offline. Will retry.",
   error: "Couldn't save",
 };
@@ -558,8 +559,13 @@ export function Shell({
   }
 
   const where = page ? pathOf(notes.notebooks, page.data.notebook).map((f) => f.data.name) : [];
-  const saving = notes.save.kind === "saving";
-  const saveText = notes.save.kind === "error" ? notes.save.message : SAVE_LABEL[notes.save.kind];
+  const saving = notes.save.kind === "saving" || notes.save.kind === "waiting";
+  const saveText =
+    notes.save.kind === "error"
+      ? notes.save.message
+      : notes.save.kind === "waiting"
+        ? `Waiting to save ${notes.save.pending} ${notes.save.pending === 1 ? "item" : "items"}…`
+        : SAVE_LABEL[notes.save.kind];
   const words = page ? wordsIn(page.data) : null;
   const pageActions = page && [
     {

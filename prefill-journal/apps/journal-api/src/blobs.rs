@@ -159,8 +159,8 @@ pub async fn download(State(state): State<AppState>, headers: HeaderMap, Path(id
 /// Free a file's space. Deleting one that is already gone is fine.
 pub async fn remove(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Done>, ApiError> {
     let user = auth::me(&state, &headers).await?;
-    if !state.limits.writes.allow(&user.id.to_string()) {
-        return Err(ApiError::RATE_LIMITED);
+    if let Err(wait) = state.limits.writes.check(&user.id.to_string()) {
+        return Err(ApiError::rate_limited(wait));
     }
     let store = store(&state)?;
     // Object first: if the bucket is down the row stays, and the delete can be tried again.
