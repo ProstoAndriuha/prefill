@@ -1,5 +1,5 @@
 import { addDays, dayKey, sameDay, startOfWeek } from "./dates.ts";
-import type { Entry, List, Section, ShowDone, Task } from "./types.ts";
+import type { Entry, List, Section, ShowDone, Subtask, Task } from "./types.ts";
 
 export type View =
   | { kind: "today" }
@@ -284,4 +284,14 @@ export function orderBetween(before: number | undefined, after: number | undefin
   if (before === undefined) return after! - 1024;
   if (after === undefined) return before + 1024;
   return (before + after) / 2;
+}
+
+/** Move a subtask one step up (-1) or down (+1) by id, keeping every item intact. */
+export function moveSubtask(subs: Subtask[], id: string, delta: -1 | 1): Subtask[] {
+  const from = subs.findIndex((s) => s.id === id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= subs.length) return subs;
+  const next = subs.slice();
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
 }

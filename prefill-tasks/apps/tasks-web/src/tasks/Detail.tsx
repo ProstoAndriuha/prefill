@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { cleanTag } from "./quick";
 import { dueLabel, durationLabel, timeLabel } from "./dates";
 import { parseEstimate } from "./sentence";
-import { Back, Close, Menu, Plus, Swatch, Tick } from "./pixels";
+import { Back, Close, Down, Menu, Plus, Swatch, Tick, Up } from "./pixels";
+import { moveSubtask } from "./views";
 import { PATTERNS, type Entry, type List, type Priority, type Subtask, type Task } from "./types";
 import { remindLabel, repeatLabel } from "./when";
 import type { PickerFocus } from "./DatePicker";
@@ -188,6 +189,22 @@ export function Detail({
   const list = lists.find((l) => l.id === t.list);
   const subs = t.subtasks;
   const setSubs = (next: Subtask[]) => onEdit({ subtasks: next });
+  const moveSubBtnRefs = useRef(new Map<string, HTMLButtonElement>());
+  const reorderSub = (id: string, delta: -1 | 1, focusTarget: "input" | "button") => {
+    const next = moveSubtask(subs, id, delta);
+    if (next === subs) return;
+    setSubs(next);
+    const to = next.findIndex((x) => x.id === id);
+    const hitEdge = (delta === -1 && to === 0) || (delta === 1 && to === next.length - 1);
+    const key = `${id}:${delta === -1 ? "up" : "down"}`;
+    requestAnimationFrame(() => {
+      if (focusTarget === "button" && !hitEdge) {
+        moveSubBtnRefs.current.get(key)?.focus();
+      } else {
+        subRefs.current.get(id)?.focus();
+      }
+    });
+  };
   const addSub = () => {
     const title = newSub.trim();
     if (!title) return;
@@ -506,6 +523,11 @@ export function Detail({
                 onChange={(e) => setSubs(subs.map((x) => (x.id === s.id ? { ...x, title: e.target.value } : x)))}
                 onKeyDown={(e) => {
                   stop(e);
+                  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                    e.preventDefault();
+                    reorderSub(s.id, e.key === "ArrowUp" ? -1 : 1, "input");
+                    return;
+                  }
                   if (e.key === "Backspace" && s.title === "") {
                     e.preventDefault();
                     setSubs(subs.filter((x) => x.id !== s.id));
@@ -515,7 +537,33 @@ export function Detail({
                 }}
                 className={`h-8 min-w-0 flex-1 bg-transparent text-[14px] outline-none max-md:h-11 max-md:text-[15px] ${s.done ? "text-muted line-through" : ""}`}
               />
-              <button type="button" aria-label={`Delete subtask ${s.title}`} onClick={() => setSubs(subs.filter((x) => x.id !== s.id))} className="grid size-7 place-items-center text-muted hover:text-ink">
+              {subs.length > 1 && (
+                <div className="flex items-center">
+                  <button
+                    ref={(el) => void (el ? moveSubBtnRefs.current.set(`${s.id}:up`, el) : moveSubBtnRefs.current.delete(`${s.id}:up`))}
+                    type="button"
+                    disabled={i === 0}
+                    aria-label={`Move subtask up: ${s.title}`}
+                    title="Move up (Alt+Up)"
+                    onClick={() => reorderSub(s.id, -1, "button")}
+                    className="grid size-7 place-items-center text-muted hover:text-ink disabled:opacity-30 disabled:hover:text-muted max-md:size-9"
+                  >
+                    <Up size={8} />
+                  </button>
+                  <button
+                    ref={(el) => void (el ? moveSubBtnRefs.current.set(`${s.id}:down`, el) : moveSubBtnRefs.current.delete(`${s.id}:down`))}
+                    type="button"
+                    disabled={i === subs.length - 1}
+                    aria-label={`Move subtask down: ${s.title}`}
+                    title="Move down (Alt+Down)"
+                    onClick={() => reorderSub(s.id, 1, "button")}
+                    className="grid size-7 place-items-center text-muted hover:text-ink disabled:opacity-30 disabled:hover:text-muted max-md:size-9"
+                  >
+                    <Down size={8} />
+                  </button>
+                </div>
+              )}
+              <button type="button" aria-label={`Delete subtask ${s.title}`} onClick={() => setSubs(subs.filter((x) => x.id !== s.id))} className="grid size-7 place-items-center text-muted hover:text-ink max-md:size-9">
                 <Close size={8} />
               </button>
             </li>

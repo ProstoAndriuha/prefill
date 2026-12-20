@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, parseDay, timeLabel } from "./dates.ts";
 import { parseQuick, cleanTag } from "./quick.ts";
 import { parseEstimate, parseSentence, tokenKey } from "./sentence.ts";
-import { adoptSections, byList, bySection, counts, inList, logbook, minutesLeft, orderBetween, retag, sectionOf, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
+import { adoptSections, byList, bySection, counts, inList, logbook, minutesLeft, moveSubtask, orderBetween, retag, sectionOf, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
 import { newTask, normalize, type Entry, type Task } from "./types.ts";
 
 const DAY = "2026-12-11"; // a Friday
@@ -421,4 +421,34 @@ test("duplicate source sections with one name each get their own section", () =>
   assert.equal(map.get("s1"), "new1");
   assert.equal(map.get("s2"), "new2");
   assert.equal(sections.length, 3);
+});
+
+test("reordering subtasks preserves ids, titles, completion states and handles boundaries and duplicates", () => {
+  const subs = [
+    { id: "s1", title: "Step", done: true },
+    { id: "s2", title: "Middle", done: false },
+    { id: "s3", title: "Step", done: false },
+  ];
+  // Boundaries are no-ops returning the same reference.
+  assert.equal(moveSubtask(subs, "s1", -1), subs);
+  assert.equal(moveSubtask(subs, "s3", 1), subs);
+  assert.equal(moveSubtask(subs, "missing", 1), subs);
+
+  // Moving the second duplicate "Step" up by id keeps both items' ids and done states intact.
+  const movedUp = moveSubtask(subs, "s3", -1);
+  assert.deepEqual(movedUp, [
+    { id: "s1", title: "Step", done: true },
+    { id: "s3", title: "Step", done: false },
+    { id: "s2", title: "Middle", done: false },
+  ]);
+
+  const toTop = moveSubtask(movedUp, "s3", -1);
+  assert.deepEqual(toTop.map((s) => s.id), ["s3", "s1", "s2"]);
+
+  const movedDown = moveSubtask(toTop, "s3", 1);
+  assert.deepEqual(movedDown.map((s) => s.id), ["s1", "s3", "s2"]);
+
+  // Persisted order survives task normalization (reopening / Focus mode).
+  const saved = normalize({ ...task({ subtasks: toTop }).data }) as Task;
+  assert.deepEqual(saved.subtasks, toTop);
 });
