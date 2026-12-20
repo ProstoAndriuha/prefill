@@ -1,0 +1,3 @@
+<Paragraph>Confirm that you want to use this address for your Prefill account. Your current address stays in place until you confirm.</Paragraph>
+<Button href="{data.link}">Confirm new email</Button>
+<Paragraph>This link works once and expires in 24 hours. If you didn’t request the change, ignore this email.</Paragraph>

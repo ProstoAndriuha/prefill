@@ -21,7 +21,7 @@ the existing tracker origin on the web container.
 Set `PREFILL_CONFIG_DIR` to a directory outside the checkout readable by UID
 10001. Preserve all five service files, database URLs, roles, schema names,
 object prefixes, encryption settings, authentication secrets, app IDs,
-billing, mail, push and proxy settings. Never reuse preview settings.
+billing, mail, push and proxy settings. Never reuse preview settings. See [Loops setup](loops.md) for account email and Learn subscriptions.
 
 | File | APP_ID | Existing default schema | API mount |
 | --- | --- | --- | --- |

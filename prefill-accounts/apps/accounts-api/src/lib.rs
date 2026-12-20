@@ -179,7 +179,7 @@ fn env_flag(config: &Config, name: &str, default: bool) -> bool {
     }
 }
 
-/// Email settings. Verification needs a way to send mail: SMTP in production,
+/// Email settings. Verification needs a way to send mail: Loops, Resend, SMTP,
 /// or `LOG_EMAILS=true` to print links in the log (local dev). A self-hoster with
 /// no mail server can set `REQUIRE_EMAIL_VERIFICATION=false` instead.
 fn mail_config(config: &Config, require_verification: bool) -> anyhow::Result<mail::Mailer> {
@@ -189,7 +189,10 @@ fn mail_config(config: &Config, require_verification: bool) -> anyhow::Result<ma
     }
     let smtp_url = config.var("SMTP_URL").unwrap_or_default();
     let resend_key = config.var("RESEND_API_KEY").unwrap_or_default();
-    let mailer = if !resend_key.is_empty() {
+    let loops_key = config.var("LOOPS_API_KEY").unwrap_or_default();
+    let mailer = if !loops_key.is_empty() {
+        mail::Mailer::Loops(mail::Loops::new(config, loops_key)?)
+    } else if !resend_key.is_empty() {
         let from = config.var("MAIL_FROM").unwrap_or_default();
         anyhow::ensure!(!from.is_empty(), "MAIL_FROM is required with RESEND_API_KEY, e.g. `prefill <no-reply@example.com>`");
         mail::Mailer::resend(&resend_key, &from)?
@@ -202,7 +205,7 @@ fn mail_config(config: &Config, require_verification: bool) -> anyhow::Result<ma
         mail::Mailer::Log
     } else {
         anyhow::bail!(
-            "email verification is on but no mail is configured. Set RESEND_API_KEY (or SMTP_URL) and MAIL_FROM, \
+            "email verification is on but no mail is configured. Configure Loops or set RESEND_API_KEY (or SMTP_URL) and MAIL_FROM, \
              or LOG_EMAILS=true for local dev, or REQUIRE_EMAIL_VERIFICATION=false"
         );
     };
@@ -385,6 +388,23 @@ pub async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loops_requires_templates_and_takes_precedence_until_rollback() {
+        let mut config = Config::from_env();
+        config.set("RESEND_API_KEY", "fixture".into());
+        config.set("MAIL_FROM", "test@example.org".into());
+        config.set("LOOPS_API_KEY", "fixture".into());
+        config.set("LOOPS_VERIFY_ID", String::new());
+        assert!(mail_config(&config, true).is_err());
+        for name in ["LOOPS_VERIFY_ID", "LOOPS_CHANGE_ID", "LOOPS_NOTICE_ID", "LOOPS_WELCOME_ID"] {
+            config.set(name, name.to_owned());
+        }
+        assert!(matches!(mail_config(&config, true).unwrap(), mail::Mailer::Loops(_)));
+        assert!(matches!(mail_config(&config, false).unwrap(), mail::Mailer::Log));
+        config.set("LOOPS_API_KEY", String::new());
+        assert!(matches!(mail_config(&config, true).unwrap(), mail::Mailer::Resend { .. }));
+    }
 
     #[test]
     fn schema_names() {

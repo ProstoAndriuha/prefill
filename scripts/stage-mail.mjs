@@ -52,7 +52,7 @@ async function main() {
   const inspect = JSON.parse(docker("inspect", container))[0];
   const env = parseEnv(readFileSync(".preview/stage/config/accounts.env", "utf8"));
   check(env.REQUIRE_EMAIL_VERIFICATION === "true", "Local container must require verification");
-  check(!env.RESEND_API_KEY, "External mail transport must be disabled");
+  check(!env.LOOPS_API_KEY && !env.RESEND_API_KEY, "External mail transport must be disabled");
   {
     const host = new URL(env.SMTP_URL).hostname;
     check(host === "mailpit" || host === "prefill-stage-mailpit-1", "SMTP must target the local Mailpit container");

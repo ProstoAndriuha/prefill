@@ -285,10 +285,9 @@ pub async fn start_email_change(
 
     // The token travels in the fragment, so it never reaches a server log or a Referer header.
     let link = format!("{}/confirm-email#token={token}", crate::internal::app_url(&state, &headers));
-    let (subject, body) = crate::mail::email_change_email(&link);
     let (mail, to) = (state.mail.clone(), new.clone());
     prefill_service_config::spawn(async move {
-        if let Err(e) = mail.send(&to, subject, body).await {
+        if let Err(e) = mail.send_change(&to, &link).await {
             tracing::error!(error = ?e, "sending email-change confirmation failed");
         }
     });

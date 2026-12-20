@@ -39,7 +39,7 @@ if (!existsSync(root+"db.env")) {
   settings("db.env",{POSTGRES_DB:"stage",POSTGRES_PASSWORD:key()});
 }
 const a = parseEnv(readFileSync(root+"config/accounts.env","utf8"));
-settings("config/accounts.env",{...a,REQUIRE_EMAIL_VERIFICATION:smtp, SMTP_URL:"smtp://mailpit:1025",
+settings("config/accounts.env",{...a,REQUIRE_EMAIL_VERIFICATION:smtp, LOOPS_API_KEY:"", RESEND_API_KEY:"", SMTP_URL:"smtp://mailpit:1025",
   MAIL_FROM:"test@example.org",POLAR_SERVER:"sandbox",POLAR_ACCESS_TOKEN:"fixture",
   POLAR_PRODUCT_MONTHLY:"stage-month",
   POLAR_PRODUCT_YEARLY:"stage-year"});

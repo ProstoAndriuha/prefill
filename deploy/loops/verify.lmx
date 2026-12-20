@@ -1,0 +1,3 @@
+<Paragraph>Welcome to Prefill. Verify your address to start using your account.</Paragraph>
+<Button href="{data.link}">Verify my email</Button>
+<Paragraph>This link works once and expires in 24 hours. If you didn’t sign up for Prefill, you can ignore this email.</Paragraph>

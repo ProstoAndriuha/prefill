@@ -1,0 +1,2 @@
+<Paragraph><Strong>{data.subject}</Strong></Paragraph>
+<Paragraph>{data.message}</Paragraph>

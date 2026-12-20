@@ -23,7 +23,6 @@ use uuid::Uuid;
 
 use crate::{
     util::{b64_decode, b64_encode, client_ip, ct_eq, normalize_email, ApiError, Done},
-    mail::verification_email,
     AppState,
 };
 
@@ -501,10 +500,9 @@ async fn send_verification(state: &AppState, app_url: &str, user_id: Uuid, email
 
     // The token travels in the fragment, so it never reaches a server log or a Referer header.
     let link = format!("{app_url}/verify#token={token}");
-    let (subject, body) = verification_email(&link);
     let (mail, to) = (state.mail.clone(), email.to_owned());
     prefill_service_config::spawn(async move {
-        if let Err(e) = mail.send(&to, subject, body).await {
+        if let Err(e) = mail.send_verification(&to, &link).await {
             tracing::error!(error = ?e, "sending verification email failed");
         }
     });
@@ -540,9 +538,11 @@ pub async fn verify_email(
             .await
             .map_err(db_error)?;
     let Some(user_id) = user_id else { return Err(invalid) };
-    sqlx::query("UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1")
+    let first_verification: Option<String> = sqlx::query_scalar(
+        "UPDATE users SET email_verified_at = now() WHERE id = $1 AND email_verified_at IS NULL RETURNING email",
+    )
         .bind(user_id)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(db_error)?;
     sqlx::query("DELETE FROM email_verifications WHERE user_id = $1")
@@ -551,6 +551,14 @@ pub async fn verify_email(
         .await
         .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
+    if let Some(to) = first_verification {
+        let mail = state.mail.clone();
+        prefill_service_config::spawn(async move {
+            if let Err(e) = mail.welcome(&to).await {
+                tracing::error!(error = ?e, "sending welcome email failed");
+            }
+        });
+    }
     tracing::info!(user = %user_id, "email verified");
     Ok(Json(Done { ok: true }))
 }

@@ -1,6 +1,6 @@
 //! Outgoing email: verifying an address, security notices, and warnings after a plan ends.
 //!
-//! Hosted production sends over SMTP (Resend, SES, anything with an SMTP URL).
+//! Hosted production can use Loops, Resend or SMTP.
 //! Self-hosters without a mail server can either turn verification off or log
 //! the messages (`LOG_EMAILS=true`), which is also what local dev uses.
 
@@ -8,7 +8,56 @@ use lettre::{
     message::Mailbox, transport::smtp::AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
 
+pub struct Loops {
+    http: reqwest::Client,
+    key: String,
+    verify: String,
+    change: String,
+    notice: String,
+    welcome: String,
+}
+
+impl Loops {
+    pub fn new(config: &prefill_service_config::Config, key: String) -> anyhow::Result<Self> {
+        let required = |name: &str| -> anyhow::Result<String> {
+            let value = config.var(name).unwrap_or_default();
+            anyhow::ensure!(!value.trim().is_empty(), "{name} is required with LOOPS_API_KEY");
+            Ok(value)
+        };
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+            key,
+            verify: required("LOOPS_VERIFY_ID")?,
+            change: required("LOOPS_CHANGE_ID")?,
+            notice: required("LOOPS_NOTICE_ID")?,
+            welcome: required("LOOPS_WELCOME_ID")?,
+        })
+    }
+
+    fn payload(id: &str, to: &str, data: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "transactionalId": id, "email": to, "addToAudience": false, "dataVariables": data
+        })
+    }
+
+    async fn deliver(&self, id: &str, to: &str, data: serde_json::Value) -> anyhow::Result<()> {
+        let response = self.http.post("https://app.loops.so/api/v1/transactional")
+            .bearer_auth(&self.key)
+            .json(&Self::payload(id, to, data))
+            .send().await?;
+        // Never log response bodies, which may contain addresses or tokens.
+        anyhow::ensure!(response.status().is_success(), "Loops rejected email ({})", response.status());
+        let result: serde_json::Value = response.json().await?;
+        anyhow::ensure!(result["success"] == true, "Loops did not accept email");
+        Ok(())
+    }
+}
+
 pub enum Mailer {
+    Loops(Loops),
     Smtp {
         transport: Box<AsyncSmtpTransport<Tokio1Executor>>,
         from: Mailbox,
@@ -43,8 +92,34 @@ impl Mailer {
         Ok(Self::Resend { http: reqwest::Client::new(), key: key.to_owned(), from: from.to_owned() })
     }
 
+    pub async fn send_verification(&self, to: &str, link: &str) -> anyhow::Result<()> {
+        if let Self::Loops(api) = self {
+            return api.deliver(&api.verify, to, serde_json::json!({"link": link})).await;
+        }
+        let (subject, body) = verification_email(link);
+        self.send(to, subject, body).await
+    }
+
+    pub async fn send_change(&self, to: &str, link: &str) -> anyhow::Result<()> {
+        if let Self::Loops(api) = self {
+            return api.deliver(&api.change, to, serde_json::json!({"link": link})).await;
+        }
+        let (subject, body) = email_change_email(link);
+        self.send(to, subject, body).await
+    }
+
+    pub async fn welcome(&self, to: &str) -> anyhow::Result<()> {
+        if let Self::Loops(api) = self {
+            api.deliver(&api.welcome, to, serde_json::json!({})).await?;
+        }
+        Ok(())
+    }
+
     pub async fn send(&self, to: &str, subject: &str, body: String) -> anyhow::Result<()> {
         match self {
+            Self::Loops(api) => api.deliver(&api.notice, to, serde_json::json!({
+                "subject": subject, "message": body
+            })).await,
             Self::Smtp { transport, from } => {
                 let message = Message::builder()
                     .from(from.clone())
@@ -133,6 +208,32 @@ pub fn files_deleted_email(apps: &[&str]) -> (&'static str, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Loops accepts example.com recipients without delivering messages.
+    #[tokio::test]
+    #[ignore = "requires a Loops key and published transactional IDs"]
+    async fn loops_transactional_contract() -> anyhow::Result<()> {
+        let config = prefill_service_config::Config::from_env();
+        anyhow::ensure!(!config.get("LOOPS_API_KEY").is_empty(), "Loops key required");
+        let mail = crate::mail_config(&config, true)?;
+        assert!(matches!(mail, Mailer::Loops(_)));
+        let to = "prefill-test@example.com";
+        mail.send_verification(to, "https://prefill.here/drive/verify#token=TEST-ONLY").await?;
+        mail.send_change(to, "https://prefill.here/drive/confirm-email#token=TEST-ONLY").await?;
+        let (subject, body) = security_notice_email("Test notice");
+        mail.send(to, subject, body).await?;
+        mail.welcome(to).await?;
+        Ok(())
+    }
+
+    #[test]
+    fn transactional_mail_preserves_fragment_and_never_subscribes() {
+        let link = "https://prefill.here/drive/verify#token=example";
+        let payload = Loops::payload("verify", "a@example.org", serde_json::json!({"link": link}));
+        assert_eq!(payload["addToAudience"], false);
+        assert_eq!(payload["dataVariables"]["link"], link);
+        assert!(payload.get("mailingLists").is_none());
+    }
 
     #[test]
     fn verification_email_contains_the_link() {
