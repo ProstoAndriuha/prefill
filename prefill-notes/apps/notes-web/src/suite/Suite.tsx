@@ -1060,6 +1060,7 @@ export default function Suite(props: Props) {
       return n;
     });
   const checkedItems = items.filter((i) => checked.has(i.id) && !i.data.driveTrash);
+  const allStarred = checkedItems.length > 0 && checkedItems.every((i) => i.data.star);
   const moveNodes = items.map((i) => ({ id: i.id, parent: i.data.parent ?? "" }));
   const checkedIds = new Set(checkedItems.map((i) => i.id));
   const allVisibleChecked = visible.length > 0 && visible.every((i) => checked.has(i.id));
@@ -1075,7 +1076,11 @@ export default function Suite(props: Props) {
     setChecked(new Set());
   }
   async function bulkStar() {
-    for (const i of checkedItems) await save({ ...i, data: { ...i.data, star: !i.data.star } });
+    const star = !allStarred;
+    for (const i of checkedItems) {
+      if (i.data.star === star) continue;
+      await save({ ...i, data: { ...i.data, star } });
+    }
     setChecked(new Set());
   }
   async function bulkDownload() {
@@ -1850,7 +1855,7 @@ export default function Suite(props: Props) {
             <div className="bulk-bar" role="region" aria-label="Bulk actions">
               <b>{checked.size} selected</b>
               <button type="button" onClick={() => act(bulkStar)}>
-                ☆ Star
+                {allStarred ? "★ Unstar" : "☆ Star"}
               </button>
               {checkedItems.some(isFile) && (
                 <button type="button" onClick={() => act(bulkDownload)}>
