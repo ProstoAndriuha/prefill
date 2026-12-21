@@ -14,7 +14,7 @@ license = "MIT"
 [workspace.dependencies]
 anyhow = "1"
 thiserror = "2"
-tokio = {version = "1", features = ["rt-multi-thread", "macros", "sync", "time"]}
+tokio = {version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"]}
 ratatui = "0.29"
 crossterm = {version = "0.28", features = ["event-stream"]}
 futures = "0.3"

@@ -1,0 +1,422 @@
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use async_trait::async_trait;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+    pub timed_out: bool,
+    pub truncated: bool,
+}
+
+#[async_trait]
+pub trait Sandbox: Send + Sync {
+    fn root(&self) -> &Path;
+
+    fn resolve_path(&self, rel_or_abs: &str) -> Result<PathBuf>;
+
+    async fn read_to_string(&self, path: &Path) -> Result<String>;
+
+    async fn write_string(&self, path: &Path, content: &str) -> Result<()>;
+
+    async fn run_command(
+        &self,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+    ) -> Result<CommandOutput>;
+}
+
+#[derive(Debug, Clone)]
+pub struct LocalSandbox {
+    root: PathBuf,
+}
+
+impl LocalSandbox {
+    pub fn new(root: impl AsRef<Path>) -> Result<Self> {
+        let canonical = std::fs::canonicalize(root.as_ref())
+            .with_context(|| format!("failed to canonicalize sandbox root '{}'", root.as_ref().display()))?;
+        Ok(Self { root: canonical })
+    }
+
+    fn ensure_inside_root(&self, path: &Path) -> Result<PathBuf> {
+        if path.starts_with(&self.root) && !path.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Ok(path.to_path_buf());
+        }
+        let s = path
+            .to_str()
+            .context("path contains invalid UTF-8")?;
+        self.resolve_path(s)
+    }
+}
+
+#[async_trait]
+impl Sandbox for LocalSandbox {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn resolve_path(&self, rel_or_abs: &str) -> Result<PathBuf> {
+        if rel_or_abs.is_empty() {
+            bail!("path cannot be empty");
+        }
+
+        let input = Path::new(rel_or_abs);
+        let candidate = if input.is_absolute() {
+            input.to_path_buf()
+        } else {
+            self.root.join(input)
+        };
+
+        // Walk up until we hit an existing canonicalizable ancestor, collecting
+        // trailing components to resolve lexically afterwards.
+        let mut current = candidate.as_path();
+        let mut tail: Vec<Component<'_>> = Vec::new();
+        let mut base: Option<PathBuf> = None;
+
+        loop {
+            match std::fs::canonicalize(current) {
+                Ok(canonical) => {
+                    base = Some(canonical);
+                    break;
+                }
+                Err(_) => {
+                    // Reject unresolvable/dangling symlinks instead of bypassing them.
+                    if let Ok(meta) = std::fs::symlink_metadata(current)
+                        && meta.file_type().is_symlink()
+                    {
+                        bail!(
+                            "path '{}' traverses an unresolvable symlink '{}'",
+                            rel_or_abs,
+                            current.display()
+                        );
+                    }
+
+                    if let Some(last) = current.components().next_back() {
+                        tail.push(last);
+                        if let Some(parent) = current.parent() {
+                            if parent.as_os_str().is_empty() {
+                                break;
+                            }
+                            current = parent;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut resolved = match base {
+            Some(path) => path,
+            None => bail!("could not resolve any existing ancestor for '{rel_or_abs}'"),
+        };
+
+        for component in tail.into_iter().rev() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::Normal(segment) => {
+                    let seg: OsString = segment.to_os_string();
+                    resolved.push(seg);
+                }
+                Component::RootDir | Component::Prefix(_) => {
+                    resolved = PathBuf::from(component.as_os_str());
+                }
+            }
+        }
+
+        if !resolved.starts_with(&self.root) {
+            bail!(
+                "path '{rel_or_abs}' escapes workspace root '{}'",
+                self.root.display()
+            );
+        }
+
+        Ok(resolved)
+    }
+
+    async fn read_to_string(&self, path: &Path) -> Result<String> {
+        let checked = self.ensure_inside_root(path)?;
+        let display = checked.display().to_string();
+        tokio::task::spawn_blocking(move || {
+            std::fs::read_to_string(&checked)
+                .with_context(|| format!("failed to read '{display}'"))
+        })
+        .await
+        .context("read_to_string task panicked")?
+    }
+
+    async fn write_string(&self, path: &Path, content: &str) -> Result<()> {
+        let checked = self.ensure_inside_root(path)?;
+        let content = content.to_string();
+        let display = checked.display().to_string();
+        tokio::task::spawn_blocking(move || {
+            if let Some(parent) = checked.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent).with_context(|| {
+                    format!("failed to create parent directories for '{display}'")
+                })?;
+            }
+            std::fs::write(&checked, content)
+                .with_context(|| format!("failed to write '{display}'"))
+        })
+        .await
+        .context("write_string task panicked")?
+    }
+
+    async fn run_command(
+        &self,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+    ) -> Result<CommandOutput> {
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .current_dir(&self.root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("failed to spawn command: {command}"))?;
+
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+
+        let stdout_task = stdout.map(|s| tokio::spawn(read_stream_capped(s, max_output_bytes)));
+        let stderr_task = stderr.map(|s| tokio::spawn(read_stream_capped(s, max_output_bytes)));
+
+        let mut timed_out = false;
+        let exit_code = match tokio::time::timeout(timeout, child.wait()).await {
+            Ok(Ok(status)) => status.code().unwrap_or(-1),
+            Ok(Err(err)) => return Err(err).context("failed waiting for command"),
+            Err(_) => {
+                timed_out = true;
+                let _ = child.kill().await;
+                let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+                -1
+            }
+        };
+
+        let drain_timeout = Duration::from_millis(250);
+        let (stdout_bytes, stdout_trunc_raw) = collect_stream(stdout_task, drain_timeout).await;
+        let (stderr_bytes, stderr_trunc_raw) = collect_stream(stderr_task, drain_timeout).await;
+
+        let stdout_lossy = String::from_utf8_lossy(&stdout_bytes);
+        let (stdout_str, stdout_trunc_utf8) = truncate_utf8(&stdout_lossy, max_output_bytes);
+
+        let stderr_lossy = String::from_utf8_lossy(&stderr_bytes);
+        let (stderr_str, stderr_trunc_utf8) = truncate_utf8(&stderr_lossy, max_output_bytes);
+
+        let truncated =
+            stdout_trunc_raw || stdout_trunc_utf8 || stderr_trunc_raw || stderr_trunc_utf8;
+
+        Ok(CommandOutput {
+            stdout: stdout_str.to_string(),
+            stderr: stderr_str.to_string(),
+            exit_code,
+            timed_out,
+            truncated,
+        })
+    }
+}
+
+async fn read_stream_capped<R: AsyncRead + Unpin>(
+    mut reader: R,
+    max_bytes: usize,
+) -> (Vec<u8>, bool) {
+    let mut buf = Vec::with_capacity(max_bytes.min(8192));
+    let mut chunk = [0u8; 4096];
+    let mut truncated = false;
+
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let remaining = max_bytes.saturating_sub(buf.len());
+                if remaining > 0 {
+                    let take = remaining.min(n);
+                    buf.extend_from_slice(&chunk[..take]);
+                }
+                if n > remaining {
+                    truncated = true;
+                }
+            }
+        }
+    }
+
+    (buf, truncated)
+}
+
+async fn collect_stream(
+    task: Option<tokio::task::JoinHandle<(Vec<u8>, bool)>>,
+    drain_timeout: Duration,
+) -> (Vec<u8>, bool) {
+    let Some(mut handle) = task else {
+        return (Vec::new(), false);
+    };
+    match tokio::time::timeout(drain_timeout, &mut handle).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(_)) => (Vec::new(), false),
+        Err(_) => {
+            handle.abort();
+            (Vec::new(), true)
+        }
+    }
+}
+
+pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> (&str, bool) {
+    if s.len() <= max_bytes {
+        return (s, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&s[..end], true)
+}
+
+#[cfg(test)]
+pub(crate) mod test_util {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    pub struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        pub fn new(prefix: &str) -> Self {
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "ruy-{prefix}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self { path }
+        }
+
+        pub fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use test_util::TempDir;
+
+    #[test]
+    fn resolves_valid_relative_path() {
+        let dir = TempDir::new("sandbox-rel");
+        let file = dir.path().join("hello.txt");
+        std::fs::write(&file, "hi").unwrap();
+
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+        let resolved = sandbox.resolve_path("hello.txt").unwrap();
+        assert_eq!(resolved, std::fs::canonicalize(&file).unwrap());
+    }
+
+    #[test]
+    fn rejects_parent_traversal() {
+        let dir = TempDir::new("sandbox-trav");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        assert!(sandbox.resolve_path("../escape.txt").is_err());
+        assert!(sandbox.resolve_path("sub/../../escape.txt").is_err());
+    }
+
+    #[test]
+    fn rejects_absolute_path_outside_root() {
+        let dir = TempDir::new("sandbox-abs");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        assert!(sandbox.resolve_path("/etc/passwd").is_err());
+    }
+
+    #[test]
+    fn resolves_nonexistent_nested_file_inside_root() {
+        let dir = TempDir::new("sandbox-nested");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        let resolved = sandbox.resolve_path("a/b/c/new.rs").unwrap();
+        assert_eq!(resolved, sandbox.root().join("a/b/c/new.rs"));
+        assert!(resolved.starts_with(sandbox.root()));
+    }
+
+    #[tokio::test]
+    async fn executes_command_in_root() {
+        let dir = TempDir::new("sandbox-cmd");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        let out = sandbox
+            .run_command("echo hello && pwd", Duration::from_secs(5), 4096)
+            .await
+            .unwrap();
+
+        assert_eq!(out.exit_code, 0);
+        assert!(!out.timed_out);
+        assert!(!out.truncated);
+        assert!(out.stdout.contains("hello"));
+        assert!(out.stdout.contains(&sandbox.root().display().to_string()));
+    }
+
+    #[tokio::test]
+    async fn enforces_command_timeout() {
+        let dir = TempDir::new("sandbox-timeout");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        let out = sandbox
+            .run_command("sleep 5", Duration::from_millis(150), 4096)
+            .await
+            .unwrap();
+
+        assert!(out.timed_out);
+        assert_ne!(out.exit_code, 0);
+    }
+
+    #[tokio::test]
+    async fn truncates_output_preserving_utf8_boundaries() {
+        let dir = TempDir::new("sandbox-trunc");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        // Each 'é' is 2 bytes in UTF-8; 100 bytes with an odd cap must stay valid UTF-8.
+        let out = sandbox
+            .run_command(
+                "printf 'é%.0s' $(seq 1 200)",
+                Duration::from_secs(5),
+                51,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(out.exit_code, 0);
+        assert!(out.truncated);
+        assert!(out.stdout.len() <= 51);
+        assert!(out.stdout.chars().all(|c| c == 'é'));
+    }
+}

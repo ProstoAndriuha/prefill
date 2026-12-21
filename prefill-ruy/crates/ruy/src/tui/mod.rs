@@ -113,6 +113,9 @@ async fn handle_key_event(
                 app.should_quit = true;
             }
         }
+        (KeyCode::Char('o'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.toggle_tool_cards();
+        }
         (KeyCode::Esc, _) => {
             if app.is_streaming {
                 let _ = cmd_tx.send(UserCommand::Cancel).await;

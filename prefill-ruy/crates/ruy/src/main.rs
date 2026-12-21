@@ -8,14 +8,18 @@ async fn main() -> Result<()> {
     {
         use std::sync::Arc;
         use ruy::ai::{LlmProvider, MockProvider, VercelGatewayProvider};
-        use ruy::core::{AgentBudget, NoopToolExecutor};
+        use ruy::core::AgentBudget;
+        use ruy::tools::{LocalSandbox, LocalToolExecutor};
 
         let provider: Arc<dyn LlmProvider> = match VercelGatewayProvider::from_env() {
             Ok(gateway) => Arc::new(gateway),
             Err(_) => Arc::new(MockProvider::default()),
         };
 
-        ruy::tui::run(provider, Arc::new(NoopToolExecutor), AgentBudget::default()).await?;
+        let sandbox = Arc::new(LocalSandbox::new(std::env::current_dir()?)?);
+        let tools = Arc::new(LocalToolExecutor::new(sandbox));
+
+        ruy::tui::run(provider, tools, AgentBudget::default()).await?;
     }
 
     #[cfg(not(feature = "tui"))]

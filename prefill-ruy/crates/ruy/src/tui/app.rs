@@ -15,10 +15,39 @@ pub enum Role {
     Tool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCard {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+    pub output: Option<String>,
+    pub is_error: bool,
+    pub collapsed: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ChatMessage {
     pub role: Role,
     pub content: String,
+    pub tool: Option<ToolCard>,
+}
+
+impl ChatMessage {
+    pub fn new(role: Role, content: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: content.into(),
+            tool: None,
+        }
+    }
+
+    pub fn tool_card(card: ToolCard) -> Self {
+        Self {
+            role: Role::Tool,
+            content: String::new(),
+            tool: Some(card),
+        }
+    }
 }
 
 /// Holds all UI-only state for the TUI (completely decoupled from `ruy::core`).
@@ -56,10 +85,7 @@ impl App {
         };
 
         Self {
-            messages: vec![ChatMessage {
-                role: Role::System,
-                content: welcome.into(),
-            }],
+            messages: vec![ChatMessage::new(Role::System, welcome)],
             input: String::new(),
             is_streaming: false,
             agent_state: AgentState::Idle,
@@ -212,10 +238,24 @@ impl App {
     }
 
     pub fn push_system_message(&mut self, content: impl Into<String>) {
-        self.messages.push(ChatMessage {
-            role: Role::System,
-            content: content.into(),
-        });
+        self.messages.push(ChatMessage::new(Role::System, content));
+    }
+
+    /// Toggles expand/collapse state across all tool cards in the transcript.
+    /// If any tool card is collapsed, all are expanded; otherwise all are collapsed.
+    pub fn toggle_tool_cards(&mut self) {
+        let any_collapsed = self
+            .messages
+            .iter()
+            .filter_map(|m| m.tool.as_ref())
+            .any(|card| card.collapsed);
+
+        let target_collapsed = !any_collapsed;
+        for msg in &mut self.messages {
+            if let Some(card) = &mut msg.tool {
+                card.collapsed = target_collapsed;
+            }
+        }
     }
 
     /// Takes the current input text (if non-empty), appends it to the transcript
@@ -228,10 +268,7 @@ impl App {
 
         let prompt = trimmed.to_string();
         self.input.clear();
-        self.messages.push(ChatMessage {
-            role: Role::User,
-            content: prompt.clone(),
-        });
+        self.messages.push(ChatMessage::new(Role::User, prompt.clone()));
         Some(prompt)
     }
 
@@ -242,10 +279,7 @@ impl App {
                 self.is_streaming = true;
                 self.agent_state = AgentState::Streaming;
                 self.status = "Streaming...".into();
-                self.messages.push(ChatMessage {
-                    role: Role::Assistant,
-                    content: String::new(),
-                });
+                self.messages.push(ChatMessage::new(Role::Assistant, ""));
             }
             AgentEvent::StateChanged(state) => {
                 self.agent_state = state;
@@ -274,17 +308,14 @@ impl App {
             }
             AgentEvent::TextDelta(chunk) => {
                 if !matches!(self.messages.last(), Some(m) if m.role == Role::Assistant) {
-                    self.messages.push(ChatMessage {
-                        role: Role::Assistant,
-                        content: String::new(),
-                    });
+                    self.messages.push(ChatMessage::new(Role::Assistant, ""));
                 }
                 if let Some(last) = self.messages.last_mut() {
                     last.content.push_str(&chunk);
                 }
             }
             AgentEvent::ToolCallStarted {
-                id: _,
+                id,
                 name,
                 arguments,
             } => {
@@ -294,22 +325,52 @@ impl App {
                 ) {
                     self.messages.pop();
                 }
-                self.messages.push(ChatMessage {
-                    role: Role::Tool,
-                    content: format!("-> {name}({arguments})"),
-                });
+                let collapsed = name != "edit_file";
+                self.messages.push(ChatMessage::tool_card(ToolCard {
+                    id,
+                    name,
+                    arguments,
+                    output: None,
+                    is_error: false,
+                    collapsed,
+                }));
             }
             AgentEvent::ToolCallFinished {
-                id: _,
+                id,
                 name,
                 output,
                 is_error,
             } => {
-                let tag = if is_error { " [err]" } else { "" };
-                self.messages.push(ChatMessage {
-                    role: Role::Tool,
-                    content: format!("<- {name}{tag}: {output}"),
-                });
+                let matched_idx = self
+                    .messages
+                    .iter()
+                    .rposition(|msg| {
+                        msg.tool
+                            .as_ref()
+                            .is_some_and(|card| card.id == id && card.output.is_none())
+                    })
+                    .or_else(|| {
+                        self.messages.iter().rposition(|msg| {
+                            msg.tool
+                                .as_ref()
+                                .is_some_and(|card| card.name == name && card.output.is_none())
+                        })
+                    });
+
+                if let Some(card) = matched_idx.and_then(|idx| self.messages[idx].tool.as_mut()) {
+                    card.output = Some(output);
+                    card.is_error = is_error;
+                } else {
+                    let collapsed = name != "edit_file";
+                    self.messages.push(ChatMessage::tool_card(ToolCard {
+                        id,
+                        name,
+                        arguments: String::new(),
+                        output: Some(output),
+                        is_error,
+                        collapsed,
+                    }));
+                }
             }
             AgentEvent::TurnMetrics {
                 ttft_ms,
@@ -421,6 +482,12 @@ impl App {
         // 1. Transcript pane
         let mut lines: Vec<Line> = Vec::new();
         for msg in &self.messages {
+            if let Some(card) = &msg.tool {
+                render_tool_card(card, &mut lines);
+                lines.push(Line::from(""));
+                continue;
+            }
+
             let (label, color) = match msg.role {
                 Role::User => ("You: ", Color::Cyan),
                 Role::Assistant => ("ruy: ", Color::Green),
@@ -467,7 +534,10 @@ impl App {
         if let Some(cost) = self.total_cost_usd {
             parts.push(format!("${cost:.4}"));
         }
-        parts.push("/model: model | /key: API key | Enter: send | Ctrl+C: cancel/quit".into());
+        parts.push(
+            "Ctrl+O: toggle tools | /model: model | /key: API key | Enter: send | Ctrl+C: cancel/quit"
+                .into(),
+        );
         let status_text = format!(" {}", parts.join(" | "));
         let status = Paragraph::new(status_text).style(Style::default().fg(Color::DarkGray));
         frame.render_widget(status, status_area);
@@ -680,6 +750,176 @@ fn centered_rect(max_width: u16, height: u16, area: Rect) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+fn render_tool_card(card: &ToolCard, lines: &mut Vec<Line<'_>>) {
+    let icon = if card.output.is_none() {
+        "⏳ "
+    } else if card.collapsed {
+        "▶ "
+    } else {
+        "▼ "
+    };
+
+    let target = format_tool_target(&card.name, &card.arguments);
+    let (status_label, status_color) = if card.output.is_none() {
+        (" [running]", Color::Yellow)
+    } else if card.is_error {
+        (" [err]", Color::Red)
+    } else {
+        (" [ok]", Color::Green)
+    };
+
+    let mut header_spans = vec![
+        Span::styled(
+            format!("{icon}tool: {}({target})", card.name),
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            status_label,
+            Style::default()
+                .fg(status_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
+
+    if card.collapsed
+        && let Some(output) = &card.output
+    {
+        let line_count = output.lines().count();
+        let summary = if line_count == 1 {
+            format!(" — {}", truncate_chars(output.trim(), 48))
+        } else {
+            format!(" — {line_count} lines")
+        };
+        header_spans.push(Span::styled(
+            summary,
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+
+    lines.push(Line::from(header_spans));
+
+    if card.collapsed {
+        return;
+    }
+
+    let arg_summary = format_tool_args_summary(&card.name, &card.arguments);
+    if !arg_summary.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("  args: {arg_summary}"),
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+
+    if let Some(output) = &card.output {
+        let is_diff = card.name == "edit_file" && !card.is_error && output.contains("@@ ");
+        for line in output.split('\n') {
+            let style = if is_diff {
+                diff_line_style(line)
+            } else if card.is_error {
+                Style::default().fg(Color::Red)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            lines.push(Line::from(Span::styled(
+                format!("  {line}"),
+                style,
+            )));
+        }
+    }
+}
+
+fn diff_line_style(line: &str) -> Style {
+    if line.starts_with("--- ") || line.starts_with("+++ ") {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else if line.starts_with("@@ ") {
+        Style::default().fg(Color::Cyan)
+    } else if line.starts_with('+') {
+        Style::default().fg(Color::Green)
+    } else if line.starts_with('-') {
+        Style::default().fg(Color::Red)
+    } else {
+        Style::default().fg(Color::Gray)
+    }
+}
+
+fn format_tool_target(name: &str, arguments: &str) -> String {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
+        match name {
+            "read_file" | "edit_file" | "list_dir" => {
+                if let Some(path) = value.get("path").and_then(|v| v.as_str()) {
+                    return truncate_chars(path, 50);
+                }
+                if name == "list_dir" {
+                    return ".".into();
+                }
+            }
+            "search" => {
+                let pat = value.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
+                if let Some(path) = value.get("path").and_then(|v| v.as_str()) {
+                    return truncate_chars(&format!("{pat} in {path}"), 50);
+                }
+                return truncate_chars(pat, 50);
+            }
+            "bash" => {
+                if let Some(cmd) = value.get("command").and_then(|v| v.as_str()) {
+                    let single_line = cmd.replace('\n', " ");
+                    return truncate_chars(&single_line, 50);
+                }
+            }
+            _ => {}
+        }
+    }
+    truncate_chars(&arguments.replace('\n', " "), 50)
+}
+
+fn format_tool_args_summary(name: &str, arguments: &str) -> String {
+    if arguments.trim().is_empty() {
+        return String::new();
+    }
+    if name == "edit_file"
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments)
+    {
+        let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
+        let old_len = value
+            .get("old_text")
+            .and_then(|v| v.as_str())
+            .map(str::len)
+            .unwrap_or(0);
+        let new_len = value
+            .get("new_text")
+            .and_then(|v| v.as_str())
+            .map(str::len)
+            .unwrap_or(0);
+        let mode = if old_len == 0 {
+            "create"
+        } else if value
+            .get("replace_all")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            "replace_all"
+        } else {
+            "replace"
+        };
+        return format!("path={path:?} ({mode} {old_len}B -> {new_len}B)");
+    }
+    truncate_chars(&arguments.replace('\n', " "), 120)
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}...")
+    } else {
+        collected
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,5 +1001,81 @@ mod tests {
             app.model_error.as_deref(),
             Some("Live catalog unavailable (showing defaults): HTTP 503 from https://ai-gateway.vercel.sh/v1/models")
         );
+    }
+
+    #[test]
+    fn tool_card_lifecycle_and_default_expansion() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+
+        // Non-diff tool starts and finishes collapsed by default.
+        app.on_agent_event(AgentEvent::ToolCallStarted {
+            id: "c1".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"src/lib.rs"}"#.into(),
+        });
+        assert_eq!(app.messages.len(), 2);
+        let read_card = app.messages[1].tool.as_ref().unwrap();
+        assert!(read_card.collapsed);
+        assert!(read_card.output.is_none());
+
+        app.on_agent_event(AgentEvent::ToolCallFinished {
+            id: "c1".into(),
+            name: "read_file".into(),
+            output: "1 | pub mod ai;\n2 | pub mod core;".into(),
+            is_error: false,
+        });
+        assert_eq!(app.messages.len(), 2);
+        let read_card = app.messages[1].tool.as_ref().unwrap();
+        assert!(read_card.collapsed);
+        assert!(!read_card.is_error);
+        assert_eq!(
+            read_card.output.as_deref(),
+            Some("1 | pub mod ai;\n2 | pub mod core;")
+        );
+
+        // edit_file is expanded by default for immediate diff preview.
+        app.on_agent_event(AgentEvent::ToolCallStarted {
+            id: "c2".into(),
+            name: "edit_file".into(),
+            arguments: r#"{"path":"src/lib.rs","old_text":"a","new_text":"b"}"#.into(),
+        });
+        app.on_agent_event(AgentEvent::ToolCallFinished {
+            id: "c2".into(),
+            name: "edit_file".into(),
+            output: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-a\n+b".into(),
+            is_error: false,
+        });
+        let edit_card = app.messages[2].tool.as_ref().unwrap();
+        assert!(!edit_card.collapsed);
+    }
+
+    #[test]
+    fn toggle_tool_cards_expands_then_collapses_all() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        app.on_agent_event(AgentEvent::ToolCallStarted {
+            id: "c1".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"a.rs"}"#.into(),
+        });
+        app.on_agent_event(AgentEvent::ToolCallStarted {
+            id: "c2".into(),
+            name: "edit_file".into(),
+            arguments: r#"{"path":"b.rs","old_text":"x","new_text":"y"}"#.into(),
+        });
+
+        // One collapsed (read_file), one expanded (edit_file) -> first toggle expands all.
+        app.toggle_tool_cards();
+        assert!(!app.messages[1].tool.as_ref().unwrap().collapsed);
+        assert!(!app.messages[2].tool.as_ref().unwrap().collapsed);
+
+        // All expanded -> next toggle collapses all.
+        app.toggle_tool_cards();
+        assert!(app.messages[1].tool.as_ref().unwrap().collapsed);
+        assert!(app.messages[2].tool.as_ref().unwrap().collapsed);
+
+        // All collapsed -> next toggle expands all.
+        app.toggle_tool_cards();
+        assert!(!app.messages[1].tool.as_ref().unwrap().collapsed);
+        assert!(!app.messages[2].tool.as_ref().unwrap().collapsed);
     }
 }

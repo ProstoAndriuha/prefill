@@ -11,6 +11,10 @@ use crate::core::events::{AgentEvent, AgentState, UserCommand};
 use crate::core::tool_executor::ToolExecutor;
 
 const CHANNEL_CAPACITY: usize = 256;
+const CODING_AGENT_SYSTEM_PROMPT: &str = "\
+You are ruy, a concise, accurate coding agent operating inside a local workspace sandbox. \
+Use the available tools (read_file, edit_file, bash, search, list_dir) to inspect files before making changes, \
+perform minimal exact edits with edit_file, and verify changes with tests or checks via bash when appropriate.";
 
 /// Handle returned to any frontend (TUI, CLI, or eval harness)
 /// to drive the background agent loop.
@@ -46,6 +50,9 @@ async fn run_loop(
     event_tx: mpsc::Sender<AgentEvent>,
 ) {
     let mut history: Vec<Message> = Vec::new();
+    if !tools.definitions().is_empty() {
+        history.push(Message::system(CODING_AGENT_SYSTEM_PROMPT));
+    }
     let async_cost_usd = Arc::new(Mutex::new(0.0_f64));
 
     while let Some(cmd) = cmd_rx.recv().await {
