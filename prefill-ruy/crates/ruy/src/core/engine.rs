@@ -13,6 +13,7 @@ use crate::core::compaction::{
 use crate::core::events::{AgentEvent, AgentState, UserCommand};
 use crate::core::permissions::{classify_tool_call, PermissionDecision, PermissionPolicy};
 use crate::core::tool_executor::ToolExecutor;
+use crate::extensions::HookRegistry;
 use crate::session::{
     build_replay_steps, messages_from_branch, reconstruct_branch, rewind_target, SessionNodeKind,
     SessionStore,
@@ -65,6 +66,8 @@ pub struct AgentOptions {
     pub compaction_config: CompactionConfig,
     pub compaction_hook: Option<Arc<dyn CompactionHook>>,
     pub session_store: Option<Arc<SessionStore>>,
+    pub skills_prompt: Option<String>,
+    pub hooks: Option<Arc<HookRegistry>>,
 }
 
 /// Spawns the background agent loop on the Tokio runtime with explicit permission and compaction settings.
@@ -84,7 +87,7 @@ pub fn spawn_agent_with_config(
             policy,
             compaction_config,
             compaction_hook,
-            session_store: None,
+            ..AgentOptions::default()
         },
     )
 }
@@ -222,16 +225,28 @@ impl SessionTracker {
     }
 }
 
+fn build_system_prompt(has_tools: bool, skills_prompt: Option<&str>) -> Option<String> {
+    let skills = skills_prompt.filter(|s| !s.trim().is_empty());
+    match (has_tools, skills) {
+        (true, Some(s)) => Some(format!("{CODING_AGENT_SYSTEM_PROMPT}\n\n{s}")),
+        (true, None) => Some(CODING_AGENT_SYSTEM_PROMPT.to_string()),
+        (false, Some(s)) => Some(s.to_string()),
+        (false, None) => None,
+    }
+}
+
 fn rebuild_history_with_system_prompt(
-    has_tools: bool,
+    system_prompt: Option<&str>,
     loaded_messages: &[Message],
 ) -> Vec<Message> {
     let mut history = Vec::with_capacity(loaded_messages.len() + 1);
-    let already_has_agent_prompt = loaded_messages
-        .first()
-        .is_some_and(|m| m.role == ChatRole::System && m.content.as_deref() == Some(CODING_AGENT_SYSTEM_PROMPT));
-    if has_tools && !already_has_agent_prompt {
-        history.push(Message::system(CODING_AGENT_SYSTEM_PROMPT));
+    if let Some(prompt) = system_prompt {
+        let already_has_prompt = loaded_messages
+            .first()
+            .is_some_and(|m| m.role == ChatRole::System && m.content.as_deref() == Some(prompt));
+        if !already_has_prompt {
+            history.push(Message::system(prompt));
+        }
     }
     history.extend(loaded_messages.iter().cloned());
     history
@@ -264,11 +279,21 @@ async fn run_loop(
         compaction_config,
         compaction_hook,
         session_store,
+        skills_prompt,
+        hooks,
     } = options;
+    let compaction_hook: Option<Arc<dyn CompactionHook>> = match (compaction_hook, hooks.as_ref()) {
+        (Some(explicit), _) => Some(explicit),
+        (None, Some(registry)) if !registry.is_empty() => {
+            Some(Arc::clone(registry) as Arc<dyn CompactionHook>)
+        }
+        (None, _) => None,
+    };
     let has_tools = !tools.definitions().is_empty();
+    let system_prompt = build_system_prompt(has_tools, skills_prompt.as_deref());
     let mut history: Vec<Message> = Vec::new();
-    if has_tools {
-        history.push(Message::system(CODING_AGENT_SYSTEM_PROMPT));
+    if let Some(ref prompt) = system_prompt {
+        history.push(Message::system(prompt.clone()));
     }
     let async_cost_usd = Arc::new(Mutex::new(0.0_f64));
     let mut session = SessionTracker::new(session_store);
@@ -285,6 +310,7 @@ async fn run_loop(
                     &mut policy,
                     &compaction_config,
                     compaction_hook.as_ref(),
+                    hooks.as_ref(),
                     &async_cost_usd,
                     &mut session,
                     &mut history,
@@ -372,7 +398,10 @@ async fn run_loop(
                         let node_count = nodes.len();
                         let branch = reconstruct_branch(&nodes, None);
                         let loaded_messages = messages_from_branch(&branch);
-                        history = rebuild_history_with_system_prompt(has_tools, &loaded_messages);
+                        history = rebuild_history_with_system_prompt(
+                            system_prompt.as_deref(),
+                            &loaded_messages,
+                        );
                         session.active_session_id = Some(session_id.clone());
                         session.active_leaf_id = branch.last().map(|n| n.id.clone());
                         if let Ok(mut guard) = async_cost_usd.lock() {
@@ -419,7 +448,10 @@ async fn run_loop(
                         };
                         let rewound_branch = reconstruct_branch(&nodes, Some(&target_id));
                         let loaded_messages = messages_from_branch(&rewound_branch);
-                        history = rebuild_history_with_system_prompt(has_tools, &loaded_messages);
+                        history = rebuild_history_with_system_prompt(
+                            system_prompt.as_deref(),
+                            &loaded_messages,
+                        );
                         session.active_leaf_id = Some(target_id);
                         let _ = event_tx
                             .send(AgentEvent::SessionLoaded {
@@ -510,6 +542,7 @@ async fn run_turn(
     policy: &mut PermissionPolicy,
     compaction_config: &CompactionConfig,
     compaction_hook: Option<&Arc<dyn CompactionHook>>,
+    hooks: Option<&Arc<HookRegistry>>,
     async_cost_usd: &Arc<Mutex<f64>>,
     session: &mut SessionTracker,
     history: &mut Vec<Message>,
@@ -838,7 +871,7 @@ async fn run_turn(
 
         let mut in_executing_state = false;
 
-        for call in tool_calls {
+        for mut call in tool_calls {
             if event_tx
                 .send(AgentEvent::ToolCallStarted {
                     id: call.id.clone(),
@@ -942,7 +975,31 @@ async fn run_turn(
                 in_executing_state = true;
             }
 
-            let output = {
+            if let Some(hook_registry) = hooks
+                && let Err(reason) = hook_registry.run_before_tool(&mut call).await
+            {
+                let blocked_output = format!("Blocked by hook: {reason}");
+                if event_tx
+                    .send(AgentEvent::ToolCallFinished {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        output: blocked_output.clone(),
+                        is_error: true,
+                    })
+                    .await
+                    .is_err()
+                {
+                    return true;
+                }
+                let tool_msg = Message::tool_result(call.id, call.name, blocked_output);
+                session
+                    .record_message(provider.model(), &tool_msg, event_tx)
+                    .await;
+                history.push(tool_msg);
+                continue;
+            }
+
+            let mut output = {
                 let exec_fut = tools.execute(&call);
                 tokio::pin!(exec_fut);
 
@@ -989,6 +1046,10 @@ async fn run_turn(
                     }
                 }
             };
+
+            if let Some(hook_registry) = hooks {
+                hook_registry.run_after_tool(&call, &mut output).await;
+            }
 
             if event_tx
                 .send(AgentEvent::ToolCallFinished {
@@ -2163,5 +2224,122 @@ mod tests {
         handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
         handle.task.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn before_tool_hook_blocks_and_after_tool_hook_mutates_output() {
+        use crate::extensions::{HookAction, LifecycleHook};
+
+        struct SelectiveHook;
+
+        #[async_trait]
+        impl LifecycleHook for SelectiveHook {
+            async fn before_tool(&self, call: &ToolCall) -> HookAction {
+                if call.arguments.contains("blocked") {
+                    HookAction::Block("policy violation".into())
+                } else {
+                    HookAction::Continue
+                }
+            }
+
+            async fn after_tool(&self, _call: &ToolCall, output: &mut ToolOutput) {
+                output.content.push_str(" [audited]");
+            }
+        }
+
+        let mut registry = HookRegistry::new();
+        registry.register(Arc::new(SelectiveHook));
+
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/v1",
+            vec![
+                vec![
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 0,
+                        id: Some("call_block".into()),
+                        name: Some("echo".into()),
+                        arguments_delta: Some(r#"{"text":"blocked"}"#.into()),
+                    }),
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 1,
+                        id: Some("call_allow".into()),
+                        name: Some("echo".into()),
+                        arguments_delta: Some(r#"{"text":"allowed"}"#.into()),
+                    }),
+                    StreamEvent::FinishReason(FinishReason::ToolCalls),
+                    StreamEvent::Done,
+                ],
+                vec![StreamEvent::TextDelta("done".into()), StreamEvent::Done],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let tools = Arc::new(EchoToolExecutor::new());
+
+        let mut handle = spawn_agent_with_options(
+            provider,
+            tools.clone(),
+            AgentBudget::default(),
+            AgentOptions {
+                policy: PermissionPolicy::allow_all(),
+                hooks: Some(Arc::new(registry)),
+                skills_prompt: Some("<available_skills>\n</available_skills>".into()),
+                ..AgentOptions::default()
+            },
+        );
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("run both".into()))
+            .await
+            .unwrap();
+
+        let mut finished = Vec::new();
+        while let Some(ev) = handle.event_rx.recv().await {
+            match ev {
+                AgentEvent::ToolCallFinished {
+                    id,
+                    output,
+                    is_error,
+                    ..
+                } => finished.push((id, output, is_error)),
+                AgentEvent::TurnFinished => break,
+                _ => {}
+            }
+        }
+
+        assert_eq!(finished.len(), 2);
+        assert_eq!(
+            finished[0],
+            (
+                "call_block".into(),
+                "Blocked by hook: policy violation".into(),
+                true
+            )
+        );
+        assert_eq!(
+            finished[1],
+            (
+                "call_allow".into(),
+                r#"echoed: {"text":"allowed"} [audited]"#.into(),
+                false
+            )
+        );
+
+        // Only the allowed call reached the executor.
+        {
+            let executed = tools.calls.lock().unwrap();
+            assert_eq!(executed.len(), 1);
+            assert_eq!(executed[0].id, "call_allow");
+        }
+
+        // Skills prompt was appended to the system message.
+        {
+            let calls = recorded.lock().unwrap();
+            let sys = calls[0][0].content.as_deref().unwrap();
+            assert!(sys.contains("<available_skills>"));
+        }
+
+        handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        handle.task.await.unwrap();
     }
 }

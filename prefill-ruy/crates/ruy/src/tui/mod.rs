@@ -16,8 +16,8 @@ use crate::core::{
     spawn_agent_with_options, AgentBudget, AgentOptions, PermissionDecision, RiskLevel,
     ToolExecutor, UserCommand,
 };
-use crate::session::SessionStore;
 use crate::tools::LocalSandbox;
+use crate::session::SessionStore;
 use crate::tui::app::App;
 use crate::tui::terminal::TerminalGuard;
 
@@ -48,20 +48,13 @@ pub async fn run(
     tools: Arc<dyn ToolExecutor>,
     sandbox: Arc<LocalSandbox>,
     budget: AgentBudget,
-    session_store: Option<Arc<SessionStore>>,
+    options: AgentOptions,
 ) -> Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let mut app = App::new(provider.model().to_string(), provider.is_mock());
     let mut active_provider = Arc::clone(&provider);
-    let mut handle = spawn_agent_with_options(
-        provider,
-        tools,
-        budget,
-        AgentOptions {
-            session_store: session_store.clone(),
-            ..AgentOptions::default()
-        },
-    );
+    let session_store = options.session_store.clone();
+    let mut handle = spawn_agent_with_options(provider, tools, budget, options);
     let mut terminal_events = EventStream::new();
     let (models_tx, mut models_rx) = mpsc::channel::<Result<Vec<String>, String>>(4);
 
