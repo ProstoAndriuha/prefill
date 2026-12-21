@@ -1,12 +1,16 @@
 mod app;
+mod commands;
 mod markdown;
 mod mentions;
 mod terminal;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
-use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+};
 use futures::StreamExt;
 use tokio::sync::mpsc;
 
@@ -16,8 +20,8 @@ use crate::core::{
     spawn_agent_with_options, AgentBudget, AgentOptions, PermissionDecision, RiskLevel,
     ToolExecutor, UserCommand,
 };
-use crate::tools::LocalSandbox;
 use crate::session::SessionStore;
+use crate::tools::{LocalSandbox, Sandbox};
 use crate::tui::app::App;
 use crate::tui::terminal::TerminalGuard;
 
@@ -34,13 +38,16 @@ Slash commands:
   /help          Show this help message
 
 Keybindings:
-  Enter          Send prompt
+  Enter          Send prompt (or run highlighted slash command)
+  Tab            Autocomplete highlighted slash command
   Alt+Enter      Insert newline (Shift+Enter where supported)
-  Up / Down      Cycle input history (preserves current draft)
+  Up / Down      Navigate slash suggestions or cycle input history
+  Shift+Up/Down  Scroll transcript up/down 1 line
+  Mouse wheel    Scroll transcript or modal list
   PgUp / PgDn    Scroll transcript up/down 5 lines (or Ctrl+U / Ctrl+D)
   Home / End     Jump to top / bottom of transcript (auto-follows at bottom)
   Ctrl+O         Toggle expand/collapse all tool cards
-  Ctrl+C / Esc   Cancel active turn (or quit when idle)
+  Ctrl+C / Esc   Dismiss suggestions, cancel active turn, or quit when idle
   @path/to/file  Attach workspace file content to prompt";
 
 pub async fn run(
@@ -52,16 +59,23 @@ pub async fn run(
 ) -> Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let mut app = App::new(provider.model().to_string(), provider.is_mock());
+    if let Some(name) = sandbox.root().file_name().and_then(|n| n.to_str()) {
+        app.set_workspace_name(name);
+    }
     let mut active_provider = Arc::clone(&provider);
     let session_store = options.session_store.clone();
     let mut handle = spawn_agent_with_options(provider, tools, budget, options);
     let mut terminal_events = EventStream::new();
     let (models_tx, mut models_rx) = mpsc::channel::<Result<Vec<String>, String>>(4);
+    let mut spinner_interval = tokio::time::interval(Duration::from_millis(100));
+    spinner_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     // Draw the initial frame before waiting for any events.
     guard.terminal.draw(|frame| app.draw(frame))?;
 
     while !app.should_quit {
+        let mut should_redraw = true;
+
         tokio::select! {
             maybe_term_event = terminal_events.next() => {
                 match maybe_term_event {
@@ -77,10 +91,15 @@ pub async fn run(
                         )
                         .await?;
                     }
+                    Some(Ok(Event::Mouse(mouse))) => {
+                        should_redraw = handle_mouse_event(mouse.kind, &mut app);
+                    }
                     Some(Ok(Event::Resize(_, _))) => {
                         // Nothing to update in `App`; the redraw below adapts to the new size.
                     }
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => {
+                        should_redraw = false;
+                    }
                     Some(Err(err)) => {
                         return Err(err.into());
                     }
@@ -103,9 +122,15 @@ pub async fn run(
             Some(models) = models_rx.recv() => {
                 app.on_models_loaded(models);
             }
+
+            _ = spinner_interval.tick(), if app.is_streaming || app.model_loading => {
+                app.advance_spinner();
+            }
         }
 
-        guard.terminal.draw(|frame| app.draw(frame))?;
+        if should_redraw {
+            guard.terminal.draw(|frame| app.draw(frame))?;
+        }
     }
 
     // Drop the terminal event stream before restoring raw mode.
@@ -117,6 +142,36 @@ pub async fn run(
 
     // `guard` is dropped automatically here, restoring the user's normal shell.
     Ok(())
+}
+
+fn handle_mouse_event(kind: MouseEventKind, app: &mut App) -> bool {
+    match kind {
+        MouseEventKind::ScrollUp => {
+            if app.model_modal_open {
+                app.model_select_prev();
+            } else if app.sessions_modal_open {
+                app.session_select_prev();
+            } else if !app.has_open_modal() {
+                app.scroll_by(-3);
+            } else {
+                return false;
+            }
+            true
+        }
+        MouseEventKind::ScrollDown => {
+            if app.model_modal_open {
+                app.model_select_next();
+            } else if app.sessions_modal_open {
+                app.session_select_next();
+            } else if !app.has_open_modal() {
+                app.scroll_by(3);
+            } else {
+                return false;
+            }
+            true
+        }
+        _ => false,
+    }
 }
 
 async fn handle_key_event(
@@ -149,6 +204,8 @@ async fn handle_key_event(
         return handle_sessions_modal_key(key, app, cmd_tx).await;
     }
 
+    let slash_open = !app.slash_suggestions().is_empty();
+
     match (key.code, key.modifiers) {
         (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
             if app.is_streaming {
@@ -161,17 +218,24 @@ async fn handle_key_event(
             app.toggle_tool_cards();
         }
         (KeyCode::Char('u'), m) if m.contains(KeyModifiers::CONTROL) => {
-            app.scroll_up_by(5);
+            app.scroll_by(-5);
         }
         (KeyCode::Char('d'), m) if m.contains(KeyModifiers::CONTROL) => {
-            app.scroll_down_by(5);
+            app.scroll_by(5);
         }
-        (KeyCode::PageUp, _) => app.scroll_up_by(5),
-        (KeyCode::PageDown, _) => app.scroll_down_by(5),
+        (KeyCode::PageUp, _) => app.scroll_by(-5),
+        (KeyCode::PageDown, _) => app.scroll_by(5),
+        (KeyCode::Up, m) if m.contains(KeyModifiers::SHIFT) => app.scroll_by(-1),
+        (KeyCode::Down, m) if m.contains(KeyModifiers::SHIFT) => app.scroll_by(1),
         (KeyCode::Home, _) => app.scroll_to_top(),
         (KeyCode::End, _) => app.scroll_to_bottom(),
+        (KeyCode::Tab, _) if slash_open => {
+            app.slash_autocomplete();
+        }
         (KeyCode::Esc, _) => {
-            if app.is_streaming {
+            if slash_open {
+                app.slash_dismissed = true;
+            } else if app.is_streaming {
                 let _ = cmd_tx.send(UserCommand::Cancel).await;
             }
         }
@@ -179,18 +243,27 @@ async fn handle_key_event(
             if m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::SHIFT) =>
         {
             app.input.push('\n');
+            app.on_input_changed();
         }
         (KeyCode::Enter, _) => {
             if !app.is_streaming {
+                if slash_open && let Some(cmd) = app.slash_selected_command() {
+                    app.input = cmd.to_string();
+                    app.slash_selected = 0;
+                    app.slash_dismissed = false;
+                }
                 let trimmed = app.input.trim().to_string();
                 if trimmed == "/key" {
                     app.input.clear();
+                    app.on_input_changed();
                     app.open_api_key_modal();
                 } else if trimmed == "/model" {
                     app.input.clear();
+                    app.on_input_changed();
                     open_model_picker(app, active_provider, models_tx);
                 } else if let Some(rest) = trimmed.strip_prefix("/model ") {
                     app.input.clear();
+                    app.on_input_changed();
                     let model_id = rest.trim();
                     if model_id.is_empty() {
                         open_model_picker(app, active_provider, models_tx);
@@ -199,22 +272,27 @@ async fn handle_key_event(
                     }
                 } else if trimmed == "/help" {
                     app.input.clear();
+                    app.on_input_changed();
                     app.auto_scroll = true;
                     app.push_system_message(HELP_TEXT);
                 } else if trimmed == "/clear" {
                     app.input.clear();
+                    app.on_input_changed();
                     cmd_tx.send(UserCommand::ClearHistory).await?;
                     app.clear_conversation();
                 } else if trimmed == "/cost" {
                     app.input.clear();
+                    app.on_input_changed();
                     app.auto_scroll = true;
                     app.push_system_message(app.format_cost_summary());
                 } else if trimmed == "/compact" {
                     app.input.clear();
+                    app.on_input_changed();
                     app.auto_scroll = true;
                     cmd_tx.send(UserCommand::Compact).await?;
                 } else if trimmed == "/sessions" {
                     app.input.clear();
+                    app.on_input_changed();
                     if let Some(store) = session_store {
                         match store.list_sessions() {
                             Ok(sessions) => app.open_sessions_modal(sessions),
@@ -229,6 +307,7 @@ async fn handle_key_event(
                     }
                 } else if trimmed == "/rewind" || trimmed.starts_with("/rewind ") {
                     app.input.clear();
+                    app.on_input_changed();
                     app.auto_scroll = true;
                     let arg = trimmed.strip_prefix("/rewind").unwrap_or("").trim();
                     let steps_back = if arg.is_empty() {
@@ -246,11 +325,13 @@ async fn handle_key_event(
                     }
                 } else if trimmed == "/replay" {
                     app.input.clear();
+                    app.on_input_changed();
                     app.auto_scroll = true;
                     cmd_tx.send(UserCommand::Replay).await?;
                 } else if trimmed.starts_with('/') {
                     let cmd = trimmed.split_whitespace().next().unwrap_or(&trimmed);
                     app.input.clear();
+                    app.on_input_changed();
                     app.auto_scroll = true;
                     app.push_system_message(format!(
                         "Unknown command '{cmd}'. Type /help for available commands."
@@ -274,11 +355,15 @@ async fn handle_key_event(
         }
         (KeyCode::Backspace, _) => {
             app.input.pop();
+            app.on_input_changed();
         }
+        (KeyCode::Up, _) if slash_open => app.slash_select_prev(),
+        (KeyCode::Down, _) if slash_open => app.slash_select_next(),
         (KeyCode::Up, _) => app.history_prev(),
         (KeyCode::Down, _) => app.history_next(),
         (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
             app.input.push(c);
+            app.on_input_changed();
         }
         _ => {}
     }

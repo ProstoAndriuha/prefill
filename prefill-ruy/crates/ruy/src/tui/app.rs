@@ -1,9 +1,12 @@
 use std::cell::Cell;
 
-use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Wrap,
+};
 use ratatui::Frame;
 
 use crate::ai::gateway::DEFAULT_MODELS;
@@ -12,7 +15,18 @@ use crate::core::{
     context_window_for_model, AgentEvent, AgentState, PermissionDecision, RiskLevel,
 };
 use crate::session::SessionSummary;
+use crate::tui::commands::{self, SlashCommandSpec};
 use crate::tui::markdown;
+
+const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+const HEADER_BG: Color = Color::Indexed(235);
+const SELECTED_BG: Color = Color::Indexed(236);
+const POPUP_BG: Color = Color::Indexed(234);
+const BORDER_MUTED: Color = Color::Indexed(240);
+const MUTED_FG: Color = Color::Indexed(245);
+const SYS_FG: Color = Color::Indexed(246);
+const DIVIDER_FG: Color = Color::Indexed(241);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -90,6 +104,10 @@ pub struct App {
     pub status: String,
     pub model: String,
     pub is_mock: bool,
+    pub workspace_name: String,
+    pub spinner_tick: usize,
+    pub slash_selected: usize,
+    pub slash_dismissed: bool,
     pub ttft_ms: Option<u64>,
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
@@ -125,21 +143,19 @@ pub struct App {
 
 impl App {
     pub fn new(model: String, is_mock: bool) -> Self {
-        let welcome = if is_mock {
-            "Welcome to ruy (mock mode). Enter an API key or run /help, /key, or /model anytime."
-        } else {
-            "Welcome to ruy. Type a prompt and press Enter (/help for commands & shortcuts, @file to attach files)."
-        };
-
         let context_window = context_window_for_model(&model);
         Self {
-            messages: vec![ChatMessage::new(Role::System, welcome)],
+            messages: Vec::new(),
             input: String::new(),
             is_streaming: false,
             agent_state: AgentState::Idle,
             status: "Idle".into(),
             model,
             is_mock,
+            workspace_name: String::new(),
+            spinner_tick: 0,
+            slash_selected: 0,
+            slash_dismissed: false,
             ttft_ms: None,
             prompt_tokens: None,
             completion_tokens: None,
@@ -172,6 +188,89 @@ impl App {
             session_selected: 0,
             pending_approval: None,
         }
+    }
+
+    pub fn set_workspace_name(&mut self, name: impl Into<String>) {
+        self.workspace_name = name.into();
+    }
+
+    pub fn advance_spinner(&mut self) {
+        self.spinner_tick = (self.spinner_tick + 1) % SPINNER_FRAMES.len();
+    }
+
+    pub fn spinner_frame(&self) -> &'static str {
+        SPINNER_FRAMES[self.spinner_tick % SPINNER_FRAMES.len()]
+    }
+
+    pub fn has_open_modal(&self) -> bool {
+        self.pending_approval.is_some()
+            || self.api_key_modal_open
+            || self.model_modal_open
+            || self.sessions_modal_open
+    }
+
+    pub fn slash_suggestions(&self) -> Vec<&'static SlashCommandSpec> {
+        if self.slash_dismissed
+            || self.is_streaming
+            || self.has_open_modal()
+            || !self.input.starts_with('/')
+            || self.input.contains(' ')
+            || self.input.contains('\n')
+        {
+            return Vec::new();
+        }
+        commands::filter_slash_commands(&self.input)
+    }
+
+    pub fn on_input_changed(&mut self) {
+        self.slash_dismissed = false;
+        let count = self.slash_suggestions().len();
+        if count == 0 {
+            self.slash_selected = 0;
+        } else {
+            self.slash_selected = self.slash_selected.min(count - 1);
+        }
+    }
+
+    pub fn slash_select_prev(&mut self) {
+        let count = self.slash_suggestions().len();
+        if count == 0 {
+            self.slash_selected = 0;
+        } else {
+            self.slash_selected = self.slash_selected.min(count - 1).saturating_sub(1);
+        }
+    }
+
+    pub fn slash_select_next(&mut self) {
+        let count = self.slash_suggestions().len();
+        if count == 0 {
+            self.slash_selected = 0;
+        } else {
+            self.slash_selected = (self.slash_selected + 1).min(count - 1);
+        }
+    }
+
+    pub fn slash_selected_command(&self) -> Option<&'static str> {
+        let suggestions = self.slash_suggestions();
+        if suggestions.is_empty() {
+            return None;
+        }
+        let idx = self.slash_selected.min(suggestions.len() - 1);
+        Some(suggestions[idx].name)
+    }
+
+    pub fn slash_autocomplete(&mut self) -> bool {
+        let Some(cmd) = self.slash_selected_command() else {
+            return false;
+        };
+        self.input = if cmd == "/rewind" {
+            format!("{cmd} ")
+        } else {
+            cmd.to_string()
+        };
+        self.slash_selected = 0;
+        self.slash_dismissed = false;
+        true
     }
 
     pub fn approval_select_prev(&mut self) {
@@ -465,6 +564,7 @@ impl App {
                 self.input = self.input_history[prev].clone();
             }
         }
+        self.on_input_changed();
     }
 
     pub fn history_next(&mut self) {
@@ -479,6 +579,7 @@ impl App {
             self.history_cursor = None;
             self.input = std::mem::take(&mut self.draft_input);
         }
+        self.on_input_changed();
     }
 
     /// Toggles expand/collapse state across all tool cards in the transcript.
@@ -508,6 +609,8 @@ impl App {
 
         let prompt = trimmed.to_string();
         self.input.clear();
+        self.slash_selected = 0;
+        self.slash_dismissed = false;
         self.record_history(&prompt);
         self.auto_scroll = true;
         self.messages.push(ChatMessage::new(Role::User, prompt.clone()));
@@ -857,9 +960,25 @@ impl App {
         }
     }
 
+    pub fn scroll_by(&mut self, delta: i32) {
+        if delta < 0 {
+            let amount = delta.unsigned_abs().min(u16::MAX as u32) as u16;
+            self.scroll_up_by(amount);
+        } else if delta > 0 {
+            let amount = (delta as u32).min(u16::MAX as u32) as u16;
+            self.scroll_down_by(amount);
+        }
+    }
+
     pub fn scroll_up_by(&mut self, lines: u16) {
+        let max = self.last_max_scroll.get();
+        if max == 0 {
+            self.scroll = 0;
+            self.auto_scroll = true;
+            return;
+        }
         if self.auto_scroll {
-            self.scroll = self.last_max_scroll.get();
+            self.scroll = max;
             self.auto_scroll = false;
         }
         self.scroll = self.scroll.saturating_sub(lines);
@@ -867,6 +986,15 @@ impl App {
 
     pub fn scroll_down_by(&mut self, lines: u16) {
         let max = self.last_max_scroll.get();
+        if max == 0 {
+            self.scroll = 0;
+            self.auto_scroll = true;
+            return;
+        }
+        if self.auto_scroll {
+            self.scroll = max;
+            return;
+        }
         let next = self.scroll.saturating_add(lines);
         if next >= max {
             self.scroll = max;
@@ -877,8 +1005,9 @@ impl App {
     }
 
     pub fn scroll_to_top(&mut self) {
+        let max = self.last_max_scroll.get();
         self.scroll = 0;
-        self.auto_scroll = false;
+        self.auto_scroll = max == 0;
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -886,86 +1015,260 @@ impl App {
         self.auto_scroll = true;
     }
 
-    /// Draws the entire TUI frame from current state (Transcript + Status Bar + Input + optional modal).
+    /// Draws the entire TUI frame from current state (Header + Transcript + Input + Footer + optional popup/modal).
     pub fn draw(&self, frame: &mut Frame) {
+        let area = frame.area();
+        // Inner width of composer: full width - 2 borders - 2 prefix ("❯ " / "  ").
+        let input_text_width = area.width.saturating_sub(4).max(1) as usize;
+        let (input_rows, cursor_row, cursor_col) =
+            wrap_input_lines(&self.input, input_text_width);
+        let input_height = (input_rows.len() as u16).clamp(1, 4) + 2;
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Min(1),
                 Constraint::Length(1),
-                Constraint::Length(5),
+                Constraint::Min(1),
+                Constraint::Length(input_height),
+                Constraint::Length(1),
             ])
-            .split(frame.area());
+            .split(area);
 
-        let transcript_area = chunks[0];
-        let status_area = chunks[1];
+        let header_area = chunks[0];
+        let transcript_area = chunks[1];
         let input_area = chunks[2];
+        let footer_area = chunks[3];
 
-        // 1. Transcript pane
-        let mut lines: Vec<Line> = Vec::new();
+        self.draw_header(frame, header_area);
+        self.draw_transcript(frame, transcript_area);
+        self.draw_input(frame, input_area, &input_rows);
+        self.draw_footer(frame, footer_area);
+
+        if let Some(approval) = &self.pending_approval {
+            self.draw_approval_modal(frame, approval);
+        } else if self.api_key_modal_open {
+            self.draw_api_key_modal(frame);
+        } else if self.model_modal_open {
+            self.draw_model_modal(frame);
+        } else if self.sessions_modal_open {
+            self.draw_sessions_modal(frame);
+        } else {
+            let suggestions = self.slash_suggestions();
+            if !suggestions.is_empty() {
+                self.draw_slash_suggestions(frame, transcript_area, input_area, &suggestions);
+            }
+
+            let inner = Rect::new(
+                input_area.x + 1,
+                input_area.y + 1,
+                input_area.width.saturating_sub(2),
+                input_area.height.saturating_sub(2),
+            );
+            if inner.width > 0 && inner.height > 0 {
+                let visible_rows = inner.height as usize;
+                let scroll_y = input_rows.len().saturating_sub(visible_rows);
+                let rel_row = cursor_row.saturating_sub(scroll_y as u16);
+                let cursor_x =
+                    (inner.x + 2 + cursor_col).min(inner.right().saturating_sub(1));
+                let cursor_y = (inner.y + rel_row).min(inner.bottom().saturating_sub(1));
+                frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+            }
+        }
+    }
+
+    fn draw_header(&self, frame: &mut Frame, area: Rect) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let bg = Style::default().bg(HEADER_BG);
+        let div_style = bg.fg(DIVIDER_FG);
+
+        let (state_text, state_color, state_bold) =
+            if self.pending_approval.is_some() || self.agent_state == AgentState::AwaitingApproval {
+                ("▲ Approval".to_string(), Color::Yellow, true)
+            } else if self.is_streaming {
+                let label = if self.agent_state == AgentState::ExecutingTools {
+                    "Running tools…"
+                } else {
+                    "Thinking…"
+                };
+                (format!("{} {label}", self.spinner_frame()), Color::Cyan, true)
+            } else if self.agent_state == AgentState::Error {
+                ("✕ Error".to_string(), Color::Red, true)
+            } else if self.agent_state == AgentState::Cancelled {
+                ("◦ Cancelled".to_string(), Color::Yellow, false)
+            } else {
+                ("● Ready".to_string(), Color::Green, false)
+            };
+
+        let mut state_style = bg.fg(state_color);
+        if state_bold {
+            state_style = state_style.add_modifier(Modifier::BOLD);
+        }
+
+        let (ctx_raw, ctx_color) = self.format_context_bar();
+        let ctx_display = ctx_raw.replace("ctx:", "ctx ");
+
+        let right_spans = vec![
+            Span::styled(state_text, state_style),
+            Span::styled("  │  ", div_style),
+            Span::styled(ctx_display, bg.fg(ctx_color)),
+            Span::styled(" ", bg),
+        ];
+        let right_width: usize = right_spans.iter().map(Span::width).sum();
+
+        let mut left_spans = vec![
+            Span::styled(
+                " ◆ ruy ",
+                bg.fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("│ ", div_style),
+            Span::styled(
+                self.model.clone(),
+                bg.fg(Color::White).add_modifier(Modifier::BOLD),
+            ),
+        ];
+        if self.is_mock {
+            left_spans.push(Span::styled(" [mock]", bg.fg(Color::Yellow)));
+        }
+
+        let base_left_width: usize = left_spans.iter().map(Span::width).sum();
+        if !self.workspace_name.is_empty() {
+            let ws_extra = 5 + Span::raw(self.workspace_name.as_str()).width();
+            if base_left_width + ws_extra + 2 + right_width <= area.width as usize {
+                left_spans.push(Span::styled("  │  ", div_style));
+                left_spans.push(Span::styled(
+                    self.workspace_name.clone(),
+                    bg.fg(Color::Indexed(248)),
+                ));
+            }
+        }
+
+        let left_width: usize = left_spans.iter().map(Span::width).sum();
+        let gap = (area.width as usize).saturating_sub(left_width + right_width);
+
+        let mut spans = left_spans;
+        if gap > 0 {
+            spans.push(Span::styled(" ".repeat(gap), bg));
+        }
+        spans.extend(right_spans);
+
+        let header = Paragraph::new(Line::from(spans)).style(bg);
+        frame.render_widget(header, area);
+    }
+
+    fn draw_transcript(&self, frame: &mut Frame, area: Rect) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+
+        if self.messages.is_empty() {
+            self.last_max_scroll.set(0);
+            self.draw_welcome(frame, area);
+            return;
+        }
+
+        let mut lines: Vec<Line<'static>> = vec![Line::from("")];
         for msg in &self.messages {
             if let Some(card) = &msg.tool {
-                render_tool_card(card, &mut lines);
+                render_tool_card(card, self.spinner_frame(), &mut lines);
                 lines.push(Line::from(""));
                 continue;
             }
 
-            let (label, color) = match msg.role {
-                Role::User => ("You: ", Color::Cyan),
-                Role::Assistant => ("ruy: ", Color::Green),
-                Role::System => ("sys: ", Color::Yellow),
-                Role::Tool => ("tool: ", Color::Magenta),
-            };
-
-            let prefix = Span::styled(
-                label,
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            );
-
             match msg.role {
+                Role::User => {
+                    let bar = Span::styled("▎ ", Style::default().fg(Color::Cyan));
+                    lines.push(Line::from(vec![
+                        bar.clone(),
+                        Span::styled(
+                            "You",
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
+                    for content_line in msg.content.split('\n') {
+                        lines.push(Line::from(vec![
+                            bar.clone(),
+                            Span::styled(
+                                content_line.to_string(),
+                                Style::default().fg(Color::White),
+                            ),
+                        ]));
+                    }
+                }
                 Role::Assistant => {
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            "◆ ",
+                            Style::default()
+                                .fg(Color::Green)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            "ruy",
+                            Style::default()
+                                .fg(Color::Green)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    ]));
                     let md_lines = markdown::render_markdown(&msg.content);
-                    if md_lines.is_empty() {
-                        lines.push(Line::from(prefix));
-                    } else {
-                        for (i, md_line) in md_lines.into_iter().enumerate() {
-                            let mut spans = Vec::with_capacity(md_line.spans.len() + 1);
-                            if i == 0 {
-                                spans.push(prefix.clone());
-                            } else {
-                                spans.push(Span::raw("     "));
-                            }
-                            spans.extend(md_line.spans);
-                            lines.push(Line::from(spans));
-                        }
+                    for md_line in md_lines {
+                        let mut spans = Vec::with_capacity(md_line.spans.len() + 1);
+                        spans.push(Span::raw("  "));
+                        spans.extend(md_line.spans);
+                        lines.push(Line::from(spans));
                     }
                 }
                 Role::System => {
-                    let sys_style = Style::default().fg(Color::Yellow);
+                    let is_err = msg.content.starts_with("Error:")
+                        || msg.content.starts_with("Failed")
+                        || msg.content.starts_with("Budget exceeded:")
+                        || msg.content.starts_with("Loop detected:");
+                    let sys_style = Style::default().fg(if is_err { Color::Red } else { SYS_FG });
                     let mut msg_lines = msg.content.split('\n');
                     let first = msg_lines.next().unwrap_or("");
-                    lines.push(Line::from(vec![prefix, Span::styled(first, sys_style)]));
+                    lines.push(Line::from(vec![
+                        Span::styled("  • ", sys_style),
+                        Span::styled(first.to_string(), sys_style),
+                    ]));
                     for continuation in msg_lines {
                         lines.push(Line::from(Span::styled(
-                            format!("     {continuation}"),
+                            format!("    {continuation}"),
                             sys_style,
                         )));
                     }
                 }
-                Role::User | Role::Tool => {
+                Role::Tool => {
                     let mut msg_lines = msg.content.split('\n');
                     let first = msg_lines.next().unwrap_or("");
-                    lines.push(Line::from(vec![prefix, Span::raw(first)]));
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            "  ▸ ",
+                            Style::default()
+                                .fg(Color::Magenta)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(first.to_string()),
+                    ]));
                     for continuation in msg_lines {
-                        lines.push(Line::from(format!("     {continuation}")));
+                        lines.push(Line::from(format!("    {continuation}")));
                     }
                 }
             }
             lines.push(Line::from(""));
         }
 
-        let inner_width = transcript_area.width.saturating_sub(2) as usize;
-        let inner_height = transcript_area.height.saturating_sub(2) as usize;
+        // Borderless padded content area: 2 cols left, 2 cols right (room for scrollbar).
+        let content_area = Rect::new(
+            area.x.saturating_add(2),
+            area.y,
+            area.width.saturating_sub(4),
+            area.height,
+        );
+        let inner_width = content_area.width as usize;
+        let inner_height = content_area.height as usize;
         let total_visual_lines = wrapped_line_count(&lines, inner_width);
         let max_scroll = total_visual_lines
             .saturating_sub(inner_height)
@@ -978,151 +1281,427 @@ impl App {
         };
 
         let transcript = Paragraph::new(lines)
-            .block(Block::default().borders(Borders::ALL).title(" ruy "))
             .wrap(Wrap { trim: false })
             .scroll((effective_scroll, 0));
-        frame.render_widget(transcript, transcript_area);
+        frame.render_widget(transcript, content_area);
 
-        // 2. Status bar
-        let model_label = if self.is_mock {
-            format!("{} [mock]", self.model)
-        } else {
-            self.model.clone()
-        };
-        let dim = Style::default().fg(Color::DarkGray);
-        let mut left_parts = vec![format!("{model_label} | {}", self.status)];
-        if let Some(ttft) = self.ttft_ms {
-            left_parts.push(format!("TTFT: {ttft}ms"));
+        if max_scroll > 0 {
+            let mut scrollbar_state =
+                ScrollbarState::new(max_scroll as usize + 1).position(effective_scroll as usize);
+            let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .thumb_symbol("┃")
+                .track_symbol(Some("│"))
+                .begin_symbol(None)
+                .end_symbol(None)
+                .thumb_style(Style::default().fg(Color::Indexed(248)))
+                .track_style(Style::default().fg(Color::Indexed(237)));
+            frame.render_stateful_widget(scrollbar, area, &mut scrollbar_state);
+
+            if !self.auto_scroll {
+                let badge = " ↓ Scroll to bottom (End) ";
+                let badge_w = Span::raw(badge).width() as u16;
+                if area.width > badge_w + 2 && area.height > 0 {
+                    let badge_area = Rect::new(
+                        area.right().saturating_sub(badge_w + 2),
+                        area.bottom().saturating_sub(1),
+                        badge_w,
+                        1,
+                    );
+                    let pill = Paragraph::new(Line::from(Span::styled(
+                        badge,
+                        Style::default().fg(Color::Cyan).bg(SELECTED_BG),
+                    )));
+                    frame.render_widget(Clear, badge_area);
+                    frame.render_widget(pill, badge_area);
+                }
+            }
         }
+    }
+
+    fn draw_welcome(&self, frame: &mut Frame, area: Rect) {
+        let mut model_spans = vec![Span::styled(
+            self.model.clone(),
+            Style::default().fg(Color::White),
+        )];
+        if self.is_mock {
+            model_spans.push(Span::styled(" [mock]", Style::default().fg(Color::Yellow)));
+        }
+
+        let mut lines = vec![
+            Line::from(Span::styled(
+                "◆ ruy",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            Line::from(model_spans),
+        ];
+        if !self.workspace_name.is_empty() {
+            lines.push(Line::from(Span::styled(
+                self.workspace_name.clone(),
+                Style::default().fg(MUTED_FG),
+            )));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Type a prompt to start",
+            Style::default().fg(Color::Indexed(250)),
+        )));
+        lines.push(Line::from(vec![
+            Span::styled("/", Style::default().fg(Color::Cyan)),
+            Span::styled(" for commands  ·  ", Style::default().fg(MUTED_FG)),
+            Span::styled("@file", Style::default().fg(Color::Cyan)),
+            Span::styled(" to attach", Style::default().fg(MUTED_FG)),
+        ]));
+        lines.push(Line::from(Span::styled(
+            "Mouse wheel or PgUp/PgDn to scroll",
+            Style::default().fg(MUTED_FG),
+        )));
+
+        let card_height = lines.len() as u16;
+        let card_width = 52.min(area.width.saturating_sub(4));
+        let y_offset = area.height.saturating_sub(card_height) / 2;
+        let card_area = Rect::new(
+            area.x + area.width.saturating_sub(card_width) / 2,
+            area.y + y_offset,
+            card_width,
+            card_height.min(area.height),
+        );
+
+        let welcome = Paragraph::new(lines).alignment(Alignment::Center);
+        frame.render_widget(welcome, card_area);
+    }
+
+    fn draw_input(&self, frame: &mut Frame, area: Rect, input_rows: &[String]) {
+        let border_color = if self.is_streaming {
+            Color::Yellow
+        } else {
+            Color::Cyan
+        };
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(border_color));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+
+        let lines: Vec<Line<'static>> = if self.input.is_empty() {
+            vec![Line::from(vec![
+                Span::styled(
+                    "❯ ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "Ask anything, / for commands, @file to attach...",
+                    Style::default().fg(MUTED_FG),
+                ),
+            ])]
+        } else {
+            let visible_rows = inner.height as usize;
+            let scroll_y = input_rows.len().saturating_sub(visible_rows);
+            input_rows
+                .iter()
+                .enumerate()
+                .skip(scroll_y)
+                .map(|(idx, row)| {
+                    let prefix = if idx == 0 {
+                        Span::styled(
+                            "❯ ",
+                            Style::default()
+                                .fg(border_color)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                    } else {
+                        Span::raw("  ")
+                    };
+                    Line::from(vec![prefix, Span::raw(row.clone())])
+                })
+                .collect()
+        };
+
+        let input_widget = Paragraph::new(lines);
+        frame.render_widget(input_widget, inner);
+    }
+
+    fn draw_footer(&self, frame: &mut Frame, area: Rect) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+
+        let dim = Style::default().fg(MUTED_FG);
+        let mut left_parts = Vec::new();
         if self.prompt_tokens.is_some() || self.completion_tokens.is_some() {
             let p = self.prompt_tokens.unwrap_or(0);
             let c = self.completion_tokens.unwrap_or(0);
-            left_parts.push(format!("tok: {p}/{c}"));
+            left_parts.push(format!(
+                "tok {}/{}",
+                format_tokens_compact(p),
+                format_tokens_compact(c)
+            ));
         }
         if let Some(cost) = self.total_cost_usd {
             left_parts.push(format!("${cost:.4}"));
         }
-        let (ctx_bar, ctx_color) = self.format_context_bar();
-        let status_line = Line::from(vec![
-            Span::styled(format!(" {} | ", left_parts.join(" | ")), dim),
-            Span::styled(ctx_bar, Style::default().fg(ctx_color)),
-            Span::styled(
-                " | Ctrl+O: tools | Up/Down: history | PgUp/PgDn: scroll | /help: commands | Ctrl+C: cancel/quit",
-                dim,
-            ),
-        ]);
-        let status = Paragraph::new(status_line);
-        frame.render_widget(status, status_area);
-
-        // 3. Multi-line input box
-        let input_title = if self.is_streaming {
-            " Input (busy — Ctrl+C/Esc to cancel) "
-        } else {
-            " Input "
-        };
-        let input_widget = Paragraph::new(self.input.as_str())
-            .block(Block::default().borders(Borders::ALL).title(input_title))
-            .wrap(Wrap { trim: false });
-        frame.render_widget(input_widget, input_area);
-
-        if let Some(approval) = &self.pending_approval {
-            self.draw_approval_modal(frame, approval);
-        } else if self.api_key_modal_open {
-            self.draw_api_key_modal(frame);
-        } else if self.model_modal_open {
-            self.draw_model_modal(frame);
-        } else if self.sessions_modal_open {
-            self.draw_sessions_modal(frame);
-        } else {
-            // Place the terminal cursor at the end of the current input text
-            let input_lines: Vec<&str> = self.input.split('\n').collect();
-            let line_idx = input_lines.len().saturating_sub(1) as u16;
-            let col_idx = input_lines
-                .last()
-                .map(|l| l.chars().count())
-                .unwrap_or(0) as u16;
-
-            let cursor_x = (input_area.x + 1 + col_idx)
-                .min(input_area.right().saturating_sub(2));
-            let cursor_y = (input_area.y + 1 + line_idx)
-                .min(input_area.bottom().saturating_sub(2));
-            frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+        if let Some(ttft) = self.ttft_ms {
+            left_parts.push(format!("TTFT {ttft}ms"));
         }
+
+        let left_text = if left_parts.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", left_parts.join(" · "))
+        };
+        let right_text = "/ commands · @ files · ^O tools · ^C cancel/quit ";
+
+        let left_w = Span::raw(left_text.as_str()).width();
+        let right_w = Span::raw(right_text).width();
+        let area_w = area.width as usize;
+
+        let line = if left_w + right_w < area_w {
+            let gap = area_w - left_w - right_w;
+            Line::from(vec![
+                Span::styled(left_text, Style::default().fg(Color::Indexed(248))),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(right_text, dim),
+            ])
+        } else if !left_text.is_empty() {
+            Line::from(Span::styled(
+                left_text,
+                Style::default().fg(Color::Indexed(248)),
+            ))
+        } else {
+            Line::from(Span::styled(right_text, dim))
+        };
+
+        frame.render_widget(Paragraph::new(line), area);
     }
 
-    fn draw_api_key_modal(&self, frame: &mut Frame) {
-        let popup_height = if self.api_key_error.is_some() { 9 } else { 8 };
-        let popup_area = centered_rect(68, popup_height, frame.area());
+    fn draw_slash_suggestions(
+        &self,
+        frame: &mut Frame,
+        transcript_area: Rect,
+        input_area: Rect,
+        suggestions: &[&'static SlashCommandSpec],
+    ) {
+        if input_area.width < 12 || transcript_area.height < 3 {
+            return;
+        }
+
+        let popup_width = input_area.width.min(72);
+        let max_list_rows = transcript_area.height.saturating_sub(3) as usize;
+        if max_list_rows == 0 {
+            return;
+        }
+        let list_height = suggestions.len().min(max_list_rows);
+        // Borders (2) + list rows + hint row (1).
+        let popup_height = (list_height as u16) + 3;
+        let popup_y = input_area.y.saturating_sub(popup_height);
+        let popup_area = Rect::new(input_area.x, popup_y, popup_width, popup_height);
 
         frame.render_widget(Clear, popup_area);
 
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER_MUTED))
+            .style(Style::default().bg(POPUP_BG))
+            .padding(Padding::horizontal(1));
+        let inner = block.inner(popup_area);
+        frame.render_widget(block, popup_area);
+
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+
+        let selected = self.slash_selected.min(suggestions.len() - 1);
+        let scroll_offset = if selected >= list_height {
+            selected + 1 - list_height
+        } else {
+            0
+        };
+
+        let col_width = 14usize;
+        let inner_w = inner.width as usize;
+        let mut lines: Vec<Line<'static>> = Vec::with_capacity(list_height + 1);
+
+        for (idx, spec) in suggestions
+            .iter()
+            .enumerate()
+            .skip(scroll_offset)
+            .take(list_height)
+        {
+            let is_selected = idx == selected;
+            let row_bg = if is_selected { SELECTED_BG } else { POPUP_BG };
+            let row_style = Style::default().bg(row_bg);
+
+            let indicator = if is_selected { "▸ " } else { "  " };
+            let cmd_label = format!("{:<width$}", spec.usage, width = col_width);
+            let used_w = 2 + Span::raw(cmd_label.as_str()).width();
+            let desc_max = inner_w.saturating_sub(used_w);
+            let desc = truncate_chars(spec.description, desc_max);
+            let fill_w = inner_w.saturating_sub(used_w + Span::raw(desc.as_str()).width());
+
+            let cmd_style = if is_selected {
+                row_style.fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            } else {
+                row_style.fg(Color::Cyan)
+            };
+            let desc_style = if is_selected {
+                row_style.fg(Color::White)
+            } else {
+                row_style.fg(MUTED_FG)
+            };
+
+            let mut spans = vec![
+                Span::styled(indicator, cmd_style),
+                Span::styled(cmd_label, cmd_style),
+                Span::styled(desc, desc_style),
+            ];
+            if fill_w > 0 {
+                spans.push(Span::styled(" ".repeat(fill_w), row_style));
+            }
+            lines.push(Line::from(spans));
+        }
+
+        lines.push(Line::from(Span::styled(
+            "Tab: complete · Enter: run · Esc: close",
+            Style::default().fg(MUTED_FG).bg(POPUP_BG),
+        )));
+
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    fn draw_api_key_modal(&self, frame: &mut Frame) {
+        let popup_height = if self.api_key_error.is_some() { 10 } else { 9 };
+        let popup_area = centered_rect(72, popup_height, frame.area());
+
+        frame.render_widget(Clear, popup_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Cyan))
-            .title(" API Key Setup ");
+            .style(Style::default().bg(POPUP_BG))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(
+                " API Key Setup ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
         let inner = block.inner(popup_area);
         frame.render_widget(block, popup_area);
 
         let masked = "•".repeat(self.api_key_input.chars().count());
         let mut lines = vec![
-            Line::from("Enter your AI_GATEWAY_API_KEY:"),
+            Line::from(""),
+            Line::from(Span::styled(
+                "Enter your AI_GATEWAY_API_KEY:",
+                Style::default().fg(Color::White),
+            )),
             Line::from(""),
             Line::from(vec![
-                Span::styled("> ", Style::default().fg(Color::Cyan)),
-                Span::raw(masked.as_str()),
+                Span::styled(
+                    "❯ ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(masked, Style::default().fg(Color::White)),
             ]),
             Line::from(""),
         ];
 
         if let Some(err) = &self.api_key_error {
             lines.push(Line::from(Span::styled(
-                err.as_str(),
+                err.clone(),
                 Style::default().fg(Color::Red),
             )));
         }
 
         lines.push(Line::from(Span::styled(
-            "Enter: save to ~/.config/ruy/.env & connect | Esc: cancel",
-            Style::default().fg(Color::DarkGray),
+            "Enter: save to ~/.config/ruy/.env & connect · Esc: cancel",
+            Style::default().fg(MUTED_FG),
         )));
 
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
         frame.render_widget(body, inner);
 
-        let input_len = self.api_key_input.chars().count() as u16;
-        let cursor_x = (inner.x + 2 + input_len).min(inner.right().saturating_sub(1));
-        let cursor_y = (inner.y + 2).min(inner.bottom().saturating_sub(1));
-        frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+        if inner.width > 0 && inner.height > 0 {
+            let input_len = self.api_key_input.chars().count() as u16;
+            let cursor_x = (inner.x + 2 + input_len).min(inner.right().saturating_sub(1));
+            let cursor_y = (inner.y + 3).min(inner.bottom().saturating_sub(1));
+            frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+        }
     }
 
     fn draw_model_modal(&self, frame: &mut Frame) {
-        let popup_area = centered_rect(72, 16, frame.area());
+        let popup_height = 18.min(frame.area().height.saturating_sub(2).max(10));
+        let popup_area = centered_rect(76, popup_height, frame.area());
 
         frame.render_widget(Clear, popup_area);
 
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Cyan))
-            .title(" Select Model ");
+            .style(Style::default().bg(POPUP_BG))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(
+                " Select Model ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
         let inner = block.inner(popup_area);
         frame.render_widget(block, popup_area);
 
-        let filter_label = "Filter / custom ID: ";
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+
+        let inner_w = inner.width as usize;
+        let filter_label = "❯ ";
         let mut lines = vec![Line::from(vec![
-            Span::styled(filter_label, Style::default().fg(Color::Cyan)),
-            Span::raw(self.model_filter.as_str()),
+            Span::styled(
+                filter_label,
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            if self.model_filter.is_empty() {
+                Span::styled(
+                    "Filter models or type custom id...",
+                    Style::default().fg(MUTED_FG),
+                )
+            } else {
+                Span::styled(
+                    self.model_filter.clone(),
+                    Style::default().fg(Color::White),
+                )
+            },
         ])];
 
         let filtered = self.filtered_models();
         if self.model_loading {
             lines.push(Line::from(Span::styled(
-                "Loading live models from Vercel AI Gateway...",
-                Style::default().fg(Color::DarkGray),
+                format!(
+                    "{} Loading live models from Vercel AI Gateway…",
+                    self.spinner_frame()
+                ),
+                Style::default().fg(Color::Cyan),
             )));
         } else {
             lines.push(Line::from(Span::styled(
                 format!("{} / {} models", filtered.len(), self.model_list.len()),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(MUTED_FG),
             )));
         }
 
@@ -1131,25 +1710,29 @@ impl App {
         let list_height = inner.height.saturating_sub(reserved_rows) as usize;
 
         let mut rendered_rows = 0usize;
+        let mut scroll_offset = 0usize;
 
         if filtered.is_empty() {
             let typed = self.model_filter.trim();
             if !typed.is_empty() && list_height > 0 {
                 lines.push(Line::from(Span::styled(
-                    format!("Enter: use custom model '{typed}'"),
-                    Style::default().fg(Color::Yellow),
+                    format!("▸ Use custom model '{typed}'"),
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .bg(SELECTED_BG)
+                        .add_modifier(Modifier::BOLD),
                 )));
                 rendered_rows = 1;
             } else if list_height > 0 {
                 lines.push(Line::from(Span::styled(
                     "No models available.",
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(MUTED_FG),
                 )));
                 rendered_rows = 1;
             }
         } else if list_height > 0 {
             let selected = self.model_selected.min(filtered.len() - 1);
-            let scroll_offset = if selected >= list_height {
+            scroll_offset = if selected >= list_height {
                 selected + 1 - list_height
             } else {
                 0
@@ -1163,26 +1746,40 @@ impl App {
             {
                 let is_selected = idx == selected;
                 let is_active = *model == self.model;
+                let row_bg = if is_selected { SELECTED_BG } else { POPUP_BG };
+                let row_style = Style::default().bg(row_bg);
+
+                let prefix = if is_selected { "▸ " } else { "  " };
+                let active_tag = if is_active { "  ● active" } else { "" };
+                let model_text = truncate_chars(
+                    model,
+                    inner_w.saturating_sub(2 + Span::raw(active_tag).width() + 1),
+                );
+                let used = 2
+                    + Span::raw(model_text.as_str()).width()
+                    + Span::raw(active_tag).width();
+                let fill = inner_w.saturating_sub(used);
 
                 let prefix_style = if is_selected {
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD)
+                    row_style.fg(Color::Cyan).add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default()
+                    row_style
                 };
                 let model_style = if is_selected {
-                    Style::default().add_modifier(Modifier::BOLD)
+                    row_style.fg(Color::White).add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default()
+                    row_style.fg(Color::Indexed(250))
                 };
 
                 let mut spans = vec![
-                    Span::styled(if is_selected { "> " } else { "  " }, prefix_style),
-                    Span::styled(*model, model_style),
+                    Span::styled(prefix, prefix_style),
+                    Span::styled(model_text, model_style),
                 ];
                 if is_active {
-                    spans.push(Span::styled(" (active)", Style::default().fg(Color::Green)));
+                    spans.push(Span::styled(active_tag, row_style.fg(Color::Green)));
+                }
+                if fill > 0 {
+                    spans.push(Span::styled(" ".repeat(fill), row_style));
                 }
                 lines.push(Line::from(spans));
                 rendered_rows += 1;
@@ -1196,62 +1793,92 @@ impl App {
 
         if let Some(err) = &self.model_error {
             lines.push(Line::from(Span::styled(
-                err.as_str(),
+                truncate_chars(err, inner_w),
                 Style::default().fg(Color::Red),
             )));
         }
 
         lines.push(Line::from(Span::styled(
-            "Up/Down: navigate | Enter: select | Esc: cancel",
-            Style::default().fg(Color::DarkGray),
+            "Up/Down or scroll: navigate · Enter: select · Esc: cancel",
+            Style::default().fg(MUTED_FG),
         )));
 
         let body = Paragraph::new(lines);
         frame.render_widget(body, inner);
 
-        if inner.width > 0 && inner.height > 0 {
-            let filter_len = (filter_label.chars().count() + self.model_filter.chars().count()) as u16;
-            let cursor_x = (inner.x + filter_len).min(inner.right().saturating_sub(1));
-            let cursor_y = inner.y.min(inner.bottom().saturating_sub(1));
-            frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+        if filtered.len() > list_height && list_height > 0 {
+            let max_offset = filtered.len().saturating_sub(list_height);
+            let mut sb_state =
+                ScrollbarState::new(max_offset + 1).position(scroll_offset.min(max_offset));
+            let sb_area = Rect::new(
+                popup_area.x,
+                inner.y + 2,
+                popup_area.width,
+                list_height as u16,
+            );
+            let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .thumb_symbol("┃")
+                .track_symbol(Some("│"))
+                .begin_symbol(None)
+                .end_symbol(None)
+                .thumb_style(Style::default().fg(Color::Indexed(248)))
+                .track_style(Style::default().fg(Color::Indexed(237)));
+            frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
         }
+
+        let filter_len = (2 + self.model_filter.chars().count()) as u16;
+        let cursor_x = (inner.x + filter_len).min(inner.right().saturating_sub(1));
+        let cursor_y = inner.y.min(inner.bottom().saturating_sub(1));
+        frame.set_cursor_position(Position::new(cursor_x, cursor_y));
     }
 
     fn draw_approval_modal(&self, frame: &mut Frame, approval: &PendingApproval) {
         let (border_color, badge_label, badge_color) = match approval.risk {
-            RiskLevel::Dangerous => (Color::Red, "[DANGEROUS]", Color::Red),
-            RiskLevel::Write => (Color::Yellow, "[WRITE]", Color::Yellow),
-            RiskLevel::Execute => (Color::Yellow, "[EXECUTE]", Color::Yellow),
-            RiskLevel::ReadOnly => (Color::Cyan, "[READ-ONLY]", Color::Cyan),
+            RiskLevel::Dangerous => (Color::Red, " DANGEROUS ", Color::Red),
+            RiskLevel::Write => (Color::Yellow, " WRITE ", Color::Yellow),
+            RiskLevel::Execute => (Color::Yellow, " EXECUTE ", Color::Yellow),
+            RiskLevel::ReadOnly => (Color::Cyan, " READ-ONLY ", Color::Cyan),
         };
 
         let arg_lines = format_approval_arguments(&approval.tool_name, &approval.arguments);
         // Header + blank + arg lines + blank + 3 options + blank + hints + 2 borders.
         let desired_height = (1 + 1 + arg_lines.len() + 1 + 3 + 1 + 1 + 2) as u16;
         let max_height = frame.area().height.saturating_sub(2).max(10);
-        let popup_area = centered_rect(76, desired_height.min(max_height), frame.area());
+        let popup_area = centered_rect(80, desired_height.min(max_height), frame.area());
 
         frame.render_widget(Clear, popup_area);
 
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(border_color))
-            .title(" Approval Required ");
+            .style(Style::default().bg(POPUP_BG))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(
+                " Approval Required ",
+                Style::default()
+                    .fg(border_color)
+                    .add_modifier(Modifier::BOLD),
+            ));
         let inner = block.inner(popup_area);
         frame.render_widget(block, popup_area);
 
+        let inner_w = inner.width as usize;
         let mut lines = vec![
             Line::from(vec![
-                Span::raw("Tool: "),
+                Span::styled("Tool: ", Style::default().fg(MUTED_FG)),
                 Span::styled(
-                    approval.tool_name.as_str(),
-                    Style::default().add_modifier(Modifier::BOLD),
+                    approval.tool_name.clone(),
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(" "),
+                Span::raw("  "),
                 Span::styled(
                     badge_label,
                     Style::default()
                         .fg(badge_color)
+                        .bg(SELECTED_BG)
                         .add_modifier(Modifier::BOLD),
                 ),
             ]),
@@ -1259,10 +1886,10 @@ impl App {
         ];
 
         for line in arg_lines {
-            lines.push(Line::from(Span::styled(
-                line,
-                Style::default().fg(Color::Gray),
-            )));
+            lines.push(Line::from(vec![
+                Span::styled("│ ", Style::default().fg(DIVIDER_FG)),
+                Span::styled(line, Style::default().fg(Color::Indexed(250))),
+            ]));
         }
 
         lines.push(Line::from(""));
@@ -1284,21 +1911,29 @@ impl App {
 
         for (idx, (label, enabled, accent)) in options.iter().enumerate() {
             let is_selected = idx == approval.selected && *enabled;
-            let prefix = if is_selected { "> " } else { "  " };
+            let row_bg = if is_selected { SELECTED_BG } else { POPUP_BG };
+            let row_style = Style::default().bg(row_bg);
+            let prefix = if is_selected { "▸ " } else { "  " };
             let style = if !*enabled {
-                Style::default().fg(Color::DarkGray)
+                row_style.fg(MUTED_FG)
             } else if is_selected {
-                Style::default().fg(*accent).add_modifier(Modifier::BOLD)
+                row_style.fg(*accent).add_modifier(Modifier::BOLD)
             } else {
-                Style::default()
+                row_style.fg(Color::White)
             };
-            lines.push(Line::from(Span::styled(format!("{prefix}{label}"), style)));
+            let text = format!("{prefix}{label}");
+            let fill = inner_w.saturating_sub(Span::raw(text.as_str()).width());
+            let mut spans = vec![Span::styled(text, style)];
+            if fill > 0 {
+                spans.push(Span::styled(" ".repeat(fill), row_style));
+            }
+            lines.push(Line::from(spans));
         }
 
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "y/1: Allow once | a/2: Allow session | n/3/Esc: Deny | Up/Down + Enter | Ctrl+C: cancel",
-            Style::default().fg(Color::DarkGray),
+            "y/1: Allow once · a/2: Allow session · n/3/Esc: Deny · Up/Down + Enter",
+            Style::default().fg(MUTED_FG),
         )));
 
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
@@ -1306,36 +1941,51 @@ impl App {
     }
 
     fn draw_sessions_modal(&self, frame: &mut Frame) {
-        let popup_area = centered_rect(76, 16, frame.area());
+        let popup_height = 18.min(frame.area().height.saturating_sub(2).max(10));
+        let popup_area = centered_rect(80, popup_height, frame.area());
 
         frame.render_widget(Clear, popup_area);
 
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Cyan))
-            .title(" Sessions ");
+            .style(Style::default().bg(POPUP_BG))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(
+                " Sessions ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
         let inner = block.inner(popup_area);
         frame.render_widget(block, popup_area);
 
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+
+        let inner_w = inner.width as usize;
         let mut lines = vec![Line::from(Span::styled(
             format!("{} saved session(s)", self.session_list.len()),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(MUTED_FG),
         ))];
 
         let list_height = inner.height.saturating_sub(2) as usize;
         let mut rendered_rows = 0usize;
+        let mut scroll_offset = 0usize;
 
         if self.session_list.is_empty() {
             if list_height > 0 {
                 lines.push(Line::from(Span::styled(
                     "No saved sessions yet.",
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(MUTED_FG),
                 )));
                 rendered_rows = 1;
             }
         } else if list_height > 0 {
             let selected = self.session_selected.min(self.session_list.len() - 1);
-            let scroll_offset = if selected >= list_height {
+            scroll_offset = if selected >= list_height {
                 selected + 1 - list_height
             } else {
                 0
@@ -1349,30 +1999,39 @@ impl App {
                 .take(list_height)
             {
                 let is_selected = idx == selected;
+                let row_bg = if is_selected { SELECTED_BG } else { POPUP_BG };
+                let row_style = Style::default().bg(row_bg);
+
+                let prefix = if is_selected { "▸ " } else { "  " };
+                let meta = format!("  ({} · {} msgs)", sess.model, sess.message_count);
+                let max_title = inner_w.saturating_sub(2 + Span::raw(meta.as_str()).width()).max(12);
+                let title = truncate_chars(&sess.title, max_title);
+                let used = 2
+                    + Span::raw(title.as_str()).width()
+                    + Span::raw(meta.as_str()).width();
+                let fill = inner_w.saturating_sub(used);
+
                 let prefix_style = if is_selected {
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD)
+                    row_style.fg(Color::Cyan).add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default()
+                    row_style
                 };
                 let title_style = if is_selected {
-                    Style::default().add_modifier(Modifier::BOLD)
+                    row_style.fg(Color::White).add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default()
+                    row_style.fg(Color::Indexed(250))
                 };
-                let meta_style = Style::default().fg(Color::DarkGray);
+                let meta_style = row_style.fg(MUTED_FG);
 
-                let max_title = inner.width.saturating_sub(36).max(16) as usize;
-                let title = truncate_chars(&sess.title, max_title);
-                lines.push(Line::from(vec![
-                    Span::styled(if is_selected { "> " } else { "  " }, prefix_style),
+                let mut spans = vec![
+                    Span::styled(prefix, prefix_style),
                     Span::styled(title, title_style),
-                    Span::styled(
-                        format!("  ({} | {} msgs)", sess.model, sess.message_count),
-                        meta_style,
-                    ),
-                ]));
+                    Span::styled(meta, meta_style),
+                ];
+                if fill > 0 {
+                    spans.push(Span::styled(" ".repeat(fill), row_style));
+                }
+                lines.push(Line::from(spans));
                 rendered_rows += 1;
             }
         }
@@ -1383,13 +2042,79 @@ impl App {
         }
 
         lines.push(Line::from(Span::styled(
-            "Up/Down: navigate | Enter: resume | Esc: cancel",
-            Style::default().fg(Color::DarkGray),
+            "Up/Down or scroll: navigate · Enter: resume · Esc: cancel",
+            Style::default().fg(MUTED_FG),
         )));
 
         let body = Paragraph::new(lines);
         frame.render_widget(body, inner);
+
+        if self.session_list.len() > list_height && list_height > 0 {
+            let max_offset = self.session_list.len().saturating_sub(list_height);
+            let mut sb_state =
+                ScrollbarState::new(max_offset + 1).position(scroll_offset.min(max_offset));
+            let sb_area = Rect::new(
+                popup_area.x,
+                inner.y + 1,
+                popup_area.width,
+                list_height as u16,
+            );
+            let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .thumb_symbol("┃")
+                .track_symbol(Some("│"))
+                .begin_symbol(None)
+                .end_symbol(None)
+                .thumb_style(Style::default().fg(Color::Indexed(248)))
+                .track_style(Style::default().fg(Color::Indexed(237)));
+            frame.render_stateful_widget(scrollbar, sb_area, &mut sb_state);
+        }
     }
+}
+
+fn format_tokens_compact(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}m", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Wraps input text into visual lines of at most `max_width` display columns,
+/// returning `(rows, cursor_row, cursor_col)` for the end of the input.
+fn wrap_input_lines(input: &str, max_width: usize) -> (Vec<String>, u16, u16) {
+    let max_width = max_width.max(1);
+    let mut rows: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut current_w = 0usize;
+
+    for raw_line in input.split('\n') {
+        for ch in raw_line.chars() {
+            let mut buf = [0u8; 4];
+            let ch_str: &str = ch.encode_utf8(&mut buf);
+            let ch_w = Span::raw(ch_str).width();
+            if current_w > 0 && current_w + ch_w > max_width {
+                rows.push(std::mem::take(&mut current));
+                current_w = 0;
+            }
+            current.push(ch);
+            current_w += ch_w;
+        }
+        rows.push(std::mem::take(&mut current));
+        current_w = 0;
+    }
+
+    if rows.is_empty() {
+        rows.push(String::new());
+    }
+
+    let cursor_row = rows.len().saturating_sub(1) as u16;
+    let cursor_col = rows
+        .last()
+        .map(|r| Span::raw(r.as_str()).width())
+        .unwrap_or(0) as u16;
+    (rows, cursor_row, cursor_col)
 }
 
 fn wrapped_line_count(lines: &[Line<'_>], width: usize) -> usize {
@@ -1449,52 +2174,57 @@ fn centered_rect(max_width: u16, height: u16, area: Rect) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-fn render_tool_card(card: &ToolCard, lines: &mut Vec<Line<'_>>) {
-    let icon = if card.output.is_none() {
-        "⏳ "
+fn render_tool_card(card: &ToolCard, spinner: &str, lines: &mut Vec<Line<'static>>) {
+    let (icon, icon_color) = if card.output.is_none() {
+        (spinner, Color::Cyan)
     } else if card.collapsed {
-        "▶ "
+        ("▸", Color::Indexed(245))
     } else {
-        "▼ "
+        ("▾", Color::Cyan)
     };
 
     let target = format_tool_target(&card.name, &card.arguments);
-    let (status_label, status_color) = if card.output.is_none() {
-        (" [running]", Color::Yellow)
-    } else if card.is_error {
-        (" [err]", Color::Red)
-    } else {
-        (" [ok]", Color::Green)
-    };
-
     let mut header_spans = vec![
+        Span::styled(format!("  {icon} "), Style::default().fg(icon_color)),
         Span::styled(
-            format!("{icon}tool: {}({target})", card.name),
+            card.name.clone(),
             Style::default()
                 .fg(Color::Magenta)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            status_label,
-            Style::default()
-                .fg(status_color)
-                .add_modifier(Modifier::BOLD),
-        ),
     ];
+
+    if !target.is_empty() {
+        header_spans.push(Span::styled(
+            format!("  {target}"),
+            Style::default().fg(Color::Indexed(250)),
+        ));
+    }
+
+    let (status_label, status_color) = if card.output.is_none() {
+        ("  running…", Color::Yellow)
+    } else if card.is_error {
+        ("  ✕", Color::Red)
+    } else {
+        ("  ✓", Color::Green)
+    };
+    header_spans.push(Span::styled(
+        status_label,
+        Style::default()
+            .fg(status_color)
+            .add_modifier(Modifier::BOLD),
+    ));
 
     if card.collapsed
         && let Some(output) = &card.output
     {
         let line_count = output.lines().count();
         let summary = if line_count == 1 {
-            format!(" — {}", truncate_chars(output.trim(), 48))
+            format!("  · {}", truncate_chars(output.trim(), 48))
         } else {
-            format!(" — {line_count} lines")
+            format!("  · {line_count} lines")
         };
-        header_spans.push(Span::styled(
-            summary,
-            Style::default().fg(Color::DarkGray),
-        ));
+        header_spans.push(Span::styled(summary, Style::default().fg(MUTED_FG)));
     }
 
     lines.push(Line::from(header_spans));
@@ -1503,12 +2233,13 @@ fn render_tool_card(card: &ToolCard, lines: &mut Vec<Line<'_>>) {
         return;
     }
 
+    let rail = Span::styled("  │ ", Style::default().fg(DIVIDER_FG));
     let arg_summary = format_tool_args_summary(&card.name, &card.arguments);
     if !arg_summary.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!("  args: {arg_summary}"),
-            Style::default().fg(Color::DarkGray),
-        )));
+        lines.push(Line::from(vec![
+            rail.clone(),
+            Span::styled(format!("args: {arg_summary}"), Style::default().fg(MUTED_FG)),
+        ]));
     }
 
     if let Some(output) = &card.output {
@@ -1521,10 +2252,10 @@ fn render_tool_card(card: &ToolCard, lines: &mut Vec<Line<'_>>) {
             } else {
                 Style::default().fg(Color::Gray)
             };
-            lines.push(Line::from(Span::styled(
-                format!("  {line}"),
-                style,
-            )));
+            lines.push(Line::from(vec![
+                rail.clone(),
+                Span::styled(line.to_string(), style),
+            ]));
         }
     }
 }
@@ -1712,8 +2443,8 @@ mod tests {
             name: "read_file".into(),
             arguments: r#"{"path":"src/lib.rs"}"#.into(),
         });
-        assert_eq!(app.messages.len(), 2);
-        let read_card = app.messages[1].tool.as_ref().unwrap();
+        assert_eq!(app.messages.len(), 1);
+        let read_card = app.messages[0].tool.as_ref().unwrap();
         assert!(read_card.collapsed);
         assert!(read_card.output.is_none());
 
@@ -1723,8 +2454,8 @@ mod tests {
             output: "1 | pub mod ai;\n2 | pub mod core;".into(),
             is_error: false,
         });
-        assert_eq!(app.messages.len(), 2);
-        let read_card = app.messages[1].tool.as_ref().unwrap();
+        assert_eq!(app.messages.len(), 1);
+        let read_card = app.messages[0].tool.as_ref().unwrap();
         assert!(read_card.collapsed);
         assert!(!read_card.is_error);
         assert_eq!(
@@ -1744,7 +2475,7 @@ mod tests {
             output: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-a\n+b".into(),
             is_error: false,
         });
-        let edit_card = app.messages[2].tool.as_ref().unwrap();
+        let edit_card = app.messages[1].tool.as_ref().unwrap();
         assert!(!edit_card.collapsed);
     }
 
@@ -1764,18 +2495,18 @@ mod tests {
 
         // One collapsed (read_file), one expanded (edit_file) -> first toggle expands all.
         app.toggle_tool_cards();
+        assert!(!app.messages[0].tool.as_ref().unwrap().collapsed);
         assert!(!app.messages[1].tool.as_ref().unwrap().collapsed);
-        assert!(!app.messages[2].tool.as_ref().unwrap().collapsed);
 
         // All expanded -> next toggle collapses all.
         app.toggle_tool_cards();
+        assert!(app.messages[0].tool.as_ref().unwrap().collapsed);
         assert!(app.messages[1].tool.as_ref().unwrap().collapsed);
-        assert!(app.messages[2].tool.as_ref().unwrap().collapsed);
 
         // All collapsed -> next toggle expands all.
         app.toggle_tool_cards();
+        assert!(!app.messages[0].tool.as_ref().unwrap().collapsed);
         assert!(!app.messages[1].tool.as_ref().unwrap().collapsed);
-        assert!(!app.messages[2].tool.as_ref().unwrap().collapsed);
     }
 
     #[test]
@@ -2062,5 +2793,152 @@ mod tests {
         assert_eq!(app.messages[3].content, "done");
         assert_eq!(app.messages[4].role, Role::System);
         assert_eq!(app.messages[4].content, "Loaded session sess_1 (6 nodes).");
+    }
+
+    #[test]
+    fn welcome_state_starts_with_empty_messages() {
+        let app = App::new("anthropic/claude-sonnet-4".into(), false);
+        assert!(app.messages.is_empty());
+        assert!(app.auto_scroll);
+    }
+
+    #[test]
+    fn slash_suggestions_filter_navigate_autocomplete_and_dismiss() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+
+        // Hidden when input doesn't start with '/'.
+        assert!(app.slash_suggestions().is_empty());
+        app.input = "hello".into();
+        assert!(app.slash_suggestions().is_empty());
+
+        // Shows all commands for bare '/'.
+        app.input = "/".into();
+        app.on_input_changed();
+        assert_eq!(app.slash_suggestions().len(), commands::SLASH_COMMANDS.len());
+        assert_eq!(app.slash_selected_command(), Some("/model"));
+
+        // Navigation clamps at bounds.
+        app.slash_select_prev();
+        assert_eq!(app.slash_selected, 0);
+        app.slash_select_next();
+        assert_eq!(app.slash_selected, 1);
+        assert_eq!(app.slash_selected_command(), Some("/key"));
+
+        // Prefix filter narrows and clamps selection.
+        app.input = "/re".into();
+        app.on_input_changed();
+        let filtered: Vec<&str> = app.slash_suggestions().iter().map(|s| s.name).collect();
+        assert_eq!(filtered, vec!["/rewind", "/replay"]);
+        assert_eq!(app.slash_selected, 1);
+        assert_eq!(app.slash_selected_command(), Some("/replay"));
+
+        // Fallback to substring match (case-insensitive) when no prefix matches.
+        app.input = "COMP".into();
+        assert!(app.slash_suggestions().is_empty()); // doesn't start with '/'
+        app.input = "/OMP".into();
+        app.on_input_changed();
+        let sub: Vec<&str> = app.slash_suggestions().iter().map(|s| s.name).collect();
+        assert_eq!(sub, vec!["/compact"]);
+
+        // Autocomplete replaces input; '/rewind' gets trailing space so suggestions hide.
+        app.input = "/rew".into();
+        app.on_input_changed();
+        assert!(app.slash_autocomplete());
+        assert_eq!(app.input, "/rewind ");
+        assert!(app.slash_suggestions().is_empty());
+
+        // Other commands autocomplete without trailing space.
+        app.input = "/mo".into();
+        app.on_input_changed();
+        assert!(app.slash_autocomplete());
+        assert_eq!(app.input, "/model");
+
+        // Esc dismissal hides suggestions until input changes again.
+        app.slash_dismissed = true;
+        assert!(app.slash_suggestions().is_empty());
+        app.input.push(' ');
+        app.on_input_changed();
+        // Contains space, so still hidden.
+        assert!(app.slash_suggestions().is_empty());
+        app.input.pop();
+        app.on_input_changed();
+        assert!(!app.slash_dismissed);
+        assert_eq!(app.slash_selected_command(), Some("/model"));
+
+        // Hidden while streaming or when a modal is open.
+        app.is_streaming = true;
+        assert!(app.slash_suggestions().is_empty());
+        app.is_streaming = false;
+        app.open_model_modal();
+        assert!(app.slash_suggestions().is_empty());
+    }
+
+    #[test]
+    fn scroll_by_clamps_and_toggles_auto_scroll() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+
+        // When nothing overflows, scrolling stays pinned at bottom with auto_scroll enabled.
+        app.last_max_scroll.set(0);
+        app.scroll_by(-3);
+        assert_eq!(app.scroll, 0);
+        assert!(app.auto_scroll);
+
+        // Simulate scrollable transcript.
+        app.last_max_scroll.set(10);
+        app.auto_scroll = true;
+
+        // Scrolling up disables auto_scroll and moves up from max.
+        app.scroll_by(-3);
+        assert!(!app.auto_scroll);
+        assert_eq!(app.scroll, 7);
+
+        // Scrolling past top clamps at 0.
+        app.scroll_by(-50);
+        assert!(!app.auto_scroll);
+        assert_eq!(app.scroll, 0);
+
+        // Scrolling down moves toward bottom.
+        app.scroll_by(4);
+        assert!(!app.auto_scroll);
+        assert_eq!(app.scroll, 4);
+
+        // Scrolling to or past max clamps at max and re-enables auto_scroll.
+        app.scroll_by(10);
+        assert!(app.auto_scroll);
+        assert_eq!(app.scroll, 10);
+
+        // scroll_to_top / scroll_to_bottom work cleanly.
+        app.scroll_to_top();
+        assert!(!app.auto_scroll);
+        assert_eq!(app.scroll, 0);
+        app.scroll_to_bottom();
+        assert!(app.auto_scroll);
+        assert_eq!(app.scroll, 10);
+    }
+
+    #[test]
+    fn spinner_advances_and_wraps() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        let first = app.spinner_frame();
+        for _ in 0..SPINNER_FRAMES.len() {
+            app.advance_spinner();
+        }
+        assert_eq!(app.spinner_frame(), first);
+        assert_eq!(app.spinner_tick, 0);
+    }
+
+    #[test]
+    fn compact_token_formatting_and_input_wrapping() {
+        assert_eq!(format_tokens_compact(340), "340");
+        assert_eq!(format_tokens_compact(1200), "1.2k");
+        assert_eq!(format_tokens_compact(1_500_000), "1.5m");
+
+        let (rows, crow, ccol) = wrap_input_lines("hello\nworld", 10);
+        assert_eq!(rows, vec!["hello", "world"]);
+        assert_eq!((crow, ccol), (1, 5));
+
+        let (wrapped, wrow, wcol) = wrap_input_lines("abcdefgh", 5);
+        assert_eq!(wrapped, vec!["abcde", "fgh"]);
+        assert_eq!((wrow, wcol), (1, 3));
     }
 }
