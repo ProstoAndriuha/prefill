@@ -7,9 +7,11 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::ai::gateway::DEFAULT_MODELS;
+use crate::ai::ChatRole;
 use crate::core::{
     context_window_for_model, AgentEvent, AgentState, PermissionDecision, RiskLevel,
 };
+use crate::session::SessionSummary;
 use crate::tui::markdown;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +117,9 @@ pub struct App {
     pub model_selected: usize,
     pub model_loading: bool,
     pub model_error: Option<String>,
+    pub sessions_modal_open: bool,
+    pub session_list: Vec<SessionSummary>,
+    pub session_selected: usize,
     pub pending_approval: Option<PendingApproval>,
 }
 
@@ -162,6 +167,9 @@ impl App {
             model_selected: 0,
             model_loading: false,
             model_error: None,
+            sessions_modal_open: false,
+            session_list: Vec::new(),
+            session_selected: 0,
             pending_approval: None,
         }
     }
@@ -194,6 +202,7 @@ impl App {
 
     pub fn open_api_key_modal(&mut self) {
         self.model_modal_open = false;
+        self.sessions_modal_open = false;
         self.api_key_modal_open = true;
         self.api_key_input.clear();
         self.api_key_error = None;
@@ -207,6 +216,7 @@ impl App {
 
     pub fn open_model_modal(&mut self) {
         self.api_key_modal_open = false;
+        self.sessions_modal_open = false;
         self.model_modal_open = true;
         self.model_filter.clear();
         self.model_error = None;
@@ -226,6 +236,46 @@ impl App {
         self.model_selected = 0;
         self.model_loading = false;
         self.model_error = None;
+    }
+
+    pub fn open_sessions_modal(&mut self, sessions: Vec<SessionSummary>) {
+        self.api_key_modal_open = false;
+        self.model_modal_open = false;
+        self.sessions_modal_open = true;
+        self.session_list = sessions;
+        self.session_selected = 0;
+    }
+
+    pub fn close_sessions_modal(&mut self) {
+        self.sessions_modal_open = false;
+        self.session_list.clear();
+        self.session_selected = 0;
+    }
+
+    pub fn session_select_prev(&mut self) {
+        let count = self.session_list.len();
+        if count == 0 {
+            self.session_selected = 0;
+        } else {
+            self.session_selected = self.session_selected.min(count - 1).saturating_sub(1);
+        }
+    }
+
+    pub fn session_select_next(&mut self) {
+        let count = self.session_list.len();
+        if count == 0 {
+            self.session_selected = 0;
+        } else {
+            self.session_selected = (self.session_selected + 1).min(count - 1);
+        }
+    }
+
+    pub fn chosen_session_on_enter(&self) -> Option<String> {
+        if self.session_list.is_empty() {
+            return None;
+        }
+        let idx = self.session_selected.min(self.session_list.len() - 1);
+        Some(self.session_list[idx].id.clone())
     }
 
     pub fn filtered_models(&self) -> Vec<&str> {
@@ -665,6 +715,103 @@ impl App {
                     "Compacted history: {before_messages} -> {after_messages} msgs (~{before_tokens} -> ~{after_tokens} tokens)."
                 ));
             }
+            AgentEvent::SessionLoaded {
+                session_id,
+                messages,
+                node_count,
+            } => {
+                self.messages.clear();
+                for msg in messages {
+                    match msg.role {
+                        ChatRole::System => {}
+                        ChatRole::User => {
+                            self.messages
+                                .push(ChatMessage::new(Role::User, msg.content.unwrap_or_default()));
+                        }
+                        ChatRole::Assistant => {
+                            if let Some(content) = msg.content
+                                && !content.is_empty()
+                            {
+                                self.messages.push(ChatMessage::new(Role::Assistant, content));
+                            }
+                            for call in msg.tool_calls {
+                                let collapsed = call.name != "edit_file";
+                                self.messages.push(ChatMessage::tool_card(ToolCard {
+                                    id: call.id,
+                                    name: call.name,
+                                    arguments: call.arguments,
+                                    output: None,
+                                    is_error: false,
+                                    collapsed,
+                                }));
+                            }
+                        }
+                        ChatRole::Tool => {
+                            let output = msg.content.unwrap_or_default();
+                            let call_id = msg.tool_call_id.unwrap_or_default();
+                            let name = msg.name.unwrap_or_else(|| "tool".into());
+                            let matched_idx = self
+                                .messages
+                                .iter()
+                                .rposition(|m| {
+                                    m.tool.as_ref().is_some_and(|card| {
+                                        !call_id.is_empty()
+                                            && card.id == call_id
+                                            && card.output.is_none()
+                                    })
+                                })
+                                .or_else(|| {
+                                    self.messages.iter().rposition(|m| {
+                                        m.tool.as_ref().is_some_and(|card| {
+                                            card.name == name && card.output.is_none()
+                                        })
+                                    })
+                                });
+                            if let Some(card) =
+                                matched_idx.and_then(|idx| self.messages[idx].tool.as_mut())
+                            {
+                                card.output = Some(output);
+                            } else {
+                                let collapsed = name != "edit_file";
+                                self.messages.push(ChatMessage::tool_card(ToolCard {
+                                    id: call_id,
+                                    name,
+                                    arguments: String::new(),
+                                    output: Some(output),
+                                    is_error: false,
+                                    collapsed,
+                                }));
+                            }
+                        }
+                    }
+                }
+                self.scroll = 0;
+                self.auto_scroll = true;
+                self.last_max_scroll.set(0);
+                self.status = "Idle".into();
+                self.push_system_message(format!(
+                    "Loaded session {session_id} ({node_count} nodes)."
+                ));
+            }
+            AgentEvent::ReplayTrace { session_id, steps } => {
+                let mut lines = vec![format!(
+                    "Replay trace for {session_id} ({} steps):",
+                    steps.len()
+                )];
+                for step in steps {
+                    let parent = step
+                        .parent_id
+                        .as_deref()
+                        .map(|p| format!("<- {p}"))
+                        .unwrap_or_else(|| "root".into());
+                    lines.push(format!(
+                        "  #{} [{}] {} ({parent}): {}",
+                        step.step, step.role, step.node_id, step.summary
+                    ));
+                }
+                self.auto_scroll = true;
+                self.push_system_message(lines.join("\n"));
+            }
             AgentEvent::HistoryCleared => {
                 self.status = "Idle".into();
             }
@@ -884,6 +1031,8 @@ impl App {
             self.draw_api_key_modal(frame);
         } else if self.model_modal_open {
             self.draw_model_modal(frame);
+        } else if self.sessions_modal_open {
+            self.draw_sessions_modal(frame);
         } else {
             // Place the terminal cursor at the end of the current input text
             let input_lines: Vec<&str> = self.input.split('\n').collect();
@@ -1153,6 +1302,92 @@ impl App {
         )));
 
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
+        frame.render_widget(body, inner);
+    }
+
+    fn draw_sessions_modal(&self, frame: &mut Frame) {
+        let popup_area = centered_rect(76, 16, frame.area());
+
+        frame.render_widget(Clear, popup_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(" Sessions ");
+        let inner = block.inner(popup_area);
+        frame.render_widget(block, popup_area);
+
+        let mut lines = vec![Line::from(Span::styled(
+            format!("{} saved session(s)", self.session_list.len()),
+            Style::default().fg(Color::DarkGray),
+        ))];
+
+        let list_height = inner.height.saturating_sub(2) as usize;
+        let mut rendered_rows = 0usize;
+
+        if self.session_list.is_empty() {
+            if list_height > 0 {
+                lines.push(Line::from(Span::styled(
+                    "No saved sessions yet.",
+                    Style::default().fg(Color::DarkGray),
+                )));
+                rendered_rows = 1;
+            }
+        } else if list_height > 0 {
+            let selected = self.session_selected.min(self.session_list.len() - 1);
+            let scroll_offset = if selected >= list_height {
+                selected + 1 - list_height
+            } else {
+                0
+            };
+
+            for (idx, sess) in self
+                .session_list
+                .iter()
+                .enumerate()
+                .skip(scroll_offset)
+                .take(list_height)
+            {
+                let is_selected = idx == selected;
+                let prefix_style = if is_selected {
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                let title_style = if is_selected {
+                    Style::default().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                let meta_style = Style::default().fg(Color::DarkGray);
+
+                let max_title = inner.width.saturating_sub(36).max(16) as usize;
+                let title = truncate_chars(&sess.title, max_title);
+                lines.push(Line::from(vec![
+                    Span::styled(if is_selected { "> " } else { "  " }, prefix_style),
+                    Span::styled(title, title_style),
+                    Span::styled(
+                        format!("  ({} | {} msgs)", sess.model, sess.message_count),
+                        meta_style,
+                    ),
+                ]));
+                rendered_rows += 1;
+            }
+        }
+
+        while rendered_rows < list_height {
+            lines.push(Line::from(""));
+            rendered_rows += 1;
+        }
+
+        lines.push(Line::from(Span::styled(
+            "Up/Down: navigate | Enter: resume | Esc: cancel",
+            Style::default().fg(Color::DarkGray),
+        )));
+
+        let body = Paragraph::new(lines);
         frame.render_widget(body, inner);
     }
 }
@@ -1749,5 +1984,83 @@ mod tests {
             app.messages.last().unwrap().content,
             "Compacted history: 10 -> 4 msgs (~170000 -> ~20000 tokens)."
         );
+    }
+
+    #[test]
+    fn sessions_modal_and_session_loaded_rebuild_transcript() {
+        use crate::ai::{Message, ToolCall};
+
+        let mut app = App::new("openai/gpt-4o".into(), false);
+        app.scroll = 12;
+        app.auto_scroll = false;
+
+        let sessions = vec![
+            SessionSummary {
+                id: "sess_2".into(),
+                title: "Second session".into(),
+                model: "openai/gpt-4o".into(),
+                updated_ms: 2000,
+                message_count: 4,
+            },
+            SessionSummary {
+                id: "sess_1".into(),
+                title: "First session".into(),
+                model: "anthropic/claude-sonnet-4".into(),
+                updated_ms: 1000,
+                message_count: 2,
+            },
+        ];
+
+        app.open_sessions_modal(sessions);
+        assert!(app.sessions_modal_open);
+        assert!(!app.model_modal_open);
+        assert!(!app.api_key_modal_open);
+        assert_eq!(app.chosen_session_on_enter().as_deref(), Some("sess_2"));
+
+        app.session_select_next();
+        assert_eq!(app.chosen_session_on_enter().as_deref(), Some("sess_1"));
+        app.session_select_next();
+        assert_eq!(app.chosen_session_on_enter().as_deref(), Some("sess_1"));
+        app.session_select_prev();
+        assert_eq!(app.chosen_session_on_enter().as_deref(), Some("sess_2"));
+
+        app.close_sessions_modal();
+        assert!(!app.sessions_modal_open);
+        assert_eq!(app.chosen_session_on_enter(), None);
+
+        app.on_agent_event(AgentEvent::SessionLoaded {
+            session_id: "sess_1".into(),
+            messages: vec![
+                Message::system("You are ruy."),
+                Message::user("hello"),
+                Message::assistant_with_tool_calls(
+                    Some("checking".into()),
+                    vec![ToolCall {
+                        id: "c1".into(),
+                        name: "read_file".into(),
+                        arguments: r#"{"path":"lib.rs"}"#.into(),
+                    }],
+                ),
+                Message::tool_result("c1".into(), "read_file".into(), "pub mod ai;".into()),
+                Message::assistant("done"),
+            ],
+            node_count: 6,
+        });
+
+        assert_eq!(app.scroll, 0);
+        assert!(app.auto_scroll);
+        // System prompt skipped -> user, assistant, tool card, assistant, sys note.
+        assert_eq!(app.messages.len(), 5);
+        assert_eq!(app.messages[0].role, Role::User);
+        assert_eq!(app.messages[0].content, "hello");
+        assert_eq!(app.messages[1].role, Role::Assistant);
+        assert_eq!(app.messages[1].content, "checking");
+        let card = app.messages[2].tool.as_ref().unwrap();
+        assert_eq!(card.name, "read_file");
+        assert_eq!(card.output.as_deref(), Some("pub mod ai;"));
+        assert_eq!(app.messages[3].role, Role::Assistant);
+        assert_eq!(app.messages[3].content, "done");
+        assert_eq!(app.messages[4].role, Role::System);
+        assert_eq!(app.messages[4].content, "Loaded session sess_1 (6 nodes).");
     }
 }

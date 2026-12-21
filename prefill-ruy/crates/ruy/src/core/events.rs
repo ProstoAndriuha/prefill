@@ -1,8 +1,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::ai::LlmProvider;
+use crate::ai::{LlmProvider, Message};
 use crate::core::permissions::{PermissionDecision, RiskLevel};
+use crate::session::ReplayStep;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentState {
@@ -29,6 +30,12 @@ pub enum UserCommand {
     ClearHistory,
     /// Compact older conversation history into a summary message.
     Compact,
+    /// Load and resume an existing persisted session by ID.
+    ResumeSession { session_id: String },
+    /// Rewind the active session by `steps_back` user turns to create a new branch.
+    Rewind { steps_back: usize },
+    /// Emit a step-by-step replay trace for the active session branch.
+    Replay,
     /// Hot-swap the active LLM provider.
     SetProvider(Arc<dyn LlmProvider>),
     /// Shut down the agent loop cleanly.
@@ -47,6 +54,15 @@ impl fmt::Debug for UserCommand {
             Self::Cancel => f.write_str("Cancel"),
             Self::ClearHistory => f.write_str("ClearHistory"),
             Self::Compact => f.write_str("Compact"),
+            Self::ResumeSession { session_id } => f
+                .debug_struct("ResumeSession")
+                .field("session_id", session_id)
+                .finish(),
+            Self::Rewind { steps_back } => f
+                .debug_struct("Rewind")
+                .field("steps_back", steps_back)
+                .finish(),
+            Self::Replay => f.write_str("Replay"),
             Self::SetProvider(provider) => f
                 .debug_struct("SetProvider")
                 .field("model", &provider.model())
@@ -114,6 +130,17 @@ pub enum AgentEvent {
         after_messages: usize,
         before_tokens: u64,
         after_tokens: u64,
+    },
+    /// A persisted session (or rewound branch) was loaded into the engine.
+    SessionLoaded {
+        session_id: String,
+        messages: Vec<Message>,
+        node_count: usize,
+    },
+    /// Step-by-step replay trace for the active session branch.
+    ReplayTrace {
+        session_id: String,
+        steps: Vec<ReplayStep>,
     },
     /// Conversation history was cleared.
     HistoryCleared,

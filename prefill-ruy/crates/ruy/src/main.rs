@@ -18,8 +18,11 @@ async fn main() -> Result<()> {
 
         let sandbox = Arc::new(LocalSandbox::new(std::env::current_dir()?)?);
         let tools = Arc::new(LocalToolExecutor::new(sandbox.clone()));
+        let session_store = ruy::session::SessionStore::default_dir()
+            .ok()
+            .map(|dir| Arc::new(ruy::session::SessionStore::new(dir)));
 
-        ruy::tui::run(provider, tools, sandbox, AgentBudget::default()).await?;
+        ruy::tui::run(provider, tools, sandbox, AgentBudget::default(), session_store).await?;
     }
 
     #[cfg(not(feature = "tui"))]

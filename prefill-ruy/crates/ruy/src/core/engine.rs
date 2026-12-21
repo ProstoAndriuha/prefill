@@ -8,11 +8,15 @@ use tokio::task::JoinHandle;
 use crate::ai::{ChatRole, LlmProvider, Message, StreamEvent, TokenUsage, ToolCallAssembler};
 use crate::core::budget::{AgentBudget, BudgetTracker, LoopDetector};
 use crate::core::compaction::{
-    compact_history, estimate_history_tokens, CompactionConfig, CompactionHook,
+    compact_history, estimate_history_tokens, CompactionConfig, CompactionHook, CompactionSummary,
 };
 use crate::core::events::{AgentEvent, AgentState, UserCommand};
 use crate::core::permissions::{classify_tool_call, PermissionDecision, PermissionPolicy};
 use crate::core::tool_executor::ToolExecutor;
+use crate::session::{
+    build_replay_steps, messages_from_branch, reconstruct_branch, rewind_target, SessionNodeKind,
+    SessionStore,
+};
 
 const CHANNEL_CAPACITY: usize = 256;
 const CODING_AGENT_SYSTEM_PROMPT: &str = "\
@@ -54,6 +58,15 @@ pub fn spawn_agent_with_policy(
     )
 }
 
+/// Optional configuration for spawning the background agent loop.
+#[derive(Default)]
+pub struct AgentOptions {
+    pub policy: PermissionPolicy,
+    pub compaction_config: CompactionConfig,
+    pub compaction_hook: Option<Arc<dyn CompactionHook>>,
+    pub session_store: Option<Arc<SessionStore>>,
+}
+
 /// Spawns the background agent loop on the Tokio runtime with explicit permission and compaction settings.
 pub fn spawn_agent_with_config(
     provider: Arc<dyn LlmProvider>,
@@ -63,6 +76,26 @@ pub fn spawn_agent_with_config(
     compaction_config: CompactionConfig,
     compaction_hook: Option<Arc<dyn CompactionHook>>,
 ) -> AgentHandle {
+    spawn_agent_with_options(
+        provider,
+        tools,
+        budget,
+        AgentOptions {
+            policy,
+            compaction_config,
+            compaction_hook,
+            session_store: None,
+        },
+    )
+}
+
+/// Spawns the background agent loop on the Tokio runtime with full options including session persistence.
+pub fn spawn_agent_with_options(
+    provider: Arc<dyn LlmProvider>,
+    tools: Arc<dyn ToolExecutor>,
+    budget: AgentBudget,
+    options: AgentOptions,
+) -> AgentHandle {
     let (cmd_tx, cmd_rx) = mpsc::channel(CHANNEL_CAPACITY);
     let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
 
@@ -70,9 +103,7 @@ pub fn spawn_agent_with_config(
         provider,
         tools,
         budget,
-        policy,
-        compaction_config,
-        compaction_hook,
+        options,
         cmd_rx,
         event_tx,
     ));
@@ -82,6 +113,128 @@ pub fn spawn_agent_with_config(
         event_rx,
         task,
     }
+}
+
+struct SessionTracker {
+    store: Option<Arc<SessionStore>>,
+    active_session_id: Option<String>,
+    active_leaf_id: Option<String>,
+    cwd: String,
+}
+
+impl SessionTracker {
+    fn new(store: Option<Arc<SessionStore>>) -> Self {
+        let cwd = std::env::current_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| ".".into());
+        Self {
+            store,
+            active_session_id: None,
+            active_leaf_id: None,
+            cwd,
+        }
+    }
+
+    fn reset_active(&mut self) {
+        self.active_session_id = None;
+        self.active_leaf_id = None;
+    }
+
+    fn ensure_session(&mut self, model: &str) -> anyhow::Result<Option<String>> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        if let Some(id) = &self.active_session_id {
+            return Ok(Some(id.clone()));
+        }
+        let (session_id, root) = store.create_session(model, &self.cwd)?;
+        self.active_session_id = Some(session_id.clone());
+        self.active_leaf_id = Some(root.id);
+        Ok(Some(session_id))
+    }
+
+    async fn record_kind(
+        &mut self,
+        model: &str,
+        kind: SessionNodeKind,
+        event_tx: &mpsc::Sender<AgentEvent>,
+    ) {
+        let store = match &self.store {
+            Some(s) => Arc::clone(s),
+            None => return,
+        };
+        let session_id = match self.ensure_session(model) {
+            Ok(Some(id)) => id,
+            Ok(None) => return,
+            Err(err) => {
+                let _ = event_tx
+                    .send(AgentEvent::Error(format!(
+                        "Failed to create session: {err}"
+                    )))
+                    .await;
+                return;
+            }
+        };
+        match store.append_node(&session_id, self.active_leaf_id.clone(), kind) {
+            Ok(node) => {
+                self.active_leaf_id = Some(node.id);
+            }
+            Err(err) => {
+                let _ = event_tx
+                    .send(AgentEvent::Error(format!("Failed to persist node: {err}")))
+                    .await;
+            }
+        }
+    }
+
+    async fn record_message(
+        &mut self,
+        model: &str,
+        message: &Message,
+        event_tx: &mpsc::Sender<AgentEvent>,
+    ) {
+        self.record_kind(
+            model,
+            SessionNodeKind::Message {
+                message: message.clone(),
+            },
+            event_tx,
+        )
+        .await;
+    }
+
+    async fn record_compaction(
+        &mut self,
+        model: &str,
+        summary: &CompactionSummary,
+        event_tx: &mpsc::Sender<AgentEvent>,
+    ) {
+        self.record_kind(
+            model,
+            SessionNodeKind::Compaction {
+                summary: summary.summary_text.clone(),
+                before_messages: summary.before_messages,
+                after_messages: summary.after_messages,
+            },
+            event_tx,
+        )
+        .await;
+    }
+}
+
+fn rebuild_history_with_system_prompt(
+    has_tools: bool,
+    loaded_messages: &[Message],
+) -> Vec<Message> {
+    let mut history = Vec::with_capacity(loaded_messages.len() + 1);
+    let already_has_agent_prompt = loaded_messages
+        .first()
+        .is_some_and(|m| m.role == ChatRole::System && m.content.as_deref() == Some(CODING_AGENT_SYSTEM_PROMPT));
+    if has_tools && !already_has_agent_prompt {
+        history.push(Message::system(CODING_AGENT_SYSTEM_PROMPT));
+    }
+    history.extend(loaded_messages.iter().cloned());
+    history
 }
 
 async fn emit_context_usage(
@@ -98,22 +251,27 @@ async fn emit_context_usage(
         .await;
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_loop(
     mut provider: Arc<dyn LlmProvider>,
     tools: Arc<dyn ToolExecutor>,
     budget: AgentBudget,
-    mut policy: PermissionPolicy,
-    compaction_config: CompactionConfig,
-    compaction_hook: Option<Arc<dyn CompactionHook>>,
+    options: AgentOptions,
     mut cmd_rx: mpsc::Receiver<UserCommand>,
     event_tx: mpsc::Sender<AgentEvent>,
 ) {
+    let AgentOptions {
+        mut policy,
+        compaction_config,
+        compaction_hook,
+        session_store,
+    } = options;
+    let has_tools = !tools.definitions().is_empty();
     let mut history: Vec<Message> = Vec::new();
-    if !tools.definitions().is_empty() {
+    if has_tools {
         history.push(Message::system(CODING_AGENT_SYSTEM_PROMPT));
     }
     let async_cost_usd = Arc::new(Mutex::new(0.0_f64));
+    let mut session = SessionTracker::new(session_store);
 
     emit_context_usage(&event_tx, &history, &compaction_config, &provider).await;
 
@@ -128,6 +286,7 @@ async fn run_loop(
                     &compaction_config,
                     compaction_hook.as_ref(),
                     &async_cost_usd,
+                    &mut session,
                     &mut history,
                     prompt,
                     &mut cmd_rx,
@@ -150,6 +309,7 @@ async fn run_loop(
                 if let Ok(mut guard) = async_cost_usd.lock() {
                     *guard = 0.0;
                 }
+                session.reset_active();
                 let _ = event_tx.send(AgentEvent::HistoryCleared).await;
                 emit_context_usage(&event_tx, &history, &compaction_config, &provider).await;
             }
@@ -163,6 +323,9 @@ async fn run_loop(
                 .await
                 {
                     Ok(Some(summary)) => {
+                        session
+                            .record_compaction(provider.model(), &summary, &event_tx)
+                            .await;
                         let _ = event_tx
                             .send(AgentEvent::Compacted {
                                 before_messages: summary.before_messages,
@@ -184,6 +347,122 @@ async fn run_loop(
                     Err(err) => {
                         let _ = event_tx
                             .send(AgentEvent::Error(format!("Compaction failed: {err}")))
+                            .await;
+                    }
+                }
+            }
+            UserCommand::ResumeSession { session_id } => {
+                let Some(store) = &session.store else {
+                    let _ = event_tx
+                        .send(AgentEvent::Error(
+                            "Session persistence is not enabled.".into(),
+                        ))
+                        .await;
+                    continue;
+                };
+                match store.load_nodes(&session_id) {
+                    Ok(nodes) if nodes.is_empty() => {
+                        let _ = event_tx
+                            .send(AgentEvent::Error(format!(
+                                "Session '{session_id}' contains no nodes."
+                            )))
+                            .await;
+                    }
+                    Ok(nodes) => {
+                        let node_count = nodes.len();
+                        let branch = reconstruct_branch(&nodes, None);
+                        let loaded_messages = messages_from_branch(&branch);
+                        history = rebuild_history_with_system_prompt(has_tools, &loaded_messages);
+                        session.active_session_id = Some(session_id.clone());
+                        session.active_leaf_id = branch.last().map(|n| n.id.clone());
+                        if let Ok(mut guard) = async_cost_usd.lock() {
+                            *guard = 0.0;
+                        }
+                        let _ = event_tx
+                            .send(AgentEvent::SessionLoaded {
+                                session_id,
+                                messages: loaded_messages,
+                                node_count,
+                            })
+                            .await;
+                        emit_context_usage(&event_tx, &history, &compaction_config, &provider)
+                            .await;
+                    }
+                    Err(err) => {
+                        let _ = event_tx
+                            .send(AgentEvent::Error(format!(
+                                "Failed to load session '{session_id}': {err}"
+                            )))
+                            .await;
+                    }
+                }
+            }
+            UserCommand::Rewind { steps_back } => {
+                let (Some(store), Some(session_id)) =
+                    (&session.store, session.active_session_id.clone())
+                else {
+                    let _ = event_tx
+                        .send(AgentEvent::Error("No active session to rewind.".into()))
+                        .await;
+                    continue;
+                };
+                match store.load_nodes(&session_id) {
+                    Ok(nodes) => {
+                        let node_count = nodes.len();
+                        let branch =
+                            reconstruct_branch(&nodes, session.active_leaf_id.as_deref());
+                        let Some(target_id) = rewind_target(&branch, steps_back) else {
+                            let _ = event_tx
+                                .send(AgentEvent::Error("Nothing to rewind.".into()))
+                                .await;
+                            continue;
+                        };
+                        let rewound_branch = reconstruct_branch(&nodes, Some(&target_id));
+                        let loaded_messages = messages_from_branch(&rewound_branch);
+                        history = rebuild_history_with_system_prompt(has_tools, &loaded_messages);
+                        session.active_leaf_id = Some(target_id);
+                        let _ = event_tx
+                            .send(AgentEvent::SessionLoaded {
+                                session_id,
+                                messages: loaded_messages,
+                                node_count,
+                            })
+                            .await;
+                        emit_context_usage(&event_tx, &history, &compaction_config, &provider)
+                            .await;
+                    }
+                    Err(err) => {
+                        let _ = event_tx
+                            .send(AgentEvent::Error(format!(
+                                "Failed to rewind session: {err}"
+                            )))
+                            .await;
+                    }
+                }
+            }
+            UserCommand::Replay => {
+                let (Some(store), Some(session_id)) =
+                    (&session.store, session.active_session_id.clone())
+                else {
+                    let _ = event_tx
+                        .send(AgentEvent::Error("No active session to replay.".into()))
+                        .await;
+                    continue;
+                };
+                match store.load_nodes(&session_id) {
+                    Ok(nodes) => {
+                        let branch =
+                            reconstruct_branch(&nodes, session.active_leaf_id.as_deref());
+                        let steps = build_replay_steps(&branch);
+                        let _ = event_tx
+                            .send(AgentEvent::ReplayTrace { session_id, steps })
+                            .await;
+                    }
+                    Err(err) => {
+                        let _ = event_tx
+                            .send(AgentEvent::Error(format!(
+                                "Failed to load replay trace: {err}"
+                            )))
                             .await;
                     }
                 }
@@ -232,6 +511,7 @@ async fn run_turn(
     compaction_config: &CompactionConfig,
     compaction_hook: Option<&Arc<dyn CompactionHook>>,
     async_cost_usd: &Arc<Mutex<f64>>,
+    session: &mut SessionTracker,
     history: &mut Vec<Message>,
     prompt: String,
     cmd_rx: &mut mpsc::Receiver<UserCommand>,
@@ -242,7 +522,11 @@ async fn run_turn(
     }
 
     let mut turn_start_len = history.len();
-    history.push(Message::user(prompt));
+    let user_msg = Message::user(prompt);
+    session
+        .record_message(provider.model(), &user_msg, event_tx)
+        .await;
+    history.push(user_msg);
 
     let mut tracker = BudgetTracker::new(budget);
     // Clear any leftover async cost deltas from previous turns so this run's
@@ -289,6 +573,9 @@ async fn run_turn(
         {
             let removed = summary.before_messages.saturating_sub(summary.after_messages);
             turn_start_len = turn_start_len.saturating_sub(removed);
+            session
+                .record_compaction(provider.model(), &summary, event_tx)
+                .await;
             let _ = event_tx
                 .send(AgentEvent::Compacted {
                     before_messages: summary.before_messages,
@@ -335,6 +622,9 @@ async fn run_turn(
                         Some(UserCommand::SubmitPrompt(_))
                         | Some(UserCommand::ClearHistory)
                         | Some(UserCommand::Compact)
+                        | Some(UserCommand::ResumeSession { .. })
+                        | Some(UserCommand::Rewind { .. })
+                        | Some(UserCommand::Replay)
                         | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -392,6 +682,9 @@ async fn run_turn(
                         Some(UserCommand::SubmitPrompt(_))
                         | Some(UserCommand::ClearHistory)
                         | Some(UserCommand::Compact)
+                        | Some(UserCommand::ResumeSession { .. })
+                        | Some(UserCommand::Rewind { .. })
+                        | Some(UserCommand::Replay)
                         | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -480,7 +773,11 @@ async fn run_turn(
 
         if assembler.is_empty() {
             if !assistant_reply.is_empty() {
-                history.push(Message::assistant(assistant_reply));
+                let msg = Message::assistant(assistant_reply);
+                session
+                    .record_message(provider.model(), &msg, event_tx)
+                    .await;
+                history.push(msg);
             }
             if let Some(reason) = usage_exceeded {
                 let _ = event_tx.send(AgentEvent::BudgetExceeded(reason)).await;
@@ -533,10 +830,11 @@ async fn run_turn(
         } else {
             Some(assistant_reply)
         };
-        history.push(Message::assistant_with_tool_calls(
-            content,
-            tool_calls.clone(),
-        ));
+        let assistant_msg = Message::assistant_with_tool_calls(content, tool_calls.clone());
+        session
+            .record_message(provider.model(), &assistant_msg, event_tx)
+            .await;
+        history.push(assistant_msg);
 
         let mut in_executing_state = false;
 
@@ -594,6 +892,9 @@ async fn run_turn(
                         Some(UserCommand::SubmitPrompt(_))
                         | Some(UserCommand::ClearHistory)
                         | Some(UserCommand::Compact)
+                        | Some(UserCommand::ResumeSession { .. })
+                        | Some(UserCommand::Rewind { .. })
+                        | Some(UserCommand::Replay)
                         | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -617,11 +918,15 @@ async fn run_turn(
                     {
                         return true;
                     }
-                    history.push(Message::tool_result(
+                    let tool_msg = Message::tool_result(
                         call.id,
                         call.name,
                         "Tool execution denied by user.".into(),
-                    ));
+                    );
+                    session
+                        .record_message(provider.model(), &tool_msg, event_tx)
+                        .await;
+                    history.push(tool_msg);
                     continue;
                 }
             }
@@ -668,6 +973,9 @@ async fn run_turn(
                                 Some(UserCommand::SubmitPrompt(_))
                                 | Some(UserCommand::ClearHistory)
                                 | Some(UserCommand::Compact)
+                                | Some(UserCommand::ResumeSession { .. })
+                                | Some(UserCommand::Rewind { .. })
+                                | Some(UserCommand::Replay)
                                 | Some(UserCommand::SetProvider(_)) => {
                                     let _ = event_tx
                                         .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -695,7 +1003,11 @@ async fn run_turn(
                 return true;
             }
 
-            history.push(Message::tool_result(call.id, call.name, output.content));
+            let tool_msg = Message::tool_result(call.id, call.name, output.content);
+            session
+                .record_message(provider.model(), &tool_msg, event_tx)
+                .await;
+            history.push(tool_msg);
         }
     }
 }
@@ -1604,5 +1916,252 @@ mod tests {
 
         let _ = handle.cmd_tx.send(UserCommand::Quit).await;
         handle.task.await.unwrap();
+    }
+
+    fn unique_temp_dir(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("ruy-engine-session-test-{label}-{nanos}"))
+    }
+
+    #[tokio::test]
+    async fn persists_session_lazily_and_resumes_history() {
+        let dir = unique_temp_dir("resume");
+        let store = Arc::new(SessionStore::new(dir.clone()));
+
+        // Opening and immediately quitting creates zero session files.
+        let idle_handle = spawn_agent_with_options(
+            Arc::new(MockProvider::default()),
+            Arc::new(NoopToolExecutor),
+            AgentBudget::default(),
+            AgentOptions {
+                session_store: Some(Arc::clone(&store)),
+                ..AgentOptions::default()
+            },
+        );
+        idle_handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        idle_handle.task.await.unwrap();
+        assert!(store.list_sessions().unwrap().is_empty());
+
+        // Run a real turn so a session file is lazily created and populated.
+        let p1 = Arc::new(ScriptedProvider::new(
+            "openai/gpt-4o",
+            vec![vec![
+                StreamEvent::TextDelta("hello back".into()),
+                StreamEvent::Done,
+            ]],
+        ));
+        let mut h1 = spawn_agent_with_options(
+            p1,
+            Arc::new(NoopToolExecutor),
+            AgentBudget::default(),
+            AgentOptions {
+                session_store: Some(Arc::clone(&store)),
+                ..AgentOptions::default()
+            },
+        );
+        h1.cmd_tx
+            .send(UserCommand::SubmitPrompt("remember alpha".into()))
+            .await
+            .unwrap();
+        while let Some(ev) = h1.event_rx.recv().await {
+            if ev == AgentEvent::TurnFinished {
+                break;
+            }
+        }
+        h1.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        h1.task.await.unwrap();
+
+        let sessions = store.list_sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        let session_id = sessions[0].id.clone();
+        assert_eq!(sessions[0].title, "remember alpha");
+        assert_eq!(sessions[0].message_count, 2);
+
+        // Resume that session in a fresh agent instance and verify Replay + next prompt history.
+        let p2 = Arc::new(ScriptedProvider::new(
+            "openai/gpt-4o",
+            vec![vec![
+                StreamEvent::TextDelta("resumed ok".into()),
+                StreamEvent::Done,
+            ]],
+        ));
+        let recorded = Arc::clone(&p2.recorded_messages);
+        let mut h2 = spawn_agent_with_options(
+            p2,
+            Arc::new(NoopToolExecutor),
+            AgentBudget::default(),
+            AgentOptions {
+                session_store: Some(Arc::clone(&store)),
+                ..AgentOptions::default()
+            },
+        );
+        // Drain initial ContextUsage.
+        let _ = h2.event_rx.recv().await;
+
+        h2.cmd_tx
+            .send(UserCommand::ResumeSession {
+                session_id: session_id.clone(),
+            })
+            .await
+            .unwrap();
+        match h2.event_rx.recv().await {
+            Some(AgentEvent::SessionLoaded {
+                session_id: loaded_id,
+                messages,
+                node_count,
+            }) => {
+                assert_eq!(loaded_id, session_id);
+                assert_eq!(node_count, 3);
+                assert_eq!(messages.len(), 2);
+                assert_eq!(messages[0].content.as_deref(), Some("remember alpha"));
+                assert_eq!(messages[1].content.as_deref(), Some("hello back"));
+            }
+            other => panic!("expected SessionLoaded, got {other:?}"),
+        }
+        let _ = h2.event_rx.recv().await; // ContextUsage
+
+        h2.cmd_tx.send(UserCommand::Replay).await.unwrap();
+        match h2.event_rx.recv().await {
+            Some(AgentEvent::ReplayTrace {
+                session_id: trace_id,
+                steps,
+            }) => {
+                assert_eq!(trace_id, session_id);
+                assert_eq!(steps.len(), 3);
+                assert_eq!(steps[0].role, "meta");
+                assert_eq!(steps[1].role, "user");
+                assert_eq!(steps[2].role, "assistant");
+            }
+            other => panic!("expected ReplayTrace, got {other:?}"),
+        }
+
+        h2.cmd_tx
+            .send(UserCommand::SubmitPrompt("follow-up".into()))
+            .await
+            .unwrap();
+        while let Some(ev) = h2.event_rx.recv().await {
+            if ev == AgentEvent::TurnFinished {
+                break;
+            }
+        }
+        {
+            let calls = recorded.lock().unwrap();
+            let sent = &calls[0];
+            assert_eq!(sent.len(), 3);
+            assert_eq!(sent[0].content.as_deref(), Some("remember alpha"));
+            assert_eq!(sent[1].content.as_deref(), Some("hello back"));
+            assert_eq!(sent[2].content.as_deref(), Some("follow-up"));
+        }
+
+        h2.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        h2.task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rewind_branches_jsonl_tree_without_losing_prior_branch() {
+        let dir = unique_temp_dir("rewind");
+        let store = Arc::new(SessionStore::new(dir.clone()));
+
+        let provider = Arc::new(ScriptedProvider::new(
+            "openai/gpt-4o",
+            vec![
+                vec![StreamEvent::TextDelta("a1".into()), StreamEvent::Done],
+                vec![StreamEvent::TextDelta("a2_old".into()), StreamEvent::Done],
+                vec![StreamEvent::TextDelta("a2_new".into()), StreamEvent::Done],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+
+        let mut handle = spawn_agent_with_options(
+            provider,
+            Arc::new(NoopToolExecutor),
+            AgentBudget::default(),
+            AgentOptions {
+                session_store: Some(Arc::clone(&store)),
+                ..AgentOptions::default()
+            },
+        );
+        let _ = handle.event_rx.recv().await; // initial ContextUsage
+
+        for prompt in ["u1", "u2_old"] {
+            handle
+                .cmd_tx
+                .send(UserCommand::SubmitPrompt(prompt.into()))
+                .await
+                .unwrap();
+            while let Some(ev) = handle.event_rx.recv().await {
+                if ev == AgentEvent::TurnFinished {
+                    break;
+                }
+            }
+        }
+
+        // Rewind 1 user turn (back to after a1).
+        handle
+            .cmd_tx
+            .send(UserCommand::Rewind { steps_back: 1 })
+            .await
+            .unwrap();
+        let session_id = match handle.event_rx.recv().await {
+            Some(AgentEvent::SessionLoaded {
+                session_id,
+                messages,
+                node_count,
+            }) => {
+                assert_eq!(node_count, 5);
+                assert_eq!(messages.len(), 2);
+                assert_eq!(messages[0].content.as_deref(), Some("u1"));
+                assert_eq!(messages[1].content.as_deref(), Some("a1"));
+                session_id
+            }
+            other => panic!("expected SessionLoaded, got {other:?}"),
+        };
+        let _ = handle.event_rx.recv().await; // ContextUsage
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("u2_new".into()))
+            .await
+            .unwrap();
+        while let Some(ev) = handle.event_rx.recv().await {
+            if ev == AgentEvent::TurnFinished {
+                break;
+            }
+        }
+
+        {
+            let calls = recorded.lock().unwrap();
+            let turn3 = &calls[2];
+            assert_eq!(turn3.len(), 3);
+            assert_eq!(turn3[0].content.as_deref(), Some("u1"));
+            assert_eq!(turn3[1].content.as_deref(), Some("a1"));
+            assert_eq!(turn3[2].content.as_deref(), Some("u2_new"));
+        }
+
+        // Verify both old and new branches coexist in the same JSONL file.
+        let nodes = store.load_nodes(&session_id).unwrap();
+        assert_eq!(nodes.len(), 7);
+        let new_branch = reconstruct_branch(&nodes, None);
+        let new_msgs = messages_from_branch(&new_branch);
+        assert_eq!(new_msgs[2].content.as_deref(), Some("u2_new"));
+        assert_eq!(new_msgs[3].content.as_deref(), Some("a2_new"));
+
+        let old_leaf = nodes
+            .iter()
+            .find(|n| {
+                matches!(&n.kind, SessionNodeKind::Message { message } if message.content.as_deref() == Some("a2_old"))
+            })
+            .expect("old branch leaf must still exist");
+        let old_msgs = messages_from_branch(&reconstruct_branch(&nodes, Some(&old_leaf.id)));
+        assert_eq!(old_msgs[2].content.as_deref(), Some("u2_old"));
+        assert_eq!(old_msgs[3].content.as_deref(), Some("a2_old"));
+
+        handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        handle.task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
