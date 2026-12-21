@@ -5,11 +5,19 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { refreshPush } from "./push";
-import { diff, wanted } from "./remindPlan";
+import { syncReminders, wanted } from "./remindPlan";
 import type { Entry, Task } from "./types";
 import type { RemindOptions } from "./when";
 
-export function useReminderSync(tasks: Entry<Task>[], ready: boolean, enabled: boolean, options: RemindOptions = {}) {
+const CAPACITY_MESSAGE = "Reminder limit reached. Clear or complete an existing reminder to schedule another.";
+
+export function useReminderSync(
+  tasks: Entry<Task>[],
+  ready: boolean,
+  enabled: boolean,
+  options: RemindOptions = {},
+  onCapacityError?: (message: string | null) => void,
+) {
   const server = useRef<Map<string, number> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const busy = useRef(false);
@@ -17,6 +25,8 @@ export function useReminderSync(tasks: Entry<Task>[], ready: boolean, enabled: b
   latest.current = tasks;
   const opts = useRef(options);
   opts.current = options;
+  const reportCapacity = useRef(onCapacityError);
+  reportCapacity.current = onCapacityError;
   const key = JSON.stringify(options);
 
   useEffect(() => {
@@ -30,15 +40,14 @@ export function useReminderSync(tasks: Entry<Task>[], ready: boolean, enabled: b
           server.current = new Map((await api.reminders()).map((r) => [r.record_id, r.fire_at]));
           void refreshPush();
         }
-        const { set, clear } = diff(server.current, wanted(latest.current, Date.now(), opts.current));
-        for (const [id, at] of set) {
-          await api.setReminder(id, at);
-          server.current.set(id, at);
-        }
-        for (const id of clear) {
-          // A task deleted here took its reminder with it on the server; 404 is fine too.
-          await api.setReminder(id, null).catch(() => {});
-          server.current.delete(id);
+        const { capacityExceeded, retryableError } = await syncReminders(
+          server.current,
+          wanted(latest.current, Date.now(), opts.current),
+          (id, at) => api.setReminder(id, at),
+        );
+        reportCapacity.current?.(capacityExceeded ? CAPACITY_MESSAGE : null);
+        if (retryableError) {
+          timer.current = setTimeout(sync, 60_000);
         }
       } catch {
         // Offline or a hiccup: the next change, or the next minute, tries again.

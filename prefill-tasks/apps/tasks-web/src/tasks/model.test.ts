@@ -1,5 +1,5 @@
 // The task model's pure parts, run with Node's test runner: `pnpm --filter @prefill/tasks-web test`.
-import { diff, wanted } from "./remindPlan.ts";
+import { diff, syncReminders, wanted } from "./remindPlan.ts";
 import { followingDue, nextDue, parseWhen, remindAt, repeatLabel } from "./when.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -451,4 +451,58 @@ test("reordering subtasks preserves ids, titles, completion states and handles b
   // Persisted order survives task normalization (reopening / Focus mode).
   const saved = normalize({ ...task({ subtasks: toTop }).data }) as Task;
   assert.deepEqual(saved.subtasks, toTop);
+});
+
+test("reminder sync clears before setting so swaps at capacity succeed and cancellations are never blocked", async () => {
+  // 1. Swap at capacity (limit = 2): clearing r1 frees a slot before r3 is added.
+  const active = new Map<string, number>([
+    ["r1", 1000],
+    ["r2", 2000],
+  ]);
+  const serverView = new Map(active);
+  const calls: string[] = [];
+  const swapRes = await syncReminders(
+    serverView,
+    new Map([
+      ["r2", 2000],
+      ["r3", 3000],
+    ]),
+    async (id, fireAt) => {
+      calls.push(`${fireAt === null ? "clear" : "set"}:${id}`);
+      if (fireAt === null) {
+        active.delete(id);
+      } else {
+        if (!active.has(id) && active.size >= 2) throw { code: "too_many_reminders", status: 422 };
+        active.set(id, fireAt);
+      }
+    },
+  );
+  assert.deepEqual(calls, ["clear:r1", "set:r3"]);
+  assert.deepEqual(swapRes, { capacityExceeded: false, retryableError: false });
+  assert.deepEqual([...serverView.keys()], ["r2", "r3"]);
+
+  // 2. Genuine capacity failure still processes unrelated cancellation and surfaces capacityExceeded without retry loop.
+  const calls2: string[] = [];
+  const server2 = new Map<string, number>([
+    ["r1", 1000],
+    ["r2", 2000],
+  ]);
+  const capRes = await syncReminders(
+    server2,
+    new Map([
+      ["r2", 2000],
+      ["r3", 3000],
+      ["r4", 4000],
+    ]),
+    async (id, fireAt) => {
+      calls2.push(`${fireAt === null ? "clear" : "set"}:${id}`);
+      if (fireAt === null) return;
+      if (id === "r4") throw { code: "too_many_reminders", status: 422 };
+    },
+  );
+  assert.equal(calls2[0], "clear:r1");
+  assert.equal(server2.has("r1"), false);
+  assert.equal(server2.has("r3"), true);
+  assert.equal(server2.has("r4"), false);
+  assert.deepEqual(capRes, { capacityExceeded: true, retryableError: false });
 });
