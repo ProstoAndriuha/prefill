@@ -1,16 +1,20 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-const CODE_BG: Color = Color::Indexed(234);
-const CODE_BORDER_FG: Color = Color::DarkGray;
+const CODE_BG: Color = Color::Indexed(235);
+const CODE_BORDER_FG: Color = Color::Indexed(238);
+const CODE_LINENO_FG: Color = Color::Indexed(241);
+const CODE_COMMENT_FG: Color = Color::Indexed(244);
 const CODE_FG: Color = Color::Indexed(252);
 const KEYWORD_FG: Color = Color::Indexed(176);
+const CODE_FUNC_FG: Color = Color::LightBlue;
+const CODE_MACRO_FG: Color = Color::Cyan;
+const CODE_ATTR_FG: Color = Color::Yellow;
 const INLINE_CODE_FG: Color = Color::Indexed(216);
 const INLINE_CODE_BG: Color = Color::Indexed(236);
 const QUOTE_BAR_FG: Color = Color::Indexed(141);
 const SUB_BULLET_FG: Color = Color::Indexed(37);
 const TABLE_BORDER_FG: Color = Color::Indexed(240);
-const CODE_BAR_WIDTH: usize = 36;
 const MAX_H1_UNDERLINE: usize = 48;
 const HR_WIDTH: usize = 40;
 #[allow(dead_code)]
@@ -25,6 +29,12 @@ enum CodeLang {
     Json,
     Toml,
     Shell,
+    Go,
+    C,
+    Yaml,
+    Sql,
+    Css,
+    Html,
     Plain,
 }
 
@@ -37,6 +47,12 @@ impl CodeLang {
             "json" | "jsonc" => Self::Json,
             "toml" => Self::Toml,
             "sh" | "bash" | "zsh" | "shell" => Self::Shell,
+            "go" | "golang" => Self::Go,
+            "c" | "cpp" | "cc" | "cxx" | "h" | "hpp" | "hxx" => Self::C,
+            "yaml" | "yml" => Self::Yaml,
+            "sql" => Self::Sql,
+            "css" | "scss" | "sass" => Self::Css,
+            "html" | "htm" | "xml" | "svg" => Self::Html,
             _ => Self::Plain,
         }
     }
@@ -65,23 +81,11 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
 pub fn render_markdown_with_width(text: &str, max_width: usize) -> Vec<Line<'static>> {
     let raw_lines: Vec<&str> = text.split('\n').collect();
     let mut lines: Vec<Line<'static>> = Vec::new();
-    let mut code_lang: Option<CodeLang> = None;
     let mut i = 0usize;
 
     while i < raw_lines.len() {
         let raw_line = raw_lines[i];
         let trimmed_start = raw_line.trim_start();
-
-        if let Some(lang) = code_lang {
-            if is_closing_fence(trimmed_start) {
-                lines.push(render_code_bottom_bar(max_width));
-                code_lang = None;
-            } else {
-                lines.push(highlight_code_line(raw_line, lang));
-            }
-            i += 1;
-            continue;
-        }
 
         if let Some(after_fence) = trimmed_start.strip_prefix("```") {
             let lang_tag = after_fence.split_whitespace().next().unwrap_or("");
@@ -90,9 +94,22 @@ pub fn render_markdown_with_width(text: &str, max_width: usize) -> Vec<Line<'sta
             } else {
                 lang_tag
             };
-            lines.push(render_code_top_bar(label, max_width));
-            code_lang = Some(CodeLang::from_tag(lang_tag));
-            i += 1;
+            let lang = CodeLang::from_tag(lang_tag);
+            let mut code_lines: Vec<&str> = Vec::new();
+            let mut closed = false;
+            let mut j = i + 1;
+            while j < raw_lines.len() {
+                let candidate = raw_lines[j];
+                if is_closing_fence(candidate.trim_start()) {
+                    closed = true;
+                    j += 1;
+                    break;
+                }
+                code_lines.push(candidate);
+                j += 1;
+            }
+            lines.extend(render_code_block(label, lang, &code_lines, closed, max_width));
+            i = j;
             continue;
         }
 
@@ -214,32 +231,114 @@ pub fn render_markdown_with_width(text: &str, max_width: usize) -> Vec<Line<'sta
     lines
 }
 
-fn render_code_top_bar(label: &str, max_width: usize) -> Line<'static> {
+fn render_code_block(
+    label: &str,
+    lang: CodeLang,
+    code_lines: &[&str],
+    closed: bool,
+    max_width: usize,
+) -> Vec<Line<'static>> {
+    let block_width = max_width.max(12);
+    let num_digits = code_lines.len().max(1).to_string().len().max(2);
+    // Row layout: "│" (1) + " " (1) + lineno (num_digits) + " │ " (3)
+    //           + code_content (code_content_width) + " " (1) + "│" (1)
+    let overhead = num_digits + 7;
+    let code_content_width = block_width.saturating_sub(overhead).max(1);
+    let padded_content_width = block_width.saturating_sub(num_digits + 6);
+
+    let border_style = Style::default().fg(CODE_BORDER_FG).bg(CODE_BG);
+    let lineno_style = Style::default().fg(CODE_LINENO_FG).bg(CODE_BG);
+    let pad_style = Style::default().bg(CODE_BG);
+
+    let mut out = Vec::with_capacity(code_lines.len() + usize::from(closed) + 1);
+    out.push(render_code_top_bar(label, block_width));
+
+    let empty_gutter = " ".repeat(num_digits);
+    for (idx, raw_line) in code_lines.iter().enumerate() {
+        let normalized = raw_line.trim_end_matches('\r').replace('\t', "    ");
+        let highlighted = highlight_code_spans(&normalized, lang);
+        let wrapped = wrap_code_spans(&highlighted, code_content_width);
+        let line_no = idx + 1;
+
+        for (sub_idx, sub_spans) in wrapped.into_iter().enumerate() {
+            let gutter_text = if sub_idx == 0 {
+                format!(" {line_no:>num_digits$} ")
+            } else {
+                format!(" {empty_gutter} ")
+            };
+            let content_w = spans_display_width(&sub_spans);
+            let right_pad = padded_content_width.saturating_sub(content_w);
+
+            let mut spans = Vec::with_capacity(sub_spans.len() + 5);
+            spans.push(Span::styled("│", border_style));
+            spans.push(Span::styled(gutter_text, lineno_style));
+            spans.push(Span::styled("│ ", border_style));
+            spans.extend(sub_spans);
+            if right_pad > 0 {
+                spans.push(Span::styled(" ".repeat(right_pad), pad_style));
+            }
+            spans.push(Span::styled("│", border_style));
+            out.push(Line::from(spans));
+        }
+    }
+
+    if closed {
+        out.push(render_code_bottom_bar(block_width));
+    }
+
+    out
+}
+
+fn truncate_with_ellipsis(s: &str, max_width: usize) -> String {
+    if str_display_width(s) <= max_width {
+        return s.to_string();
+    }
+    if max_width == 0 {
+        return String::new();
+    }
+    if max_width == 1 {
+        return "…".to_string();
+    }
+    let target = max_width - 1;
+    let mut out = String::new();
+    let mut width = 0usize;
+    for ch in s.chars() {
+        let ch_w = char_display_width(ch);
+        if width + ch_w > target {
+            break;
+        }
+        out.push(ch);
+        width += ch_w;
+    }
+    out.push('…');
+    out
+}
+
+fn render_code_top_bar(label: &str, block_width: usize) -> Line<'static> {
     let prefix = "╭─ ";
-    let after_label = " ";
-    let used =
-        str_display_width(prefix) + str_display_width(label) + str_display_width(after_label);
-    let max_dashes = max_width.saturating_sub(used);
-    let bar_width = CODE_BAR_WIDTH.min(max_width.max(1));
-    let dashes = bar_width.saturating_sub(used).min(max_dashes);
+    let suffix_char = "╮";
     let border_style = Style::default().fg(CODE_BORDER_FG);
+    let label_style = Style::default()
+        .fg(Color::Cyan)
+        .add_modifier(Modifier::BOLD);
+
+    // Reserve: "╭─ " (3) + " " (1) + "─" (1) + "╮" (1) = 6 columns minimum.
+    let max_label_width = block_width.saturating_sub(6);
+    let display_label = truncate_with_ellipsis(label, max_label_width);
+    let used = 3 + str_display_width(&display_label) + 1 + 1;
+    let dashes = block_width.saturating_sub(used);
+
     Line::from(vec![
         Span::styled(prefix, border_style),
-        Span::styled(
-            label.to_string(),
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(format!("{after_label}{}", "─".repeat(dashes)), border_style),
+        Span::styled(display_label, label_style),
+        Span::styled(format!(" {}{suffix_char}", "─".repeat(dashes)), border_style),
     ])
 }
 
-fn render_code_bottom_bar(max_width: usize) -> Line<'static> {
-    let bar_width = CODE_BAR_WIDTH.min(max_width.max(1));
-    let dashes = bar_width.saturating_sub(1);
+fn render_code_bottom_bar(block_width: usize) -> Line<'static> {
+    let dashes = block_width.saturating_sub(2);
     Line::from(Span::styled(
-        format!("╰{}", "─".repeat(dashes)),
+        format!("╰{}╯", "─".repeat(dashes)),
         Style::default().fg(CODE_BORDER_FG),
     ))
 }
@@ -606,6 +705,117 @@ fn wrap_spans(spans: &[Span<'static>], max_width: usize) -> Vec<Vec<Span<'static
     lines
 }
 
+fn wrap_code_spans(spans: &[Span<'static>], max_width: usize) -> Vec<Vec<Span<'static>>> {
+    if max_width == 0 {
+        return vec![spans.to_vec()];
+    }
+
+    let mut units: Vec<WrapUnit> = Vec::new();
+    let mut cur_word: Vec<(char, Style)> = Vec::new();
+    let mut cur_space: Vec<(char, Style)> = Vec::new();
+
+    for span in spans {
+        for ch in span.content.chars() {
+            if ch.is_whitespace() {
+                if !cur_word.is_empty() {
+                    units.push(WrapUnit::Word(std::mem::take(&mut cur_word)));
+                }
+                cur_space.push((ch, span.style));
+            } else {
+                if !cur_space.is_empty() {
+                    units.push(WrapUnit::Space(std::mem::take(&mut cur_space)));
+                }
+                cur_word.push((ch, span.style));
+            }
+        }
+    }
+    if !cur_word.is_empty() {
+        units.push(WrapUnit::Word(cur_word));
+    } else if !cur_space.is_empty() {
+        units.push(WrapUnit::Space(cur_space));
+    }
+
+    if units.is_empty() {
+        return vec![Vec::new()];
+    }
+
+    let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
+    let mut current_line: Vec<Span<'static>> = Vec::new();
+    let mut current_width = 0usize;
+    let mut pending_space: Vec<(char, Style)> = Vec::new();
+    let mut is_leading = true;
+
+    for unit in units {
+        match unit {
+            WrapUnit::Space(ws) => {
+                if is_leading && current_width == 0 {
+                    for (ch, style) in ws {
+                        let ch_w = char_display_width(ch);
+                        if current_width > 0 && current_width + ch_w > max_width {
+                            lines.push(std::mem::take(&mut current_line));
+                            current_width = 0;
+                        }
+                        push_styled_char(&mut current_line, ch, style);
+                        current_width += ch_w;
+                    }
+                } else if current_width > 0 {
+                    pending_space.extend(ws);
+                }
+            }
+            WrapUnit::Word(word) => {
+                is_leading = false;
+                let word_w = unit_display_width(&word);
+                let space_w = unit_display_width(&pending_space);
+
+                if current_width > 0 && current_width + space_w + word_w <= max_width {
+                    for (ch, style) in pending_space.drain(..) {
+                        push_styled_char(&mut current_line, ch, style);
+                    }
+                    current_width += space_w;
+                    for (ch, style) in word {
+                        push_styled_char(&mut current_line, ch, style);
+                    }
+                    current_width += word_w;
+                } else if current_width == 0 && word_w <= max_width {
+                    pending_space.clear();
+                    for (ch, style) in word {
+                        push_styled_char(&mut current_line, ch, style);
+                    }
+                    current_width = word_w;
+                } else {
+                    if current_width > 0 {
+                        lines.push(std::mem::take(&mut current_line));
+                        current_width = 0;
+                    }
+                    pending_space.clear();
+                    if word_w <= max_width {
+                        for (ch, style) in word {
+                            push_styled_char(&mut current_line, ch, style);
+                        }
+                        current_width = word_w;
+                    } else {
+                        for (ch, style) in word {
+                            let ch_w = char_display_width(ch);
+                            if current_width > 0 && current_width + ch_w > max_width {
+                                lines.push(std::mem::take(&mut current_line));
+                                current_width = 0;
+                            }
+                            push_styled_char(&mut current_line, ch, style);
+                            current_width += ch_w;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !current_line.is_empty() || lines.is_empty() {
+        lines.push(current_line);
+    }
+
+    lines
+}
+
 fn strip_blockquote_prefix(trimmed_start: &str) -> Option<&str> {
     if let Some(after) = trimmed_start.strip_prefix("> ") {
         Some(after)
@@ -857,18 +1067,14 @@ fn parse_link(rest: &str) -> Option<(&str, &str, usize)> {
     Some((label, url, consumed))
 }
 
-fn highlight_code_line(line: &str, lang: CodeLang) -> Line<'static> {
-    let border_style = Style::default().fg(CODE_BORDER_FG).bg(CODE_BG);
+fn highlight_code_spans(line: &str, lang: CodeLang) -> Vec<Span<'static>> {
     let default_style = Style::default().fg(CODE_FG).bg(CODE_BG);
-    let mut spans: Vec<Span<'static>> = vec![Span::styled("│ ", border_style)];
-
     if lang == CodeLang::Plain {
-        spans.push(Span::styled(line.to_string(), default_style));
-        return Line::from(spans);
+        return vec![Span::styled(line.to_string(), default_style)];
     }
 
     let comment_style = Style::default()
-        .fg(Color::DarkGray)
+        .fg(CODE_COMMENT_FG)
         .bg(CODE_BG)
         .add_modifier(Modifier::ITALIC);
     let string_style = Style::default().fg(Color::Green).bg(CODE_BG);
@@ -879,22 +1085,131 @@ fn highlight_code_line(line: &str, lang: CodeLang) -> Line<'static> {
         .add_modifier(Modifier::BOLD);
     let type_style = Style::default().fg(Color::Cyan).bg(CODE_BG);
     let key_style = Style::default().fg(Color::Yellow).bg(CODE_BG);
+    let func_style = Style::default().fg(CODE_FUNC_FG).bg(CODE_BG);
+    let macro_style = Style::default().fg(CODE_MACRO_FG).bg(CODE_BG);
+    let attr_style = Style::default()
+        .fg(CODE_ATTR_FG)
+        .bg(CODE_BG)
+        .add_modifier(Modifier::DIM);
 
+    let mut spans: Vec<Span<'static>> = Vec::new();
     let mut idx = 0usize;
 
     while idx < line.len() {
         let rest = &line[idx..];
 
-        // Line comments
-        if matches!(lang, CodeLang::Rust | CodeLang::JsTs) && rest.starts_with("//") {
-            spans.push(Span::styled(rest.to_string(), comment_style));
-            break;
+        // HTML/XML comments
+        if lang == CodeLang::Html && rest.starts_with("<!--") {
+            let end_rel = scan_html_comment(rest);
+            spans.push(Span::styled(rest[..end_rel].to_string(), comment_style));
+            idx += end_rel;
+            continue;
         }
-        if matches!(lang, CodeLang::Python | CodeLang::Toml | CodeLang::Shell)
-            && rest.starts_with('#')
+
+        // Block comments (single-line scan)
+        if matches!(
+            lang,
+            CodeLang::Rust | CodeLang::JsTs | CodeLang::Go | CodeLang::C | CodeLang::Css | CodeLang::Json
+        ) && rest.starts_with("/*")
+        {
+            let end_rel = scan_block_comment(rest);
+            spans.push(Span::styled(rest[..end_rel].to_string(), comment_style));
+            idx += end_rel;
+            continue;
+        }
+
+        // Line comments
+        if matches!(
+            lang,
+            CodeLang::Rust | CodeLang::JsTs | CodeLang::Go | CodeLang::C | CodeLang::Json
+        ) && rest.starts_with("//")
         {
             spans.push(Span::styled(rest.to_string(), comment_style));
             break;
+        }
+        if lang == CodeLang::Sql && rest.starts_with("--") {
+            spans.push(Span::styled(rest.to_string(), comment_style));
+            break;
+        }
+
+        // Rust attributes: #[...] or #![...]
+        if lang == CodeLang::Rust && (rest.starts_with("#[") || rest.starts_with("#![")) {
+            let end_rel = scan_rust_attribute(rest);
+            spans.push(Span::styled(rest[..end_rel].to_string(), attr_style));
+            idx += end_rel;
+            continue;
+        }
+
+        // Hash comments
+        if matches!(
+            lang,
+            CodeLang::Python | CodeLang::Toml | CodeLang::Shell | CodeLang::Yaml
+        ) && rest.starts_with('#')
+        {
+            spans.push(Span::styled(rest.to_string(), comment_style));
+            break;
+        }
+
+        // C/C++ preprocessor directives (#include, #define, ...)
+        if lang == CodeLang::C && rest.starts_with('#') {
+            let after_hash = &rest[1..];
+            let trimmed_rel = after_hash.len() - after_hash.trim_start().len();
+            let ident_end = scan_ident(&after_hash[trimmed_rel..]);
+            if ident_end > 0 {
+                let end_rel = 1 + trimmed_rel + ident_end;
+                spans.push(Span::styled(rest[..end_rel].to_string(), attr_style));
+                idx += end_rel;
+                continue;
+            }
+        }
+
+        // CSS hex color literals (#fff, #1a2b3c)
+        if lang == CodeLang::Css
+            && rest.starts_with('#')
+            && let Some(end_rel) = scan_hex_color(rest)
+        {
+            spans.push(Span::styled(rest[..end_rel].to_string(), number_style));
+            idx += end_rel;
+            continue;
+        }
+
+        // Decorators (@dec) and CSS at-rules (@media)
+        if rest.starts_with('@')
+            && matches!(lang, CodeLang::Python | CodeLang::JsTs | CodeLang::Css)
+            && is_number_boundary(line, idx)
+        {
+            let ident_end = scan_ident(&rest[1..]);
+            if ident_end > 0 {
+                let end_rel = 1 + ident_end;
+                let style = if lang == CodeLang::Css {
+                    keyword_style
+                } else {
+                    attr_style
+                };
+                spans.push(Span::styled(rest[..end_rel].to_string(), style));
+                idx += end_rel;
+                continue;
+            }
+        }
+
+        // HTML/XML opening and closing tag names
+        if lang == CodeLang::Html && rest.starts_with('<') {
+            let prefix_len = if rest.starts_with("</") || rest.starts_with("<!") {
+                2
+            } else {
+                1
+            };
+            let after = &rest[prefix_len..];
+            let tag_end = scan_html_tag_name(after);
+            if tag_end > 0 {
+                spans.push(Span::styled(rest[..prefix_len].to_string(), default_style));
+                spans.push(Span::styled(
+                    after[..tag_end].to_string(),
+                    keyword_style,
+                ));
+                idx += prefix_len + tag_end;
+                continue;
+            }
         }
 
         let Some(ch) = rest.chars().next() else {
@@ -911,13 +1226,23 @@ fn highlight_code_line(line: &str, lang: CodeLang) -> Line<'static> {
             continue;
         }
 
-        // Quoted strings ("..." or '...' where applicable)
+        // Quoted strings ("...", '...' where applicable, and `...` for JS/TS/Go)
         if ch == '"'
             || (ch == '\''
                 && matches!(
                     lang,
-                    CodeLang::JsTs | CodeLang::Python | CodeLang::Toml | CodeLang::Shell
+                    CodeLang::JsTs
+                        | CodeLang::Python
+                        | CodeLang::Toml
+                        | CodeLang::Shell
+                        | CodeLang::Go
+                        | CodeLang::C
+                        | CodeLang::Yaml
+                        | CodeLang::Sql
+                        | CodeLang::Css
+                        | CodeLang::Html
                 ))
+            || (ch == '`' && matches!(lang, CodeLang::JsTs | CodeLang::Go))
         {
             let end_rel = scan_quoted_string(rest, ch);
             let literal = &rest[..end_rel];
@@ -944,15 +1269,39 @@ fn highlight_code_line(line: &str, lang: CodeLang) -> Line<'static> {
             continue;
         }
 
-        // Identifiers / keywords / builtin types (and TOML keys before `=`)
+        // Identifiers / keywords / macros / types / keys / function calls
         if ch.is_ascii_alphabetic() || ch == '_' {
             let end_rel = scan_ident(rest);
             let ident = &rest[..end_rel];
+            let raw_after = &rest[end_rel..];
+            let after = raw_after.trim_start();
+
+            if lang == CodeLang::Rust
+                && raw_after.starts_with('!')
+                && !raw_after[1..].starts_with('=')
+            {
+                spans.push(Span::styled(rest[..end_rel + 1].to_string(), macro_style));
+                idx += end_rel + 1;
+                continue;
+            }
+
+            let is_yaml_key = lang == CodeLang::Yaml
+                && after.starts_with(':')
+                && (after.len() == 1 || after.as_bytes()[1].is_ascii_whitespace());
+
             let style = if is_keyword(lang, ident) {
                 keyword_style
-            } else if lang == CodeLang::Toml && rest[end_rel..].trim_start().starts_with('=') {
+            } else if is_yaml_key
+                || ((lang == CodeLang::Toml || lang == CodeLang::Html) && after.starts_with('='))
+            {
                 key_style
-            } else if is_type_ident(lang, ident) {
+            } else if lang == CodeLang::Css && after.starts_with(':') {
+                func_style
+            } else if is_builtin_type_ident(lang, ident) {
+                type_style
+            } else if after.starts_with('(') {
+                func_style
+            } else if is_uppercase_type_ident(lang, ident) {
                 type_style
             } else {
                 default_style
@@ -967,43 +1316,148 @@ fn highlight_code_line(line: &str, lang: CodeLang) -> Line<'static> {
         idx += ch.len_utf8();
         while idx < line.len() {
             let next_rest = &line[idx..];
-            if matches!(lang, CodeLang::Rust | CodeLang::JsTs) && next_rest.starts_with("//") {
-                break;
-            }
-            if matches!(lang, CodeLang::Python | CodeLang::Toml | CodeLang::Shell)
-                && next_rest.starts_with('#')
-            {
+            if is_code_token_start(next_rest, lang) {
                 break;
             }
             let Some(next_ch) = next_rest.chars().next() else {
                 break;
             };
-            if next_ch == '"'
-                || (next_ch == '\''
-                    && matches!(
-                        lang,
-                        CodeLang::Rust
-                            | CodeLang::JsTs
-                            | CodeLang::Python
-                            | CodeLang::Toml
-                            | CodeLang::Shell
-                    ))
-                || next_ch.is_ascii_digit()
-                || next_ch.is_ascii_alphabetic()
-                || next_ch == '_'
-            {
-                break;
-            }
             idx += next_ch.len_utf8();
         }
         spans.push(Span::styled(line[start..idx].to_string(), default_style));
     }
 
-    if spans.len() == 1 {
-        spans.push(Span::styled(String::new(), default_style));
-    }
+    spans
+}
 
-    Line::from(spans)
+fn is_code_token_start(rest: &str, lang: CodeLang) -> bool {
+    if lang == CodeLang::Html && (rest.starts_with("<!--") || rest.starts_with('<')) {
+        return true;
+    }
+    if matches!(
+        lang,
+        CodeLang::Rust | CodeLang::JsTs | CodeLang::Go | CodeLang::C | CodeLang::Css | CodeLang::Json
+    ) && rest.starts_with("/*")
+    {
+        return true;
+    }
+    if matches!(
+        lang,
+        CodeLang::Rust | CodeLang::JsTs | CodeLang::Go | CodeLang::C | CodeLang::Json
+    ) && rest.starts_with("//")
+    {
+        return true;
+    }
+    if lang == CodeLang::Sql && rest.starts_with("--") {
+        return true;
+    }
+    if lang == CodeLang::Rust && (rest.starts_with("#[") || rest.starts_with("#![")) {
+        return true;
+    }
+    if matches!(
+        lang,
+        CodeLang::Python | CodeLang::Toml | CodeLang::Shell | CodeLang::Yaml | CodeLang::C | CodeLang::Css
+    ) && rest.starts_with('#')
+    {
+        return true;
+    }
+    if matches!(lang, CodeLang::Python | CodeLang::JsTs | CodeLang::Css) && rest.starts_with('@') {
+        return true;
+    }
+    let Some(next_ch) = rest.chars().next() else {
+        return false;
+    };
+    next_ch == '"'
+        || (next_ch == '\''
+            && matches!(
+                lang,
+                CodeLang::Rust
+                    | CodeLang::JsTs
+                    | CodeLang::Python
+                    | CodeLang::Toml
+                    | CodeLang::Shell
+                    | CodeLang::Go
+                    | CodeLang::C
+                    | CodeLang::Yaml
+                    | CodeLang::Sql
+                    | CodeLang::Css
+                    | CodeLang::Html
+            ))
+        || (next_ch == '`' && matches!(lang, CodeLang::JsTs | CodeLang::Go))
+        || next_ch.is_ascii_digit()
+        || next_ch.is_ascii_alphabetic()
+        || next_ch == '_'
+}
+
+fn scan_block_comment(s: &str) -> usize {
+    if let Some(close) = s[2..].find("*/") {
+        2 + close + 2
+    } else {
+        s.len()
+    }
+}
+
+fn scan_html_comment(s: &str) -> usize {
+    if let Some(close) = s[4..].find("-->") {
+        4 + close + 3
+    } else {
+        s.len()
+    }
+}
+
+fn scan_rust_attribute(s: &str) -> usize {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in s.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return idx + ch.len_utf8();
+                }
+            }
+            _ => {}
+        }
+    }
+    s.len()
+}
+
+fn scan_hex_color(s: &str) -> Option<usize> {
+    let after = s.strip_prefix('#')?;
+    let len = after
+        .chars()
+        .take_while(|ch| ch.is_ascii_hexdigit())
+        .count();
+    if matches!(len, 3 | 4 | 6 | 8) {
+        Some(1 + len)
+    } else {
+        None
+    }
+}
+
+fn scan_html_tag_name(s: &str) -> usize {
+    let mut end = 0usize;
+    for (idx, ch) in s.char_indices() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':') {
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end
 }
 
 fn scan_rust_char_literal(s: &str) -> Option<usize> {
@@ -1083,8 +1537,11 @@ fn scan_ident(s: &str) -> usize {
     end
 }
 
-fn is_type_ident(lang: CodeLang, ident: &str) -> bool {
-    if !matches!(lang, CodeLang::Rust | CodeLang::JsTs | CodeLang::Python) {
+fn is_builtin_type_ident(lang: CodeLang, ident: &str) -> bool {
+    if !matches!(
+        lang,
+        CodeLang::Rust | CodeLang::JsTs | CodeLang::Python | CodeLang::Go | CodeLang::C
+    ) {
         return false;
     }
     matches!(
@@ -1123,7 +1580,39 @@ fn is_type_ident(lang: CodeLang, ident: &str) -> bool {
             | "tuple"
             | "int"
             | "float"
-    ) || ident
+            | "string"
+            | "byte"
+            | "rune"
+            | "error"
+            | "any"
+            | "int8"
+            | "int16"
+            | "int32"
+            | "int64"
+            | "uint"
+            | "uint8"
+            | "uint16"
+            | "uint32"
+            | "uint64"
+            | "float32"
+            | "float64"
+            | "char"
+            | "double"
+            | "void"
+            | "size_t"
+            | "ssize_t"
+            | "int32_t"
+            | "uint32_t"
+            | "int64_t"
+            | "uint64_t"
+    )
+}
+
+fn is_uppercase_type_ident(lang: CodeLang, ident: &str) -> bool {
+    matches!(
+        lang,
+        CodeLang::Rust | CodeLang::JsTs | CodeLang::Python | CodeLang::Go | CodeLang::C
+    ) && ident
         .chars()
         .next()
         .is_some_and(|ch| ch.is_ascii_uppercase())
@@ -1227,6 +1716,7 @@ fn is_keyword(lang: CodeLang, ident: &str) -> bool {
         ),
         CodeLang::Json => matches!(ident, "true" | "false" | "null"),
         CodeLang::Toml => matches!(ident, "true" | "false"),
+        CodeLang::Yaml => matches!(ident, "true" | "false" | "null" | "yes" | "no" | "on" | "off"),
         CodeLang::Shell => matches!(
             ident,
             "if" | "then"
@@ -1249,7 +1739,126 @@ fn is_keyword(lang: CodeLang, ident: &str) -> bool {
                 | "true"
                 | "false"
         ),
-        CodeLang::Plain => false,
+        CodeLang::Go => matches!(
+            ident,
+            "package"
+                | "import"
+                | "func"
+                | "return"
+                | "var"
+                | "const"
+                | "type"
+                | "struct"
+                | "interface"
+                | "map"
+                | "chan"
+                | "go"
+                | "defer"
+                | "select"
+                | "if"
+                | "else"
+                | "for"
+                | "range"
+                | "switch"
+                | "case"
+                | "default"
+                | "break"
+                | "continue"
+                | "fallthrough"
+                | "true"
+                | "false"
+                | "nil"
+        ),
+        CodeLang::C => matches!(
+            ident,
+            "if" | "else"
+                | "for"
+                | "while"
+                | "do"
+                | "switch"
+                | "case"
+                | "default"
+                | "break"
+                | "continue"
+                | "return"
+                | "struct"
+                | "union"
+                | "enum"
+                | "typedef"
+                | "class"
+                | "namespace"
+                | "template"
+                | "typename"
+                | "public"
+                | "private"
+                | "protected"
+                | "virtual"
+                | "override"
+                | "const"
+                | "static"
+                | "extern"
+                | "inline"
+                | "auto"
+                | "sizeof"
+                | "new"
+                | "delete"
+                | "true"
+                | "false"
+                | "nullptr"
+                | "NULL"
+        ),
+        CodeLang::Sql => {
+            let lower = ident.to_ascii_lowercase();
+            matches!(
+                lower.as_str(),
+                "select"
+                    | "from"
+                    | "where"
+                    | "join"
+                    | "inner"
+                    | "left"
+                    | "right"
+                    | "outer"
+                    | "on"
+                    | "and"
+                    | "or"
+                    | "not"
+                    | "in"
+                    | "is"
+                    | "null"
+                    | "as"
+                    | "order"
+                    | "by"
+                    | "group"
+                    | "having"
+                    | "limit"
+                    | "offset"
+                    | "insert"
+                    | "into"
+                    | "values"
+                    | "update"
+                    | "set"
+                    | "delete"
+                    | "create"
+                    | "table"
+                    | "drop"
+                    | "alter"
+                    | "index"
+                    | "primary"
+                    | "key"
+                    | "distinct"
+                    | "union"
+                    | "case"
+                    | "when"
+                    | "then"
+                    | "else"
+                    | "end"
+                    | "true"
+                    | "false"
+            )
+        }
+        CodeLang::Css => matches!(ident, "important" | "none" | "auto" | "inherit" | "initial"),
+        CodeLang::Html | CodeLang::Plain => false,
     }
 }
 
@@ -1439,11 +2048,18 @@ mod tests {
         assert_eq!(line_text(&lines[0]).chars().count(), 24);
         assert_eq!(lines[1].width(), 24);
         assert!(line_text(&lines[1]).starts_with("╭─ rust "));
+        assert!(line_text(&lines[1]).ends_with('╮'));
+        assert_eq!(lines[2].width(), 24);
         assert_eq!(lines[3].width(), 24);
         assert!(line_text(&lines[3]).starts_with("╰─"));
-        // Overlong language label does not append extra trailing dashes.
-        assert!(line_text(&lines[4]).ends_with("super_long_language_identifier_name "));
+        assert!(line_text(&lines[3]).ends_with('╯'));
+        // Overlong language label is truncated cleanly to fit exact width with rounded border.
+        assert_eq!(lines[4].width(), 24);
+        assert!(line_text(&lines[4]).starts_with("╭─ super_long_"));
+        assert!(line_text(&lines[4]).ends_with("… ─╮"));
+        assert_eq!(lines[5].width(), 24);
         assert_eq!(lines[6].width(), 24);
+        assert!(line_text(&lines[6]).ends_with('╯'));
     }
 
     #[test]
@@ -1546,17 +2162,31 @@ mod tests {
         let lines = render_markdown(md);
 
         assert!(line_text(&lines[0]).starts_with("╭─ rust ─"));
+        assert!(line_text(&lines[0]).ends_with('╮'));
         assert!(lines[0]
             .spans
             .iter()
             .any(|s| s.content == "rust" && s.style.fg == Some(Color::Cyan)));
 
-        assert_eq!(lines[1].spans[0].content, "│ ");
+        assert_eq!(lines[1].spans[0].content, "│");
+        assert_eq!(lines[1].spans[0].style.fg, Some(CODE_BORDER_FG));
         assert_eq!(lines[1].spans[0].style.bg, Some(CODE_BG));
+        assert_eq!(lines[1].spans[1].content, "  1 ");
+        assert_eq!(lines[1].spans[1].style.fg, Some(CODE_LINENO_FG));
+        assert_eq!(lines[1].spans[1].style.bg, Some(CODE_BG));
+        assert_eq!(lines[1].spans[2].content, "│ ");
+        assert_eq!(lines[1].spans[2].style.fg, Some(CODE_BORDER_FG));
+        assert_eq!(lines[1].spans[2].style.bg, Some(CODE_BG));
+        assert_eq!(lines[1].spans.last().unwrap().content, "│");
+        assert_eq!(lines[1].spans.last().unwrap().style.bg, Some(CODE_BG));
         assert!(lines[1]
             .spans
             .iter()
             .any(|s| s.content == "fn" && s.style.fg == Some(KEYWORD_FG)));
+        assert!(lines[1]
+            .spans
+            .iter()
+            .any(|s| s.content == "main" && s.style.fg == Some(CODE_FUNC_FG)));
         assert!(lines[1]
             .spans
             .iter()
@@ -1568,7 +2198,9 @@ mod tests {
         assert!(lines[2]
             .spans
             .iter()
-            .any(|s| s.content == "// greet" && s.style.fg == Some(Color::DarkGray)));
+            .any(|s| s.content == "// greet"
+                && s.style.fg == Some(CODE_COMMENT_FG)
+                && s.style.add_modifier.contains(Modifier::ITALIC)));
         assert!(lines[3]
             .spans
             .iter()
@@ -1584,6 +2216,7 @@ mod tests {
             .any(|s| s.content == "42" && s.style.fg == Some(Color::Yellow)));
 
         assert!(line_text(&lines[8]).starts_with("╰─"));
+        assert!(line_text(&lines[8]).ends_with('╯'));
 
         assert!(line_text(&lines[9]).starts_with("╭─ json ─"));
         assert!(lines[10]
@@ -1601,9 +2234,136 @@ mod tests {
     }
 
     #[test]
+    fn code_block_is_uniform_rectangle_with_wrapped_continuations() {
+        let md = "\
+```rust
+#[derive(Debug)]
+fn compute_value() {
+    let long_token = \"super_long_unbroken_identifier_for_wrapping_inside_code_card\";
+    println!(\"done: {}\", long_token);
+}
+```";
+        let max_width = 40;
+        let lines = render_markdown_with_width(md, max_width);
+        assert!(
+            lines.len() > 7,
+            "expected long code line to wrap into continuation rows"
+        );
+
+        for (i, line) in lines.iter().enumerate() {
+            let text = line_text(line);
+            assert_eq!(
+                line.width(),
+                max_width,
+                "row {i} width mismatch ({} != {max_width}): {text:?}",
+                line.width()
+            );
+            assert!(
+                line.width() <= max_width,
+                "row {i} exceeded max_width ({max_width}): {text:?}"
+            );
+        }
+
+        // Top and bottom borders use rounded corners.
+        assert!(line_text(&lines[0]).starts_with("╭─ rust ─"));
+        assert!(line_text(&lines[0]).ends_with('╮'));
+        assert!(line_text(lines.last().unwrap()).starts_with("╰─"));
+        assert!(line_text(lines.last().unwrap()).ends_with('╯'));
+
+        // Interior lines have left/right borders and solid CODE_BG fill across all spans.
+        for line in &lines[1..lines.len() - 1] {
+            let text = line_text(line);
+            assert!(text.starts_with('│'));
+            assert!(text.ends_with('│'));
+            assert!(
+                line.spans.iter().all(|s| s.style.bg == Some(CODE_BG)),
+                "every span inside code row should carry CODE_BG: {text:?}"
+            );
+        }
+
+        // Wrapped continuation row has a blank line-number gutter with divider.
+        assert!(
+            lines[1..lines.len() - 1]
+                .iter()
+                .any(|l| line_text(l).starts_with("│    │ ")),
+            "expected blank continuation gutter"
+        );
+
+        // Indentation on the first visual line of `let long_token` is preserved.
+        let let_line = lines
+            .iter()
+            .find(|l| line_text(l).contains("let long_token"))
+            .expect("expected let long_token line");
+        assert!(line_text(let_line).starts_with("│  3 │     let"));
+
+        // Attribute and macro highlighting work.
+        assert!(lines[1].spans.iter().any(|s| {
+            s.content == "#[derive(Debug)]"
+                && s.style.fg == Some(CODE_ATTR_FG)
+                && s.style.add_modifier.contains(Modifier::DIM)
+        }));
+        assert!(lines.iter().flat_map(|l| l.spans.iter()).any(|s| {
+            s.content == "println!" && s.style.fg == Some(CODE_MACRO_FG)
+        }));
+    }
+
+    #[test]
+    fn highlights_additional_languages_cleanly() {
+        let md = "\
+```go
+func greet(name string) { // hi
+    fmt.Println(name)
+}
+```
+```sql
+SELECT count(id) FROM users WHERE active = true; -- note
+```
+```yaml
+server:
+  port: 8080 # default
+```
+```c
+#include <stdio.h>
+int main() { return 0; }
+```
+```css
+.card { color: #ff00aa; }
+```
+```html
+<div class=\"box\">hello</div>
+```";
+        let lines = render_markdown_with_width(md, 70);
+        for line in &lines {
+            assert_eq!(line.width(), 70, "misaligned row: {:?}", line_text(line));
+        }
+
+        let all_spans: Vec<&Span<'_>> = lines.iter().flat_map(|l| l.spans.iter()).collect();
+        // Go
+        assert!(all_spans.iter().any(|s| s.content == "func" && s.style.fg == Some(KEYWORD_FG)));
+        assert!(all_spans.iter().any(|s| s.content == "Println" && s.style.fg == Some(CODE_FUNC_FG)));
+        assert!(all_spans.iter().any(|s| s.content == "// hi" && s.style.fg == Some(CODE_COMMENT_FG)));
+        // SQL (case-insensitive keywords + -- comment)
+        assert!(all_spans.iter().any(|s| s.content == "SELECT" && s.style.fg == Some(KEYWORD_FG)));
+        assert!(all_spans.iter().any(|s| s.content == "count" && s.style.fg == Some(CODE_FUNC_FG)));
+        assert!(all_spans.iter().any(|s| s.content == "-- note" && s.style.fg == Some(CODE_COMMENT_FG)));
+        // YAML
+        assert!(all_spans.iter().any(|s| s.content == "server" && s.style.fg == Some(Color::Yellow)));
+        assert!(all_spans.iter().any(|s| s.content == "8080" && s.style.fg == Some(Color::Yellow)));
+        // C
+        assert!(all_spans.iter().any(|s| s.content == "#include" && s.style.fg == Some(CODE_ATTR_FG)));
+        // CSS
+        assert!(all_spans.iter().any(|s| s.content == "#ff00aa" && s.style.fg == Some(Color::Yellow)));
+        // HTML
+        assert!(all_spans.iter().any(|s| s.content == "div" && s.style.fg == Some(KEYWORD_FG)));
+        assert!(all_spans.iter().any(|s| s.content == "class" && s.style.fg == Some(Color::Yellow)));
+        assert!(all_spans.iter().any(|s| s.content == "\"box\"" && s.style.fg == Some(Color::Green)));
+    }
+
+    #[test]
     fn handles_unclosed_streaming_blocks_and_tokens() {
         let md = "Streaming **partial ~~strike [link](https://ex and `code\n| a | b |\n| --\n```rs\nlet x: Option<Self> = None;\n// still typing";
         let lines = render_markdown(md);
+        // Unclosed streaming code block omits the bottom border.
         assert_eq!(lines.len(), 6);
         assert_eq!(
             line_text(&lines[0]),
@@ -1612,6 +2372,9 @@ mod tests {
         assert_eq!(line_text(&lines[1]), "| a | b |");
         assert_eq!(line_text(&lines[2]), "| --");
         assert!(line_text(&lines[3]).starts_with("╭─ rs ─"));
+        assert_eq!(lines[3].width(), DEFAULT_RENDER_WIDTH);
+        assert_eq!(lines[4].width(), DEFAULT_RENDER_WIDTH);
+        assert_eq!(lines[5].width(), DEFAULT_RENDER_WIDTH);
         assert!(lines[4]
             .spans
             .iter()
@@ -1627,7 +2390,7 @@ mod tests {
         assert!(lines[5]
             .spans
             .iter()
-            .any(|s| s.content == "// still typing" && s.style.fg == Some(Color::DarkGray)));
+            .any(|s| s.content == "// still typing" && s.style.fg == Some(CODE_COMMENT_FG)));
     }
 
     #[test]
@@ -1635,9 +2398,13 @@ mod tests {
         let md = "```unknownlang\ncafé = 1\n```";
         let lines = render_markdown(md);
         assert!(line_text(&lines[0]).starts_with("╭─ unknownlang ─"));
-        assert_eq!(line_text(&lines[1]), "│ café = 1");
+        assert_eq!(lines[0].width(), DEFAULT_RENDER_WIDTH);
+        assert!(line_text(&lines[1]).starts_with("│  1 │ café = 1"));
+        assert!(line_text(&lines[1]).ends_with('│'));
+        assert_eq!(lines[1].width(), DEFAULT_RENDER_WIDTH);
         assert_eq!(lines[1].spans[0].style.bg, Some(CODE_BG));
-        assert_eq!(lines[1].spans[1].style.fg, Some(CODE_FG));
+        assert_eq!(lines[1].spans[3].style.fg, Some(CODE_FG));
         assert!(line_text(&lines[2]).starts_with("╰─"));
+        assert_eq!(lines[2].width(), DEFAULT_RENDER_WIDTH);
     }
 }
