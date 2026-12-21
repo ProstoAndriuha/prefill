@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use crossterm::event::{
-    Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+    Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use futures::StreamExt;
 use tokio::sync::mpsc;
@@ -24,7 +25,7 @@ use crate::core::{
 };
 use crate::session::SessionStore;
 use crate::tools::{LocalSandbox, Sandbox};
-use crate::tui::app::App;
+use crate::tui::app::{App, TextSelection};
 use crate::tui::terminal::TerminalGuard;
 
 const HELP_TEXT: &str = "\
@@ -84,7 +85,10 @@ pub async fn run(
     spinner_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     // Draw the initial frame before waiting for any events.
-    guard.terminal.draw(|frame| app.draw(frame))?;
+    guard.terminal.draw(|frame| {
+        app.draw(frame);
+        app.finish_frame_with_selection(frame);
+    })?;
 
     while !app.should_quit {
         let mut should_redraw = true;
@@ -108,7 +112,7 @@ pub async fn run(
                         }
                     }
                     Some(Ok(Event::Mouse(mouse))) => {
-                        should_redraw = handle_mouse_event(mouse.kind, &mut app);
+                        should_redraw = handle_mouse_event(mouse, &mut app);
                     }
                     Some(Ok(Event::Resize(_, _))) => {
                         // Nothing to update in `App`; the redraw below adapts to the new size.
@@ -139,13 +143,24 @@ pub async fn run(
                 app.on_models_loaded(models);
             }
 
-            _ = spinner_interval.tick(), if app.is_streaming || app.model_loading => {
-                app.advance_spinner();
+            _ = spinner_interval.tick(), if app.is_streaming || app.model_loading || app.copy_toast.is_some() => {
+                let mut changed = false;
+                if app.is_streaming || app.model_loading {
+                    app.advance_spinner();
+                    changed = true;
+                }
+                if app.clear_expired_copy_toast() {
+                    changed = true;
+                }
+                should_redraw = changed;
             }
         }
 
         if should_redraw {
-            guard.terminal.draw(|frame| app.draw(frame))?;
+            guard.terminal.draw(|frame| {
+                app.draw(frame);
+                app.finish_frame_with_selection(frame);
+            })?;
         }
     }
 
@@ -160,8 +175,44 @@ pub async fn run(
     Ok(())
 }
 
-fn handle_mouse_event(kind: MouseEventKind, app: &mut App) -> bool {
-    match kind {
+fn handle_mouse_event(mouse: MouseEvent, app: &mut App) -> bool {
+    match mouse.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            app.selection = Some(TextSelection {
+                start: (mouse.column, mouse.row),
+                end: (mouse.column, mouse.row),
+            });
+            true
+        }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            if let Some(ref mut sel) = app.selection {
+                sel.end = (mouse.column, mouse.row);
+                true
+            } else {
+                false
+            }
+        }
+        MouseEventKind::Up(MouseButton::Left) => {
+            if let Some(sel) = app.selection.take() {
+                if sel.start != sel.end {
+                    let text = app.extract_selected_text(sel);
+                    if !text.is_empty() {
+                        let count = text.chars().count();
+                        match terminal::copy_to_clipboard(&text) {
+                            Ok(()) => {
+                                app.set_copy_toast(format!("✓ Copied {count} chars"));
+                            }
+                            Err(err) => {
+                                app.set_copy_toast(format!("Copy failed: {err}"));
+                            }
+                        }
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        }
         MouseEventKind::ScrollUp => {
             if app.model_modal_open {
                 app.model_select_prev();

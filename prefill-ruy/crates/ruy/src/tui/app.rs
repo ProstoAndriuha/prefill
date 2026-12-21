@@ -1,5 +1,5 @@
-use std::cell::Cell;
-use std::time::Instant;
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -29,8 +29,26 @@ const SYS_FG: Color = Color::Indexed(246);
 const DIVIDER_FG: Color = Color::Indexed(241);
 const DIFF_ADD_BG: Color = Color::Indexed(22);
 const DIFF_DEL_BG: Color = Color::Indexed(52);
+const SELECTION_BG: Color = Color::Indexed(25);
+const COPY_TOAST_DURATION: Duration = Duration::from_millis(2500);
 const MAX_EXPANDED_TOOL_LINES: usize = 40;
 const MAX_LIVE_THINKING_LINES: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextSelection {
+    pub start: (u16, u16),
+    pub end: (u16, u16),
+}
+
+impl TextSelection {
+    pub fn normalized(&self) -> ((u16, u16), (u16, u16)) {
+        if (self.start.1, self.start.0) <= (self.end.1, self.end.0) {
+            (self.start, self.end)
+        } else {
+            (self.end, self.start)
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -156,6 +174,9 @@ pub struct App {
     pub scroll: u16,
     pub auto_scroll: bool,
     pub mouse_capture_enabled: bool,
+    pub selection: Option<TextSelection>,
+    pub copy_toast: Option<(String, Instant)>,
+    last_screen_grid: RefCell<Vec<Vec<String>>>,
     last_max_scroll: Cell<u16>,
     last_step_had_prompt_tokens: bool,
     last_step_had_completion_tokens: bool,
@@ -241,6 +262,9 @@ impl App {
             scroll: 0,
             auto_scroll: true,
             mouse_capture_enabled: true,
+            selection: None,
+            copy_toast: None,
+            last_screen_grid: RefCell::new(Vec::new()),
             last_max_scroll: Cell::new(0),
             last_step_had_prompt_tokens: false,
             last_step_had_completion_tokens: false,
@@ -1308,6 +1332,140 @@ impl App {
     }
 
     /// Draws the entire TUI frame from current state (Header + Transcript + Input + Footer + optional popup/modal).
+    pub fn set_copy_toast(&mut self, msg: impl Into<String>) {
+        self.copy_toast = Some((msg.into(), Instant::now()));
+    }
+
+    pub fn active_copy_toast(&self) -> Option<&str> {
+        self.copy_toast.as_ref().and_then(|(msg, at)| {
+            if at.elapsed() < COPY_TOAST_DURATION {
+                Some(msg.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn clear_expired_copy_toast(&mut self) -> bool {
+        if self
+            .copy_toast
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= COPY_TOAST_DURATION)
+        {
+            self.copy_toast = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Captures the rendered cell symbols into `last_screen_grid` and applies
+    /// the real-time selection highlight overlay when dragging.
+    pub fn finish_frame_with_selection(&self, frame: &mut Frame) {
+        let area = frame.area();
+        let buf = frame.buffer_mut();
+        let width = area.width as usize;
+        let height = area.height as usize;
+
+        let mut grid = Vec::with_capacity(height);
+        for row in 0..area.height {
+            let y = area.y + row;
+            let mut row_cells = Vec::with_capacity(width);
+            for col in 0..area.width {
+                let x = area.x + col;
+                if let Some(cell) = buf.cell((x, y)) {
+                    row_cells.push(cell.symbol().to_string());
+                } else {
+                    row_cells.push(" ".to_string());
+                }
+            }
+            grid.push(row_cells);
+        }
+        *self.last_screen_grid.borrow_mut() = grid;
+
+        let Some(sel) = self.selection else {
+            return;
+        };
+        if sel.start == sel.end {
+            return;
+        }
+        let ((start_col, start_row), (end_col, end_row)) = sel.normalized();
+        let highlight_style = Style::default().bg(SELECTION_BG).fg(Color::White);
+
+        for row in start_row..=end_row {
+            if row < area.y || row >= area.bottom() {
+                continue;
+            }
+            let col_start = if row == start_row {
+                start_col.max(area.x)
+            } else {
+                area.x
+            };
+            let col_end = if row == end_row {
+                end_col.min(area.right().saturating_sub(1))
+            } else {
+                area.right().saturating_sub(1)
+            };
+            if col_start > col_end {
+                continue;
+            }
+            for col in col_start..=col_end {
+                if let Some(cell) = buf.cell_mut((col, row)) {
+                    cell.set_style(highlight_style);
+                }
+            }
+        }
+    }
+
+    /// Extracts text from `last_screen_grid` for the normalized `(start, end)` range.
+    pub fn extract_selected_text(&self, sel: TextSelection) -> String {
+        let grid = self.last_screen_grid.borrow();
+        if grid.is_empty() {
+            return String::new();
+        }
+        let ((start_col, start_row), (end_col, end_row)) = sel.normalized();
+        if start_row as usize >= grid.len() {
+            return String::new();
+        }
+        let last_row_idx = grid.len() - 1;
+        let r_start = start_row as usize;
+        let r_end = (end_row as usize).min(last_row_idx);
+
+        let mut lines: Vec<String> = Vec::with_capacity(r_end.saturating_sub(r_start) + 1);
+        for (row_idx, row_cells) in grid.iter().enumerate().take(r_end + 1).skip(r_start) {
+            if row_cells.is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            let c_start = if row_idx == r_start {
+                start_col as usize
+            } else {
+                0
+            };
+            let c_end = if row_idx == r_end {
+                (end_col as usize).min(row_cells.len() - 1)
+            } else {
+                row_cells.len() - 1
+            };
+            if c_start > c_end || c_start >= row_cells.len() {
+                lines.push(String::new());
+                continue;
+            }
+            let line: String = row_cells[c_start..=c_end]
+                .iter()
+                .map(String::as_str)
+                .collect();
+            lines.push(line.trim_end().to_string());
+        }
+
+        let joined = lines.join("\n");
+        let Some(first_idx) = joined.find(|c: char| c != '\n') else {
+            return String::new();
+        };
+        let last_idx = joined.rfind(|c: char| c != '\n').unwrap_or(first_idx);
+        joined[first_idx..=last_idx].to_string()
+    }
+
     pub fn draw(&self, frame: &mut Frame) {
         let area = frame.area();
         // Inner width of composer: full width - 2 borders - 2 prefix ("❯ " / "  ").
@@ -1873,10 +2031,21 @@ impl App {
             left_parts.push(format!("TTFT {ttft}ms"));
         }
 
-        let left_text = if left_parts.is_empty() {
-            String::new()
+        let toast = self.active_copy_toast();
+        let (left_text, left_style) = if let Some(msg) = toast {
+            (
+                format!(" {msg}"),
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
-            format!(" {}", left_parts.join(" · "))
+            let text = if left_parts.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", left_parts.join(" · "))
+            };
+            (text, Style::default().fg(Color::Indexed(248)))
         };
         let right_text = if self.mouse_capture_enabled {
             "/ commands · @ files · ^Y copy · F2 select · ^O tools · ^C cancel/quit "
@@ -1891,15 +2060,12 @@ impl App {
         let line = if left_w + right_w < area_w {
             let gap = area_w - left_w - right_w;
             Line::from(vec![
-                Span::styled(left_text, Style::default().fg(Color::Indexed(248))),
+                Span::styled(left_text, left_style),
                 Span::raw(" ".repeat(gap)),
                 Span::styled(right_text, dim),
             ])
         } else if !left_text.is_empty() {
-            Line::from(Span::styled(
-                left_text,
-                Style::default().fg(Color::Indexed(248)),
-            ))
+            Line::from(Span::styled(left_text, left_style))
         } else {
             Line::from(Span::styled(right_text, dim))
         };
@@ -3852,5 +4018,111 @@ mod tests {
         assert!(transcript.contains("[Tool: read_file]\nargs: {\"path\":\"README.md\"}\noutput: # ruy"));
         assert!(transcript.contains("ruy:\nSecond answer"));
         assert!(transcript.contains("[System]\nCopied."));
+    }
+
+    #[test]
+    fn text_selection_normalized_handles_forward_and_backward_drags() {
+        let forward = TextSelection {
+            start: (2, 1),
+            end: (8, 3),
+        };
+        assert_eq!(forward.normalized(), ((2, 1), (8, 3)));
+
+        let backward_rows = TextSelection {
+            start: (8, 3),
+            end: (2, 1),
+        };
+        assert_eq!(backward_rows.normalized(), ((2, 1), (8, 3)));
+
+        let backward_same_row = TextSelection {
+            start: (9, 2),
+            end: (3, 2),
+        };
+        assert_eq!(backward_same_row.normalized(), ((3, 2), (9, 2)));
+
+        let same_point = TextSelection {
+            start: (4, 4),
+            end: (4, 4),
+        };
+        assert_eq!(same_point.normalized(), ((4, 4), (4, 4)));
+    }
+
+    #[test]
+    fn extract_selected_text_single_and_multi_line() {
+        let app = App::new("anthropic/claude-sonnet-4".into(), false);
+        let grid: Vec<Vec<String>> = [
+            "            ",
+            "Hello world ",
+            "Second line ",
+            "Third end   ",
+            "            ",
+        ]
+        .iter()
+        .map(|row| row.chars().map(|c| c.to_string()).collect())
+        .collect();
+        *app.last_screen_grid.borrow_mut() = grid;
+
+        // Single-line selection (forward).
+        assert_eq!(
+            app.extract_selected_text(TextSelection {
+                start: (0, 1),
+                end: (4, 1),
+            }),
+            "Hello"
+        );
+
+        // Single-line selection (backward).
+        assert_eq!(
+            app.extract_selected_text(TextSelection {
+                start: (10, 1),
+                end: (6, 1),
+            }),
+            "world"
+        );
+
+        // Multi-line selection trims trailing spaces and outer empty lines.
+        assert_eq!(
+            app.extract_selected_text(TextSelection {
+                start: (6, 1),
+                end: (4, 3),
+            }),
+            "world\nSecond line\nThird"
+        );
+
+        // Outer blank rows are trimmed while keeping content.
+        assert_eq!(
+            app.extract_selected_text(TextSelection {
+                start: (0, 0),
+                end: (11, 4),
+            }),
+            "Hello world\nSecond line\nThird end"
+        );
+
+        // Whitespace-only selection returns empty string.
+        assert_eq!(
+            app.extract_selected_text(TextSelection {
+                start: (0, 0),
+                end: (5, 0),
+            }),
+            ""
+        );
+    }
+
+    #[test]
+    fn copy_toast_expires_after_duration() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        assert_eq!(app.active_copy_toast(), None);
+
+        app.set_copy_toast("✓ Copied 12 chars");
+        assert_eq!(app.active_copy_toast(), Some("✓ Copied 12 chars"));
+        assert!(!app.clear_expired_copy_toast());
+
+        app.copy_toast = Some((
+            "✓ Copied 12 chars".into(),
+            Instant::now() - Duration::from_secs(3),
+        ));
+        assert_eq!(app.active_copy_toast(), None);
+        assert!(app.clear_expired_copy_toast());
+        assert!(app.copy_toast.is_none());
     }
 }
