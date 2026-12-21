@@ -23,7 +23,7 @@ Slash commands:
   /key           Configure AI_GATEWAY_API_KEY
   /clear         Clear conversation history (preserves system prompt)
   /cost          Show session model, turns, token usage, TTFT, and cost
-  /compact       Context compaction hook (coming next phase)
+  /compact       Compact older conversation history to save context
   /help          Show this help message
 
 Keybindings:
@@ -197,7 +197,7 @@ async fn handle_key_event(
                 } else if trimmed == "/compact" {
                     app.input.clear();
                     app.auto_scroll = true;
-                    app.push_system_message("Context compaction will be enabled in the next phase.");
+                    cmd_tx.send(UserCommand::Compact).await?;
                 } else if trimmed.starts_with('/') {
                     let cmd = trimmed.split_whitespace().next().unwrap_or(&trimmed);
                     app.input.clear();

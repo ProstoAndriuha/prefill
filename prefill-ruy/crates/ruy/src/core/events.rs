@@ -27,6 +27,8 @@ pub enum UserCommand {
     Cancel,
     /// Clear conversation history while preserving the initial system prompt.
     ClearHistory,
+    /// Compact older conversation history into a summary message.
+    Compact,
     /// Hot-swap the active LLM provider.
     SetProvider(Arc<dyn LlmProvider>),
     /// Shut down the agent loop cleanly.
@@ -44,6 +46,7 @@ impl fmt::Debug for UserCommand {
                 .finish(),
             Self::Cancel => f.write_str("Cancel"),
             Self::ClearHistory => f.write_str("ClearHistory"),
+            Self::Compact => f.write_str("Compact"),
             Self::SetProvider(provider) => f
                 .debug_struct("SetProvider")
                 .field("model", &provider.model())
@@ -100,6 +103,18 @@ pub enum AgentEvent {
     LoopDetected(String),
     /// The active LLM provider was swapped live.
     ProviderChanged { model: String, is_mock: bool },
+    /// Estimated context window usage emitted on startup, after turns, compaction, clear, and provider swaps.
+    ContextUsage {
+        estimated_tokens: u64,
+        context_window: u64,
+    },
+    /// Older conversation history was compacted into a summary message.
+    Compacted {
+        before_messages: usize,
+        after_messages: usize,
+        before_tokens: u64,
+        after_tokens: u64,
+    },
     /// Conversation history was cleared.
     HistoryCleared,
     /// The current turn completed normally.

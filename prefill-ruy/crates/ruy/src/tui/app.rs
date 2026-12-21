@@ -7,7 +7,9 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::ai::gateway::DEFAULT_MODELS;
-use crate::core::{AgentEvent, AgentState, PermissionDecision, RiskLevel};
+use crate::core::{
+    context_window_for_model, AgentEvent, AgentState, PermissionDecision, RiskLevel,
+};
 use crate::tui::markdown;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +95,8 @@ pub struct App {
     pub total_prompt_tokens: u64,
     pub total_completion_tokens: u64,
     pub total_cost_usd: Option<f64>,
+    pub context_tokens: u64,
+    pub context_window: u64,
     pub input_history: Vec<String>,
     pub history_cursor: Option<usize>,
     pub draft_input: String,
@@ -122,6 +126,7 @@ impl App {
             "Welcome to ruy. Type a prompt and press Enter (/help for commands & shortcuts, @file to attach files)."
         };
 
+        let context_window = context_window_for_model(&model);
         Self {
             messages: vec![ChatMessage::new(Role::System, welcome)],
             input: String::new(),
@@ -137,6 +142,8 @@ impl App {
             total_prompt_tokens: 0,
             total_completion_tokens: 0,
             total_cost_usd: None,
+            context_tokens: 0,
+            context_window,
             input_history: Vec::new(),
             history_cursor: None,
             draft_input: String::new(),
@@ -322,6 +329,30 @@ impl App {
         self.auto_scroll = true;
         self.last_max_scroll.set(0);
         self.push_system_message("Conversation cleared.");
+    }
+
+    pub fn context_usage_percent(&self) -> u8 {
+        if self.context_window == 0 {
+            return 0;
+        }
+        let pct = (self.context_tokens as f64 / self.context_window as f64) * 100.0;
+        pct.round().clamp(0.0, 100.0) as u8
+    }
+
+    pub fn format_context_bar(&self) -> (String, Color) {
+        let pct = self.context_usage_percent();
+        let filled = ((pct as usize * 5) + 50) / 100;
+        let filled = filled.min(5);
+        let empty = 5 - filled;
+        let bar = format!("ctx:[{}{}] {}%", "█".repeat(filled), "░".repeat(empty), pct);
+        let color = if pct >= 85 {
+            Color::Red
+        } else if pct >= 70 {
+            Color::Yellow
+        } else {
+            Color::Green
+        };
+        (bar, color)
     }
 
     pub fn format_cost_summary(&self) -> String {
@@ -609,12 +640,30 @@ impl App {
             AgentEvent::ProviderChanged { model, is_mock } => {
                 self.model = model.clone();
                 self.is_mock = is_mock;
+                self.context_window = context_window_for_model(&model);
                 let msg = if is_mock {
                     format!("Switched to mock provider ({model}).")
                 } else {
                     format!("Connected to {model}.")
                 };
                 self.push_system_message(msg);
+            }
+            AgentEvent::ContextUsage {
+                estimated_tokens,
+                context_window,
+            } => {
+                self.context_tokens = estimated_tokens;
+                self.context_window = context_window;
+            }
+            AgentEvent::Compacted {
+                before_messages,
+                after_messages,
+                before_tokens,
+                after_tokens,
+            } => {
+                self.push_system_message(format!(
+                    "Compacted history: {before_messages} -> {after_messages} msgs (~{before_tokens} -> ~{after_tokens} tokens)."
+                ));
             }
             AgentEvent::HistoryCleared => {
                 self.status = "Idle".into();
@@ -793,24 +842,29 @@ impl App {
         } else {
             self.model.clone()
         };
-        let mut parts = vec![format!("{model_label} | {}", self.status)];
+        let dim = Style::default().fg(Color::DarkGray);
+        let mut left_parts = vec![format!("{model_label} | {}", self.status)];
         if let Some(ttft) = self.ttft_ms {
-            parts.push(format!("TTFT: {ttft}ms"));
+            left_parts.push(format!("TTFT: {ttft}ms"));
         }
         if self.prompt_tokens.is_some() || self.completion_tokens.is_some() {
             let p = self.prompt_tokens.unwrap_or(0);
             let c = self.completion_tokens.unwrap_or(0);
-            parts.push(format!("tok: {p}/{c}"));
+            left_parts.push(format!("tok: {p}/{c}"));
         }
         if let Some(cost) = self.total_cost_usd {
-            parts.push(format!("${cost:.4}"));
+            left_parts.push(format!("${cost:.4}"));
         }
-        parts.push(
-            "Ctrl+O: tools | Up/Down: history | PgUp/PgDn: scroll | /help: commands | Ctrl+C: cancel/quit"
-                .into(),
-        );
-        let status_text = format!(" {}", parts.join(" | "));
-        let status = Paragraph::new(status_text).style(Style::default().fg(Color::DarkGray));
+        let (ctx_bar, ctx_color) = self.format_context_bar();
+        let status_line = Line::from(vec![
+            Span::styled(format!(" {} | ", left_parts.join(" | ")), dim),
+            Span::styled(ctx_bar, Style::default().fg(ctx_color)),
+            Span::styled(
+                " | Ctrl+O: tools | Up/Down: history | PgUp/PgDn: scroll | /help: commands | Ctrl+C: cancel/quit",
+                dim,
+            ),
+        ]);
+        let status = Paragraph::new(status_line);
         frame.render_widget(status, status_area);
 
         // 3. Multi-line input box
@@ -1649,5 +1703,51 @@ mod tests {
         assert!(summary.contains("100 prompt / 25 completion / 125 total"));
         assert!(summary.contains("120ms"));
         assert!(summary.contains("$0.002500"));
+    }
+
+    #[test]
+    fn context_usage_compacted_and_bar_formatting() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        assert_eq!(app.context_window, 200_000);
+        assert_eq!(app.format_context_bar(), ("ctx:[░░░░░] 0%".into(), Color::Green));
+
+        app.on_agent_event(AgentEvent::ContextUsage {
+            estimated_tokens: 84_000,
+            context_window: 200_000,
+        });
+        assert_eq!(app.context_tokens, 84_000);
+        assert_eq!(
+            app.format_context_bar(),
+            ("ctx:[██░░░] 42%".into(), Color::Green)
+        );
+
+        app.on_agent_event(AgentEvent::ContextUsage {
+            estimated_tokens: 140_000,
+            context_window: 200_000,
+        });
+        assert_eq!(
+            app.format_context_bar(),
+            ("ctx:[████░] 70%".into(), Color::Yellow)
+        );
+
+        app.on_agent_event(AgentEvent::ContextUsage {
+            estimated_tokens: 170_000,
+            context_window: 200_000,
+        });
+        assert_eq!(
+            app.format_context_bar(),
+            ("ctx:[████░] 85%".into(), Color::Red)
+        );
+
+        app.on_agent_event(AgentEvent::Compacted {
+            before_messages: 10,
+            after_messages: 4,
+            before_tokens: 170_000,
+            after_tokens: 20_000,
+        });
+        assert_eq!(
+            app.messages.last().unwrap().content,
+            "Compacted history: 10 -> 4 msgs (~170000 -> ~20000 tokens)."
+        );
     }
 }

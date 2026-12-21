@@ -7,6 +7,9 @@ use tokio::task::JoinHandle;
 
 use crate::ai::{ChatRole, LlmProvider, Message, StreamEvent, TokenUsage, ToolCallAssembler};
 use crate::core::budget::{AgentBudget, BudgetTracker, LoopDetector};
+use crate::core::compaction::{
+    compact_history, estimate_history_tokens, CompactionConfig, CompactionHook,
+};
 use crate::core::events::{AgentEvent, AgentState, UserCommand};
 use crate::core::permissions::{classify_tool_call, PermissionDecision, PermissionPolicy};
 use crate::core::tool_executor::ToolExecutor;
@@ -41,10 +44,38 @@ pub fn spawn_agent_with_policy(
     budget: AgentBudget,
     policy: PermissionPolicy,
 ) -> AgentHandle {
+    spawn_agent_with_config(
+        provider,
+        tools,
+        budget,
+        policy,
+        CompactionConfig::default(),
+        None,
+    )
+}
+
+/// Spawns the background agent loop on the Tokio runtime with explicit permission and compaction settings.
+pub fn spawn_agent_with_config(
+    provider: Arc<dyn LlmProvider>,
+    tools: Arc<dyn ToolExecutor>,
+    budget: AgentBudget,
+    policy: PermissionPolicy,
+    compaction_config: CompactionConfig,
+    compaction_hook: Option<Arc<dyn CompactionHook>>,
+) -> AgentHandle {
     let (cmd_tx, cmd_rx) = mpsc::channel(CHANNEL_CAPACITY);
     let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
 
-    let task = tokio::spawn(run_loop(provider, tools, budget, policy, cmd_rx, event_tx));
+    let task = tokio::spawn(run_loop(
+        provider,
+        tools,
+        budget,
+        policy,
+        compaction_config,
+        compaction_hook,
+        cmd_rx,
+        event_tx,
+    ));
 
     AgentHandle {
         cmd_tx,
@@ -53,11 +84,28 @@ pub fn spawn_agent_with_policy(
     }
 }
 
+async fn emit_context_usage(
+    event_tx: &mpsc::Sender<AgentEvent>,
+    history: &[Message],
+    compaction_config: &CompactionConfig,
+    provider: &Arc<dyn LlmProvider>,
+) {
+    let _ = event_tx
+        .send(AgentEvent::ContextUsage {
+            estimated_tokens: estimate_history_tokens(history),
+            context_window: compaction_config.context_window(provider.model()),
+        })
+        .await;
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_loop(
     mut provider: Arc<dyn LlmProvider>,
     tools: Arc<dyn ToolExecutor>,
     budget: AgentBudget,
     mut policy: PermissionPolicy,
+    compaction_config: CompactionConfig,
+    compaction_hook: Option<Arc<dyn CompactionHook>>,
     mut cmd_rx: mpsc::Receiver<UserCommand>,
     event_tx: mpsc::Sender<AgentEvent>,
 ) {
@@ -67,6 +115,8 @@ async fn run_loop(
     }
     let async_cost_usd = Arc::new(Mutex::new(0.0_f64));
 
+    emit_context_usage(&event_tx, &history, &compaction_config, &provider).await;
+
     while let Some(cmd) = cmd_rx.recv().await {
         match cmd {
             UserCommand::SubmitPrompt(prompt) => {
@@ -75,6 +125,8 @@ async fn run_loop(
                     &tools,
                     budget,
                     &mut policy,
+                    &compaction_config,
+                    compaction_hook.as_ref(),
                     &async_cost_usd,
                     &mut history,
                     prompt,
@@ -99,6 +151,42 @@ async fn run_loop(
                     *guard = 0.0;
                 }
                 let _ = event_tx.send(AgentEvent::HistoryCleared).await;
+                emit_context_usage(&event_tx, &history, &compaction_config, &provider).await;
+            }
+            UserCommand::Compact => {
+                match compact_history(
+                    &provider,
+                    &mut history,
+                    compaction_config.keep_recent_messages,
+                    compaction_hook.as_ref(),
+                )
+                .await
+                {
+                    Ok(Some(summary)) => {
+                        let _ = event_tx
+                            .send(AgentEvent::Compacted {
+                                before_messages: summary.before_messages,
+                                after_messages: summary.after_messages,
+                                before_tokens: summary.before_tokens,
+                                after_tokens: summary.after_tokens,
+                            })
+                            .await;
+                        emit_context_usage(&event_tx, &history, &compaction_config, &provider)
+                            .await;
+                    }
+                    Ok(None) => {
+                        let _ = event_tx
+                            .send(AgentEvent::Error(
+                                "Not enough conversation history to compact yet.".into(),
+                            ))
+                            .await;
+                    }
+                    Err(err) => {
+                        let _ = event_tx
+                            .send(AgentEvent::Error(format!("Compaction failed: {err}")))
+                            .await;
+                    }
+                }
             }
             UserCommand::SetProvider(new_provider) => {
                 let model = new_provider.model().to_string();
@@ -107,6 +195,7 @@ async fn run_loop(
                 let _ = event_tx
                     .send(AgentEvent::ProviderChanged { model, is_mock })
                     .await;
+                emit_context_usage(&event_tx, &history, &compaction_config, &provider).await;
             }
             UserCommand::ApprovalResponse { .. } | UserCommand::Cancel => {
                 // Nothing awaiting approval or running right now; safe to ignore.
@@ -140,6 +229,8 @@ async fn run_turn(
     tools: &Arc<dyn ToolExecutor>,
     budget: AgentBudget,
     policy: &mut PermissionPolicy,
+    compaction_config: &CompactionConfig,
+    compaction_hook: Option<&Arc<dyn CompactionHook>>,
     async_cost_usd: &Arc<Mutex<f64>>,
     history: &mut Vec<Message>,
     prompt: String,
@@ -150,7 +241,7 @@ async fn run_turn(
         return true;
     }
 
-    let turn_start_len = history.len();
+    let mut turn_start_len = history.len();
     history.push(Message::user(prompt));
 
     let mut tracker = BudgetTracker::new(budget);
@@ -165,6 +256,7 @@ async fn run_turn(
     loop {
         if let Some(reason) = drain_async_cost(async_cost_usd, &mut tracker) {
             let _ = event_tx.send(AgentEvent::BudgetExceeded(reason)).await;
+            emit_context_usage(event_tx, history, compaction_config, provider).await;
             let _ = event_tx
                 .send(AgentEvent::StateChanged(AgentState::Idle))
                 .await;
@@ -174,11 +266,38 @@ async fn run_turn(
 
         if let Err(reason) = tracker.check_turn() {
             let _ = event_tx.send(AgentEvent::BudgetExceeded(reason)).await;
+            emit_context_usage(event_tx, history, compaction_config, provider).await;
             let _ = event_tx
                 .send(AgentEvent::StateChanged(AgentState::Idle))
                 .await;
             let _ = event_tx.send(AgentEvent::TurnFinished).await;
             return false;
+        }
+
+        let context_window = compaction_config.context_window(provider.model());
+        let estimated_tokens = estimate_history_tokens(history);
+        if context_window > 0
+            && (estimated_tokens as f64 / context_window as f64)
+                >= compaction_config.auto_compact_threshold
+            && let Ok(Some(summary)) = compact_history(
+                provider,
+                history,
+                compaction_config.keep_recent_messages,
+                compaction_hook,
+            )
+            .await
+        {
+            let removed = summary.before_messages.saturating_sub(summary.after_messages);
+            turn_start_len = turn_start_len.saturating_sub(removed);
+            let _ = event_tx
+                .send(AgentEvent::Compacted {
+                    before_messages: summary.before_messages,
+                    after_messages: summary.after_messages,
+                    before_tokens: summary.before_tokens,
+                    after_tokens: summary.after_tokens,
+                })
+                .await;
+            emit_context_usage(event_tx, history, compaction_config, provider).await;
         }
 
         if event_tx
@@ -201,6 +320,8 @@ async fn run_turn(
                     match maybe_cmd {
                         Some(UserCommand::Cancel) => {
                             history.truncate(turn_start_len);
+                            emit_context_usage(event_tx, history, compaction_config, provider)
+                                .await;
                             let _ = event_tx.send(AgentEvent::Cancelled).await;
                             let _ = event_tx
                                 .send(AgentEvent::StateChanged(AgentState::Cancelled))
@@ -213,6 +334,7 @@ async fn run_turn(
                         }
                         Some(UserCommand::SubmitPrompt(_))
                         | Some(UserCommand::ClearHistory)
+                        | Some(UserCommand::Compact)
                         | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -227,6 +349,8 @@ async fn run_turn(
                         Ok(s) => break s,
                         Err(err) => {
                             history.truncate(turn_start_len);
+                            emit_context_usage(event_tx, history, compaction_config, provider)
+                                .await;
                             let _ = event_tx.send(AgentEvent::Error(err.to_string())).await;
                             let _ = event_tx
                                 .send(AgentEvent::StateChanged(AgentState::Error))
@@ -253,6 +377,8 @@ async fn run_turn(
                         Some(UserCommand::Cancel) => {
                             drop(stream);
                             history.truncate(turn_start_len);
+                            emit_context_usage(event_tx, history, compaction_config, provider)
+                                .await;
                             let _ = event_tx.send(AgentEvent::Cancelled).await;
                             let _ = event_tx
                                 .send(AgentEvent::StateChanged(AgentState::Cancelled))
@@ -265,6 +391,7 @@ async fn run_turn(
                         }
                         Some(UserCommand::SubmitPrompt(_))
                         | Some(UserCommand::ClearHistory)
+                        | Some(UserCommand::Compact)
                         | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -303,6 +430,8 @@ async fn run_turn(
                         Some(Err(err)) => {
                             drop(stream);
                             history.truncate(turn_start_len);
+                            emit_context_usage(event_tx, history, compaction_config, provider)
+                                .await;
                             let _ = event_tx.send(AgentEvent::Error(err.to_string())).await;
                             let _ = event_tx
                                 .send(AgentEvent::StateChanged(AgentState::Error))
@@ -356,6 +485,7 @@ async fn run_turn(
             if let Some(reason) = usage_exceeded {
                 let _ = event_tx.send(AgentEvent::BudgetExceeded(reason)).await;
             }
+            emit_context_usage(event_tx, history, compaction_config, provider).await;
             let _ = event_tx
                 .send(AgentEvent::StateChanged(AgentState::Idle))
                 .await;
@@ -367,6 +497,7 @@ async fn run_turn(
             Ok(calls) => calls,
             Err(err) => {
                 history.truncate(turn_start_len);
+                emit_context_usage(event_tx, history, compaction_config, provider).await;
                 let _ = event_tx.send(AgentEvent::Error(err.to_string())).await;
                 let _ = event_tx
                     .send(AgentEvent::StateChanged(AgentState::Error))
@@ -377,6 +508,7 @@ async fn run_turn(
 
         if let Some(reason) = usage_exceeded {
             let _ = event_tx.send(AgentEvent::BudgetExceeded(reason)).await;
+            emit_context_usage(event_tx, history, compaction_config, provider).await;
             let _ = event_tx
                 .send(AgentEvent::StateChanged(AgentState::Idle))
                 .await;
@@ -387,6 +519,7 @@ async fn run_turn(
         for call in &tool_calls {
             if let Err(reason) = loop_detector.check_and_record(call) {
                 let _ = event_tx.send(AgentEvent::LoopDetected(reason)).await;
+                emit_context_usage(event_tx, history, compaction_config, provider).await;
                 let _ = event_tx
                     .send(AgentEvent::StateChanged(AgentState::Idle))
                     .await;
@@ -447,6 +580,8 @@ async fn run_turn(
                         }
                         Some(UserCommand::Cancel) => {
                             history.truncate(turn_start_len);
+                            emit_context_usage(event_tx, history, compaction_config, provider)
+                                .await;
                             let _ = event_tx
                                 .send(AgentEvent::StateChanged(AgentState::Cancelled))
                                 .await;
@@ -458,6 +593,7 @@ async fn run_turn(
                         }
                         Some(UserCommand::SubmitPrompt(_))
                         | Some(UserCommand::ClearHistory)
+                        | Some(UserCommand::Compact)
                         | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -513,6 +649,13 @@ async fn run_turn(
                             match maybe_cmd {
                                 Some(UserCommand::Cancel) => {
                                     history.truncate(turn_start_len);
+                                    emit_context_usage(
+                                        event_tx,
+                                        history,
+                                        compaction_config,
+                                        provider,
+                                    )
+                                    .await;
                                     let _ = event_tx.send(AgentEvent::Cancelled).await;
                                     let _ = event_tx
                                         .send(AgentEvent::StateChanged(AgentState::Cancelled))
@@ -524,6 +667,7 @@ async fn run_turn(
                                 }
                                 Some(UserCommand::SubmitPrompt(_))
                                 | Some(UserCommand::ClearHistory)
+                                | Some(UserCommand::Compact)
                                 | Some(UserCommand::SetProvider(_)) => {
                                     let _ = event_tx
                                         .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
@@ -643,6 +787,13 @@ mod tests {
     async fn mock_turn_streams_and_finishes() {
         let provider = Arc::new(MockProvider::default());
         let mut handle = spawn_agent(provider, Arc::new(NoopToolExecutor), AgentBudget::default());
+        assert!(matches!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::ContextUsage {
+                estimated_tokens: 0,
+                context_window: 128_000,
+            })
+        ));
         handle
             .cmd_tx
             .send(UserCommand::SubmitPrompt("hi".into()))
@@ -653,6 +804,7 @@ mod tests {
 
         let mut text = String::new();
         let mut saw_metrics = false;
+        let mut saw_context_usage = false;
         let mut states = Vec::new();
         while let Some(event) = handle.event_rx.recv().await {
             match event {
@@ -668,12 +820,21 @@ mod tests {
                     assert_eq!(completion_tokens, Some(6));
                     saw_metrics = true;
                 }
+                AgentEvent::ContextUsage {
+                    estimated_tokens,
+                    context_window,
+                } => {
+                    assert!(estimated_tokens > 0);
+                    assert_eq!(context_window, 128_000);
+                    saw_context_usage = true;
+                }
                 AgentEvent::TurnFinished => break,
                 other => panic!("unexpected event: {other:?}"),
             }
         }
 
         assert!(saw_metrics);
+        assert!(saw_context_usage);
         assert_eq!(states, vec![AgentState::Streaming, AgentState::Idle]);
         assert_eq!(text, "Mock ruy streaming response to: hi");
         let _ = handle.cmd_tx.send(UserCommand::Quit).await;
@@ -684,6 +845,10 @@ mod tests {
     async fn cancel_stops_turn_mid_stream() {
         let provider = Arc::new(MockProvider::default());
         let mut handle = spawn_agent(provider, Arc::new(NoopToolExecutor), AgentBudget::default());
+        assert!(matches!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::ContextUsage { .. })
+        ));
         handle
             .cmd_tx
             .send(UserCommand::SubmitPrompt("one two three four five".into()))
@@ -884,6 +1049,10 @@ mod tests {
         ));
         let mut handle = spawn_agent(initial, Arc::new(NoopToolExecutor), AgentBudget::default());
 
+        assert!(matches!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::ContextUsage { .. })
+        ));
         let next = Arc::new(ScriptedProvider::new(
             "live/swapped",
             vec![vec![
@@ -904,6 +1073,10 @@ mod tests {
                 is_mock: false,
             })
         );
+        assert!(matches!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::ContextUsage { .. })
+        ));
 
         handle
             .cmd_tx
@@ -1168,6 +1341,10 @@ mod tests {
 
         handle.cmd_tx.send(UserCommand::ClearHistory).await.unwrap();
         assert_eq!(handle.event_rx.recv().await, Some(AgentEvent::HistoryCleared));
+        assert!(matches!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::ContextUsage { .. })
+        ));
 
         handle
             .cmd_tx
@@ -1188,6 +1365,241 @@ mod tests {
             assert_eq!(after_clear[0].role, ChatRole::System);
             assert_eq!(after_clear[1].role, ChatRole::User);
             assert_eq!(after_clear[1].content.as_deref(), Some("after clear"));
+        }
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_compact_command_compacts_history_and_emits_events() {
+        let provider = Arc::new(ScriptedProvider::new(
+            "anthropic/claude-sonnet-4",
+            vec![
+                vec![
+                    StreamEvent::TextDelta("reply 1 ".repeat(30)),
+                    StreamEvent::Done,
+                ],
+                vec![
+                    StreamEvent::TextDelta("reply 2 ".repeat(30)),
+                    StreamEvent::Done,
+                ],
+                vec![
+                    StreamEvent::TextDelta("reply 3".into()),
+                    StreamEvent::Done,
+                ],
+                // Summarization call triggered by UserCommand::Compact.
+                vec![
+                    StreamEvent::TextDelta("Concise summary.".into()),
+                    StreamEvent::Done,
+                ],
+                // Follow-up turn to inspect compacted history sent to provider.
+                vec![StreamEvent::TextDelta("continued".into()), StreamEvent::Done],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let compaction_config = CompactionConfig {
+            auto_compact_threshold: 0.99,
+            keep_recent_messages: 2,
+            context_window_override: Some(100_000),
+        };
+        let mut handle = spawn_agent_with_config(
+            provider,
+            Arc::new(NoopToolExecutor),
+            AgentBudget::default(),
+            PermissionPolicy::default(),
+            compaction_config,
+            None,
+        );
+
+        // Drain initial ContextUsage.
+        assert!(matches!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::ContextUsage {
+                context_window: 100_000,
+                ..
+            })
+        ));
+
+        for prompt in ["turn 1", "turn 2", "turn 3"] {
+            handle
+                .cmd_tx
+                .send(UserCommand::SubmitPrompt(prompt.into()))
+                .await
+                .unwrap();
+            while let Some(ev) = handle.event_rx.recv().await {
+                if ev == AgentEvent::TurnFinished {
+                    break;
+                }
+            }
+        }
+
+        handle.cmd_tx.send(UserCommand::Compact).await.unwrap();
+        let mut saw_compacted = false;
+        let mut saw_usage = false;
+        for _ in 0..2 {
+            match handle.event_rx.recv().await {
+                Some(AgentEvent::Compacted {
+                    before_messages,
+                    after_messages,
+                    before_tokens,
+                    after_tokens,
+                }) => {
+                    assert_eq!(before_messages, 6);
+                    assert_eq!(after_messages, 3);
+                    assert!(after_tokens < before_tokens);
+                    saw_compacted = true;
+                }
+                Some(AgentEvent::ContextUsage {
+                    context_window: 100_000,
+                    ..
+                }) => {
+                    saw_usage = true;
+                }
+                other => panic!("unexpected event after Compact: {other:?}"),
+            }
+        }
+        assert!(saw_compacted);
+        assert!(saw_usage);
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("after compact".into()))
+            .await
+            .unwrap();
+        while let Some(ev) = handle.event_rx.recv().await {
+            if ev == AgentEvent::TurnFinished {
+                break;
+            }
+        }
+
+        {
+            let calls = recorded.lock().unwrap();
+            let after_msgs = calls.last().unwrap();
+            assert_eq!(after_msgs[0].role, ChatRole::System);
+            assert!(after_msgs[0]
+                .content
+                .as_deref()
+                .unwrap()
+                .contains("Concise summary."));
+        }
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn manual_compact_when_history_too_short_emits_error() {
+        let provider = Arc::new(MockProvider::default());
+        let mut handle = spawn_agent(provider, Arc::new(NoopToolExecutor), AgentBudget::default());
+        assert!(matches!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::ContextUsage { .. })
+        ));
+
+        handle.cmd_tx.send(UserCommand::Compact).await.unwrap();
+        assert_eq!(
+            handle.event_rx.recv().await,
+            Some(AgentEvent::Error(
+                "Not enough conversation history to compact yet.".into()
+            ))
+        );
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn auto_compaction_triggers_when_threshold_exceeded() {
+        let provider = Arc::new(ScriptedProvider::new(
+            "openai/gpt-4o",
+            vec![
+                vec![
+                    StreamEvent::TextDelta("a".repeat(200)),
+                    StreamEvent::Done,
+                ],
+                vec![
+                    StreamEvent::TextDelta("b".repeat(200)),
+                    StreamEvent::Done,
+                ],
+                // Turn 3 triggers auto-compaction before its LLM step:
+                // first call is summarization, second call is the actual turn response.
+                vec![
+                    StreamEvent::TextDelta("Auto summary.".into()),
+                    StreamEvent::Done,
+                ],
+                vec![
+                    StreamEvent::TextDelta("final answer".into()),
+                    StreamEvent::Done,
+                ],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let compaction_config = CompactionConfig {
+            auto_compact_threshold: 0.80,
+            keep_recent_messages: 2,
+            context_window_override: Some(150),
+        };
+        let mut handle = spawn_agent_with_config(
+            provider,
+            Arc::new(NoopToolExecutor),
+            AgentBudget::default(),
+            PermissionPolicy::default(),
+            compaction_config,
+            None,
+        );
+
+        for prompt in ["first", "second"] {
+            handle
+                .cmd_tx
+                .send(UserCommand::SubmitPrompt(prompt.into()))
+                .await
+                .unwrap();
+            while let Some(ev) = handle.event_rx.recv().await {
+                if ev == AgentEvent::TurnFinished {
+                    break;
+                }
+            }
+        }
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("third".into()))
+            .await
+            .unwrap();
+
+        let mut saw_compacted = false;
+        let mut final_text = String::new();
+        while let Some(ev) = handle.event_rx.recv().await {
+            match ev {
+                AgentEvent::Compacted {
+                    before_messages,
+                    after_messages,
+                    ..
+                } => {
+                    assert_eq!(before_messages, 5);
+                    assert_eq!(after_messages, 3);
+                    saw_compacted = true;
+                }
+                AgentEvent::TextDelta(chunk) => final_text.push_str(&chunk),
+                AgentEvent::TurnFinished => break,
+                _ => {}
+            }
+        }
+
+        assert!(saw_compacted);
+        assert_eq!(final_text, "final answer");
+
+        {
+            let calls = recorded.lock().unwrap();
+            let actual_turn3 = calls.last().unwrap();
+            assert_eq!(actual_turn3.len(), 3);
+            assert_eq!(actual_turn3[0].role, ChatRole::System);
+            assert!(actual_turn3[0]
+                .content
+                .as_deref()
+                .unwrap()
+                .contains("Auto summary."));
         }
 
         let _ = handle.cmd_tx.send(UserCommand::Quit).await;
