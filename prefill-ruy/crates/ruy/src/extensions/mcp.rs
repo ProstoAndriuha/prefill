@@ -377,6 +377,32 @@ impl ToolExecutor for CompositeToolExecutor {
         }
         self.primary.execute(call).await
     }
+
+    async fn execute_streaming(
+        &self,
+        call: &ToolCall,
+        on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> ToolOutput {
+        if let Some(rest) = call.name.strip_prefix("mcp__")
+            && let Some((server_name, original_tool)) = rest.split_once("__")
+        {
+            if let Some(client) = self
+                .mcp_clients
+                .iter()
+                .find(|c| c.server_name() == server_name)
+            {
+                return client.call_tool(original_tool, &call.arguments).await;
+            }
+            return ToolOutput {
+                content: format!(
+                    "Unknown MCP server '{server_name}' for tool '{}'.",
+                    call.name
+                ),
+                is_error: true,
+            };
+        }
+        self.primary.execute_streaming(call, on_output).await
+    }
 }
 
 #[cfg(test)]

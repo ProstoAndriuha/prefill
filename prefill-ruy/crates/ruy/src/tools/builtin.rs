@@ -189,6 +189,14 @@ impl LocalToolExecutor {
     }
 
     async fn bash(&self, arguments: &str) -> ToolOutput {
+        self.bash_streaming(arguments, None).await
+    }
+
+    async fn bash_streaming(
+        &self,
+        arguments: &str,
+        on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> ToolOutput {
         #[derive(Deserialize)]
         struct Args {
             command: String,
@@ -208,7 +216,7 @@ impl LocalToolExecutor {
 
         let output = match self
             .sandbox
-            .run_command(&args.command, timeout, BASH_MAX_OUTPUT_BYTES)
+            .run_command_streaming(&args.command, timeout, BASH_MAX_OUTPUT_BYTES, on_output)
             .await
         {
             Ok(out) => out,
@@ -406,6 +414,18 @@ impl ToolExecutor for LocalToolExecutor {
             "search" => self.search(&call.arguments).await,
             "list_dir" => self.list_dir(&call.arguments).await,
             other => err_output(format!("Unknown tool '{other}'.")),
+        }
+    }
+
+    async fn execute_streaming(
+        &self,
+        call: &ToolCall,
+        on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> ToolOutput {
+        if call.name == "bash" {
+            self.bash_streaming(&call.arguments, on_output).await
+        } else {
+            self.execute(call).await
         }
     }
 }

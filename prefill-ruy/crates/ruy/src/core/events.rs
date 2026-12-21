@@ -96,6 +96,11 @@ pub enum AgentEvent {
         name: String,
         arguments: String,
     },
+    /// An incremental chunk of live output from a running tool call.
+    ToolOutputDelta {
+        id: String,
+        chunk: String,
+    },
     /// A tool call execution finished.
     ToolCallFinished {
         id: String,

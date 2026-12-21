@@ -13,6 +13,14 @@ pub trait ToolExecutor: Send + Sync {
     fn definitions(&self) -> Vec<ToolDefinition>;
 
     async fn execute(&self, call: &ToolCall) -> ToolOutput;
+
+    async fn execute_streaming(
+        &self,
+        call: &ToolCall,
+        _on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> ToolOutput {
+        self.execute(call).await
+    }
 }
 
 /// Placeholder tool executor with no registered tools.

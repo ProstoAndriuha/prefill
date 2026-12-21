@@ -33,6 +33,8 @@ const SELECTION_BG: Color = Color::Indexed(25);
 const COPY_TOAST_DURATION: Duration = Duration::from_millis(2500);
 const MAX_EXPANDED_TOOL_LINES: usize = 40;
 const MAX_LIVE_THINKING_LINES: usize = 4;
+const MAX_LIVE_TOOL_OUTPUT_BYTES: usize = 16 * 1024;
+const MAX_LIVE_TOOL_OUTPUT_LINES: usize = 6;
 const PROGRESS_TRACK_WIDTH: usize = 18;
 const PROGRESS_BAR_WIDTH: usize = 4;
 
@@ -98,6 +100,7 @@ pub struct ToolCard {
     pub id: String,
     pub name: String,
     pub arguments: String,
+    pub live_output: String,
     pub output: Option<String>,
     pub is_error: bool,
     pub collapsed: bool,
@@ -149,6 +152,7 @@ impl ChatMessage {
 pub struct App {
     pub messages: Vec<ChatMessage>,
     pub input: String,
+    pub input_cursor: usize,
     pub is_streaming: bool,
     pub agent_state: AgentState,
     pub status: String,
@@ -238,6 +242,7 @@ impl App {
         Self {
             messages: Vec::new(),
             input: String::new(),
+            input_cursor: 0,
             is_streaming: false,
             agent_state: AgentState::Idle,
             status: "Idle".into(),
@@ -328,6 +333,130 @@ impl App {
         commands::filter_slash_commands(&self.input)
     }
 
+    pub fn set_input(&mut self, text: String) {
+        self.input_cursor = text.chars().count();
+        self.input = text;
+        self.on_input_changed();
+    }
+
+    pub fn clear_input(&mut self) {
+        self.input.clear();
+        self.input_cursor = 0;
+        self.on_input_changed();
+    }
+
+    pub fn input_insert_char(&mut self, c: char) {
+        let char_len = self.input.chars().count();
+        self.input_cursor = self.input_cursor.min(char_len);
+        let byte_idx = char_to_byte_idx(&self.input, self.input_cursor);
+        self.input.insert(byte_idx, c);
+        self.input_cursor += 1;
+        self.on_input_changed();
+    }
+
+    pub fn input_backspace(&mut self) {
+        let char_len = self.input.chars().count();
+        self.input_cursor = self.input_cursor.min(char_len);
+        if self.input_cursor == 0 {
+            return;
+        }
+        let start = char_to_byte_idx(&self.input, self.input_cursor - 1);
+        let end = char_to_byte_idx(&self.input, self.input_cursor);
+        self.input.drain(start..end);
+        self.input_cursor -= 1;
+        self.on_input_changed();
+    }
+
+    pub fn input_delete(&mut self) {
+        let char_len = self.input.chars().count();
+        self.input_cursor = self.input_cursor.min(char_len);
+        if self.input_cursor >= char_len {
+            return;
+        }
+        let start = char_to_byte_idx(&self.input, self.input_cursor);
+        let end = char_to_byte_idx(&self.input, self.input_cursor + 1);
+        self.input.drain(start..end);
+        self.on_input_changed();
+    }
+
+    pub fn input_move_left(&mut self) {
+        let char_len = self.input.chars().count();
+        self.input_cursor = self.input_cursor.min(char_len).saturating_sub(1);
+    }
+
+    pub fn input_move_right(&mut self) {
+        let char_len = self.input.chars().count();
+        self.input_cursor = self.input_cursor.min(char_len);
+        if self.input_cursor < char_len {
+            self.input_cursor += 1;
+        }
+    }
+
+    pub fn input_move_word_left(&mut self) {
+        let chars: Vec<char> = self.input.chars().collect();
+        let mut idx = self.input_cursor.min(chars.len());
+        while idx > 0 && !is_word_char(chars[idx - 1]) {
+            idx -= 1;
+        }
+        while idx > 0 && is_word_char(chars[idx - 1]) {
+            idx -= 1;
+        }
+        self.input_cursor = idx;
+    }
+
+    pub fn input_move_word_right(&mut self) {
+        let chars: Vec<char> = self.input.chars().collect();
+        let len = chars.len();
+        let mut idx = self.input_cursor.min(len);
+        while idx < len && !is_word_char(chars[idx]) {
+            idx += 1;
+        }
+        while idx < len && is_word_char(chars[idx]) {
+            idx += 1;
+        }
+        self.input_cursor = idx;
+    }
+
+    pub fn input_move_home(&mut self) {
+        self.input_cursor = 0;
+    }
+
+    pub fn input_move_end(&mut self) {
+        self.input_cursor = self.input.chars().count();
+    }
+
+    pub fn input_delete_word_back(&mut self) {
+        let chars: Vec<char> = self.input.chars().collect();
+        let end_char = self.input_cursor.min(chars.len());
+        if end_char == 0 {
+            self.input_cursor = 0;
+            return;
+        }
+        let mut start_char = end_char;
+        while start_char > 0 && !is_word_char(chars[start_char - 1]) {
+            start_char -= 1;
+        }
+        while start_char > 0 && is_word_char(chars[start_char - 1]) {
+            start_char -= 1;
+        }
+        let start = char_to_byte_idx(&self.input, start_char);
+        let end = char_to_byte_idx(&self.input, end_char);
+        self.input.drain(start..end);
+        self.input_cursor = start_char;
+        self.on_input_changed();
+    }
+
+    pub fn input_delete_to_end(&mut self) {
+        let char_len = self.input.chars().count();
+        self.input_cursor = self.input_cursor.min(char_len);
+        if self.input_cursor >= char_len {
+            return;
+        }
+        let byte_idx = char_to_byte_idx(&self.input, self.input_cursor);
+        self.input.truncate(byte_idx);
+        self.on_input_changed();
+    }
+
     pub fn on_input_changed(&mut self) {
         self.slash_dismissed = false;
         let count = self.slash_suggestions().len();
@@ -374,6 +503,7 @@ impl App {
         } else {
             cmd.to_string()
         };
+        self.input_cursor = self.input.chars().count();
         self.slash_selected = 0;
         self.slash_dismissed = false;
         true
@@ -822,6 +952,7 @@ impl App {
                 self.input = self.input_history[prev].clone();
             }
         }
+        self.input_cursor = self.input.chars().count();
         self.on_input_changed();
     }
 
@@ -837,6 +968,7 @@ impl App {
             self.history_cursor = None;
             self.input = std::mem::take(&mut self.draft_input);
         }
+        self.input_cursor = self.input.chars().count();
         self.on_input_changed();
     }
 
@@ -929,6 +1061,7 @@ impl App {
 
         let prompt = trimmed.to_string();
         self.input.clear();
+        self.input_cursor = 0;
         self.slash_selected = 0;
         self.slash_dismissed = false;
         self.record_history(&prompt);
@@ -1045,10 +1178,29 @@ impl App {
                     id,
                     name,
                     arguments,
+                    live_output: String::new(),
                     output: None,
                     is_error: false,
                     collapsed,
                 }));
+            }
+            AgentEvent::ToolOutputDelta { id, chunk } => {
+                if chunk.is_empty() {
+                    return;
+                }
+                if let Some(card) = self
+                    .messages
+                    .iter_mut()
+                    .rev()
+                    .find_map(|msg| {
+                        msg.tool
+                            .as_mut()
+                            .filter(|card| card.id == id && card.output.is_none())
+                    })
+                {
+                    card.live_output.push_str(&chunk);
+                    trim_front_to_max_bytes(&mut card.live_output, MAX_LIVE_TOOL_OUTPUT_BYTES);
+                }
             }
             AgentEvent::ToolCallFinished {
                 id,
@@ -1073,6 +1225,7 @@ impl App {
                     });
 
                 if let Some(card) = matched_idx.and_then(|idx| self.messages[idx].tool.as_mut()) {
+                    card.live_output.clear();
                     card.output = Some(output);
                     card.is_error = is_error;
                 } else {
@@ -1081,6 +1234,7 @@ impl App {
                         id,
                         name,
                         arguments: String::new(),
+                        live_output: String::new(),
                         output: Some(output),
                         is_error,
                         collapsed,
@@ -1202,6 +1356,7 @@ impl App {
                                     id: call.id,
                                     name: call.name,
                                     arguments: call.arguments,
+                                    live_output: String::new(),
                                     output: None,
                                     is_error: false,
                                     collapsed,
@@ -1239,6 +1394,7 @@ impl App {
                                     id: call_id,
                                     name,
                                     arguments: String::new(),
+                                    live_output: String::new(),
                                     output: Some(output),
                                     is_error: false,
                                     collapsed,
@@ -1521,8 +1677,11 @@ impl App {
         // Inner width of composer: full width - 2 borders - 2 prefix ("❯ " / "  ").
         let input_text_width = area.width.saturating_sub(4).max(1) as usize;
         let (input_rows, cursor_row, cursor_col) =
-            wrap_input_lines(&self.input, input_text_width);
+            wrap_input_lines_with_cursor(&self.input, input_text_width, self.input_cursor);
         let input_height = (input_rows.len() as u16).clamp(1, 4) + 2;
+        let input_visible_rows = input_height.saturating_sub(2) as usize;
+        let input_scroll =
+            input_scroll_y(input_rows.len(), input_visible_rows, cursor_row as usize);
 
         let progress_height = u16::from(self.is_streaming);
 
@@ -1548,7 +1707,7 @@ impl App {
         if self.is_streaming {
             self.draw_progress_bar(frame, progress_area);
         }
-        self.draw_input(frame, input_area, &input_rows);
+        self.draw_input(frame, input_area, &input_rows, input_scroll);
         self.draw_footer(frame, footer_area);
 
         if let Some(approval) = &self.pending_approval {
@@ -1576,9 +1735,7 @@ impl App {
                 input_area.height.saturating_sub(2),
             );
             if inner.width > 0 && inner.height > 0 {
-                let visible_rows = inner.height as usize;
-                let scroll_y = input_rows.len().saturating_sub(visible_rows);
-                let rel_row = cursor_row.saturating_sub(scroll_y as u16);
+                let rel_row = cursor_row.saturating_sub(input_scroll as u16);
                 let cursor_x =
                     (inner.x + 2 + cursor_col).min(inner.right().saturating_sub(1));
                 let cursor_y = (inner.y + rel_row).min(inner.bottom().saturating_sub(1));
@@ -2132,7 +2289,7 @@ impl App {
         frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
 
-    fn draw_input(&self, frame: &mut Frame, area: Rect, input_rows: &[String]) {
+    fn draw_input(&self, frame: &mut Frame, area: Rect, input_rows: &[String], scroll_y: usize) {
         let border_color = if self.is_streaming {
             Color::Yellow
         } else {
@@ -2165,11 +2322,11 @@ impl App {
             ])]
         } else {
             let visible_rows = inner.height as usize;
-            let scroll_y = input_rows.len().saturating_sub(visible_rows);
             input_rows
                 .iter()
                 .enumerate()
                 .skip(scroll_y)
+                .take(visible_rows)
                 .map(|(idx, row)| {
                     let prefix = if idx == 0 {
                         Span::styled(
@@ -3067,15 +3224,62 @@ fn format_tokens_compact(n: u64) -> String {
     }
 }
 
+fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
+    s.char_indices()
+        .nth(char_idx)
+        .map(|(byte_idx, _)| byte_idx)
+        .unwrap_or(s.len())
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn trim_front_to_max_bytes(s: &mut String, max_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut start = s.len() - max_bytes;
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    s.drain(..start);
+}
+
+fn input_scroll_y(total_rows: usize, visible_rows: usize, cursor_row: usize) -> usize {
+    if total_rows <= visible_rows || visible_rows == 0 {
+        return 0;
+    }
+    let max_scroll = total_rows - visible_rows;
+    max_scroll
+        .min(cursor_row)
+        .max(cursor_row.saturating_add(1).saturating_sub(visible_rows))
+        .min(max_scroll)
+}
+
 /// Wraps input text into visual lines of at most `max_width` display columns,
 /// returning `(rows, cursor_row, cursor_col)` for the end of the input.
+#[cfg(test)]
 fn wrap_input_lines(input: &str, max_width: usize) -> (Vec<String>, u16, u16) {
+    wrap_input_lines_with_cursor(input, max_width, input.chars().count())
+}
+
+/// Wraps input text into visual lines of at most `max_width` display columns,
+/// returning `(rows, cursor_row, cursor_col)` for the given 0-based character cursor index.
+fn wrap_input_lines_with_cursor(
+    input: &str,
+    max_width: usize,
+    cursor_char_idx: usize,
+) -> (Vec<String>, u16, u16) {
     let max_width = max_width.max(1);
     let mut rows: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut current_w = 0usize;
+    let mut char_pos = 0usize;
+    let mut cursor_pos: Option<(u16, u16)> = None;
 
-    for raw_line in input.split('\n') {
+    let raw_lines: Vec<&str> = input.split('\n').collect();
+    for (line_idx, raw_line) in raw_lines.iter().enumerate() {
         for ch in raw_line.chars() {
             let mut buf = [0u8; 4];
             let ch_str: &str = ch.encode_utf8(&mut buf);
@@ -3084,22 +3288,35 @@ fn wrap_input_lines(input: &str, max_width: usize) -> (Vec<String>, u16, u16) {
                 rows.push(std::mem::take(&mut current));
                 current_w = 0;
             }
+            if cursor_pos.is_none() && char_pos == cursor_char_idx {
+                cursor_pos = Some((rows.len() as u16, current_w as u16));
+            }
             current.push(ch);
             current_w += ch_w;
+            char_pos += 1;
+        }
+        if cursor_pos.is_none() && char_pos == cursor_char_idx {
+            cursor_pos = Some((rows.len() as u16, current_w as u16));
         }
         rows.push(std::mem::take(&mut current));
         current_w = 0;
+        if line_idx + 1 < raw_lines.len() {
+            char_pos += 1;
+        }
     }
 
     if rows.is_empty() {
         rows.push(String::new());
     }
 
-    let cursor_row = rows.len().saturating_sub(1) as u16;
-    let cursor_col = rows
-        .last()
-        .map(|r| Span::raw(r.as_str()).width())
-        .unwrap_or(0) as u16;
+    let (cursor_row, cursor_col) = cursor_pos.unwrap_or_else(|| {
+        let row = rows.len().saturating_sub(1) as u16;
+        let col = rows
+            .last()
+            .map(|r| Span::raw(r.as_str()).width())
+            .unwrap_or(0) as u16;
+        (row, col)
+    });
     (rows, cursor_row, cursor_col)
 }
 
@@ -3309,11 +3526,49 @@ fn render_tool_card(card: &ToolCard, spinner: &str, lines: &mut Vec<Line<'static
 
     lines.push(Line::from(header_spans));
 
-    if card.collapsed {
+    let rail = Span::styled("  │ ", Style::default().fg(DIVIDER_FG));
+
+    if card.output.is_none() {
+        if !card.collapsed
+            && card.name == "bash"
+            && let Some(cmd) = extract_bash_command(&card.arguments)
+        {
+            lines.push(Line::from(vec![
+                rail.clone(),
+                Span::styled(
+                    "$ ",
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    cmd.replace('\n', " "),
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]));
+        }
+        if !card.live_output.is_empty() {
+            let non_empty: Vec<&str> = card
+                .live_output
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .collect();
+            let start = non_empty.len().saturating_sub(MAX_LIVE_TOOL_OUTPUT_LINES);
+            for line in &non_empty[start..] {
+                lines.push(Line::from(vec![
+                    rail.clone(),
+                    Span::styled((*line).to_string(), Style::default().fg(Color::Gray)),
+                ]));
+            }
+        }
         return;
     }
 
-    let rail = Span::styled("  │ ", Style::default().fg(DIVIDER_FG));
+    if card.collapsed {
+        return;
+    }
 
     if card.name == "bash"
         && let Some(cmd) = extract_bash_command(&card.arguments)
@@ -4182,6 +4437,7 @@ mod tests {
             id: "call_1".into(),
             name: "read_file".into(),
             arguments: r#"{"path":"README.md"}"#.into(),
+            live_output: String::new(),
             output: Some("# ruy".into()),
             is_error: false,
             collapsed: true,
@@ -4337,6 +4593,7 @@ mod tests {
             id: "t1".into(),
             name: "read_file".into(),
             arguments: "{}".into(),
+            live_output: String::new(),
             output: Some("ok".into()),
             is_error: false,
             collapsed: true,
@@ -4376,6 +4633,7 @@ mod tests {
             id: "t1".into(),
             name: "read_file".into(),
             arguments: r#"{"path":"README.md"}"#.into(),
+            live_output: String::new(),
             output: Some("line 1\nline 2".into()),
             is_error: false,
             collapsed: true,
@@ -4554,5 +4812,153 @@ mod tests {
                     .unwrap();
             }
         }
+    }
+
+    #[test]
+    fn input_cursor_movement_mid_string_editing_and_utf8_safety() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+
+        // Insert & move left/right & mid-string insert.
+        app.set_input("helo wrld".into());
+        assert_eq!(app.input_cursor, 9);
+        app.input_move_left();
+        app.input_move_left();
+        app.input_move_left();
+        app.input_insert_char('o');
+        assert_eq!(app.input, "helo world");
+        assert_eq!(app.input_cursor, 7);
+
+        // Backspace & delete mid-string.
+        app.input_move_home();
+        assert_eq!(app.input_cursor, 0);
+        app.input_backspace(); // no-op at start
+        assert_eq!(app.input, "helo world");
+        app.input_move_right();
+        app.input_move_right();
+        app.input_insert_char('l');
+        assert_eq!(app.input, "hello world");
+        assert_eq!(app.input_cursor, 3);
+        app.input_insert_char('X');
+        app.input_backspace();
+        assert_eq!(app.input, "hello world");
+        app.input_move_end();
+        assert_eq!(app.input_cursor, 11);
+        app.input_delete(); // no-op at end
+        app.input_move_home();
+        app.input_delete();
+        assert_eq!(app.input, "ello world");
+        app.input_insert_char('h');
+        assert_eq!(app.input, "hello world");
+
+        // Word movement & Ctrl+W / Ctrl+K.
+        app.set_input("cargo test --workspace".into());
+        app.input_move_word_left();
+        assert_eq!(app.input_cursor, 13);
+        app.input_move_word_left();
+        assert_eq!(app.input_cursor, 6);
+        app.input_move_word_right();
+        assert_eq!(app.input_cursor, 10);
+        app.input_delete_word_back();
+        assert_eq!(app.input, "cargo  --workspace");
+        assert_eq!(app.input_cursor, 6);
+        app.input_delete_to_end();
+        assert_eq!(app.input, "cargo ");
+        assert_eq!(app.input_cursor, 6);
+
+        // Clear & UTF-8 multi-byte characters (accented + emoji).
+        app.clear_input();
+        assert_eq!(app.input, "");
+        assert_eq!(app.input_cursor, 0);
+        app.set_input("café 🚀!".into());
+        assert_eq!(app.input_cursor, 7);
+        app.input_move_left();
+        app.input_move_left(); // before 🚀
+        app.input_insert_char('✨');
+        assert_eq!(app.input, "café ✨🚀!");
+        app.input_move_home();
+        app.input_move_right();
+        app.input_move_right();
+        app.input_move_right();
+        app.input_delete(); // delete 'é'
+        assert_eq!(app.input, "caf ✨🚀!");
+
+        // Visual cursor mapping across newlines and soft-wrap.
+        let (rows, crow, ccol) = wrap_input_lines_with_cursor("hello\nworld", 10, 5);
+        assert_eq!(rows, vec!["hello", "world"]);
+        assert_eq!((crow, ccol), (0, 5));
+        let (_, crow2, ccol2) = wrap_input_lines_with_cursor("hello\nworld", 10, 6);
+        assert_eq!((crow2, ccol2), (1, 0));
+        let (wrows, wrow, wcol) = wrap_input_lines_with_cursor("abcdefgh", 5, 5);
+        assert_eq!(wrows, vec!["abcde", "fgh"]);
+        assert_eq!((wrow, wcol), (1, 0));
+        // Composer scrolling keeps cursor row visible.
+        assert_eq!(input_scroll_y(6, 4, 0), 0);
+        assert_eq!(input_scroll_y(6, 4, 1), 1);
+        assert_eq!(input_scroll_y(6, 4, 5), 2);
+    }
+
+    #[test]
+    fn tool_output_delta_streams_live_and_clears_on_finish() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        app.on_agent_event(AgentEvent::ToolCallStarted {
+            id: "bash_1".into(),
+            name: "bash".into(),
+            arguments: r#"{"command":"echo hi"}"#.into(),
+        });
+
+        for i in 1..=8 {
+            app.on_agent_event(AgentEvent::ToolOutputDelta {
+                id: "bash_1".into(),
+                chunk: format!("line {i}\n\n"),
+            });
+        }
+        // Unrelated id does not touch bash_1.
+        app.on_agent_event(AgentEvent::ToolOutputDelta {
+            id: "other".into(),
+            chunk: "ignored\n".into(),
+        });
+
+        let card = app.messages[0].tool.as_ref().unwrap();
+        assert!(card.output.is_none());
+        assert!(card.collapsed);
+        assert!(card.live_output.contains("line 8"));
+        assert!(!card.live_output.contains("ignored"));
+
+        // Running collapsed card still renders last 6 non-empty lines along the dim rail.
+        let mut lines = Vec::new();
+        render_tool_card(card, "⠋", &mut lines);
+        let rendered: Vec<String> = lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        assert!(rendered[0].contains("running…"));
+        assert_eq!(rendered.len(), 7); // header + 6 live output lines
+        assert_eq!(rendered[1], "  │ line 3");
+        assert_eq!(rendered[6], "  │ line 8");
+
+        // Cap trims from the front on UTF-8 boundary when output exceeds 16KB.
+        app.on_agent_event(AgentEvent::ToolOutputDelta {
+            id: "bash_1".into(),
+            chunk: "é".repeat(MAX_LIVE_TOOL_OUTPUT_BYTES),
+        });
+        assert!(
+            app.messages[0].tool.as_ref().unwrap().live_output.len() <= MAX_LIVE_TOOL_OUTPUT_BYTES
+        );
+
+        // Finishing clears live_output.
+        app.on_agent_event(AgentEvent::ToolCallFinished {
+            id: "bash_1".into(),
+            name: "bash".into(),
+            output: "exit_code: 0\n--- stdout ---\ndone".into(),
+            is_error: false,
+        });
+        let finished = app.messages[0].tool.as_ref().unwrap();
+        assert!(finished.live_output.is_empty());
+        assert!(finished.output.is_some());
     }
 }

@@ -1084,8 +1084,10 @@ async fn run_turn(
             }
 
             let tool_started = Instant::now();
+            let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+            let mut out_open = true;
             let mut output = {
-                let exec_fut = tools.execute(&call);
+                let exec_fut = tools.execute_streaming(&call, Some(out_tx));
                 tokio::pin!(exec_fut);
 
                 loop {
@@ -1127,10 +1129,34 @@ async fn run_turn(
                             }
                         }
 
+                        maybe_chunk = out_rx.recv(), if out_open => {
+                            match maybe_chunk {
+                                Some(chunk) => {
+                                    let _ = event_tx
+                                        .send(AgentEvent::ToolOutputDelta {
+                                            id: call.id.clone(),
+                                            chunk,
+                                        })
+                                        .await;
+                                }
+                                None => {
+                                    out_open = false;
+                                }
+                            }
+                        }
+
                         result = &mut exec_fut => break result,
                     }
                 }
             };
+            while let Ok(chunk) = out_rx.try_recv() {
+                let _ = event_tx
+                    .send(AgentEvent::ToolOutputDelta {
+                        id: call.id.clone(),
+                        chunk,
+                    })
+                    .await;
+            }
 
             if let Some(hook_registry) = hooks {
                 hook_registry.run_after_tool(&call, &mut output).await;

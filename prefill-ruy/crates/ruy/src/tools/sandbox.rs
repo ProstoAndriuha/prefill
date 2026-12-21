@@ -33,6 +33,16 @@ pub trait Sandbox: Send + Sync {
         timeout: Duration,
         max_output_bytes: usize,
     ) -> Result<CommandOutput>;
+
+    async fn run_command_streaming(
+        &self,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+        _on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<CommandOutput> {
+        self.run_command(command, timeout, max_output_bytes).await
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +194,17 @@ impl Sandbox for LocalSandbox {
         timeout: Duration,
         max_output_bytes: usize,
     ) -> Result<CommandOutput> {
+        self.run_command_streaming(command, timeout, max_output_bytes, None)
+            .await
+    }
+
+    async fn run_command_streaming(
+        &self,
+        command: &str,
+        timeout: Duration,
+        max_output_bytes: usize,
+        on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<CommandOutput> {
         let mut cmd = Command::new("sh");
         cmd.arg("-c")
             .arg(command)
@@ -202,8 +223,15 @@ impl Sandbox for LocalSandbox {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
-        let stdout_task = stdout.map(|s| tokio::spawn(read_stream_capped(s, max_output_bytes)));
-        let stderr_task = stderr.map(|s| tokio::spawn(read_stream_capped(s, max_output_bytes)));
+        let stdout_task = stdout.map(|s| {
+            let tx = on_output.clone();
+            tokio::spawn(read_stream_capped(s, max_output_bytes, tx))
+        });
+        let stderr_task = stderr.map(|s| {
+            let tx = on_output.clone();
+            tokio::spawn(read_stream_capped(s, max_output_bytes, tx))
+        });
+        drop(on_output);
 
         let mut timed_out = false;
         let exit_code = match tokio::time::timeout(timeout, child.wait()).await {
@@ -305,6 +333,7 @@ fn terminate_process_group(_pid: u32) {}
 async fn read_stream_capped<R: AsyncRead + Unpin>(
     mut reader: R,
     max_bytes: usize,
+    on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> (Vec<u8>, bool) {
     let mut buf = Vec::with_capacity(max_bytes.min(8192));
     let mut chunk = [0u8; 4096];
@@ -318,6 +347,12 @@ async fn read_stream_capped<R: AsyncRead + Unpin>(
                 if remaining > 0 {
                     let take = remaining.min(n);
                     buf.extend_from_slice(&chunk[..take]);
+                    if let Some(tx) = &on_output {
+                        let text = String::from_utf8_lossy(&chunk[..take]).into_owned();
+                        if !text.is_empty() {
+                            let _ = tx.send(text);
+                        }
+                    }
                 }
                 if n > remaining {
                     truncated = true;
@@ -505,5 +540,46 @@ mod tests {
             elapsed < Duration::from_secs(2),
             "cancellation took too long: {elapsed:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn run_command_streaming_emits_incremental_chunks_before_exit() {
+        let dir = TempDir::new("sandbox-stream");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let task = tokio::spawn(async move {
+            sandbox
+                .run_command_streaming(
+                    "echo line1; sleep 0.15; echo line2",
+                    Duration::from_secs(5),
+                    4096,
+                    Some(tx),
+                )
+                .await
+                .unwrap()
+        });
+
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("timed out waiting for first streamed chunk")
+            .expect("channel closed before emitting line1");
+        assert!(first.contains("line1"), "unexpected first chunk: {first:?}");
+        assert!(
+            !task.is_finished(),
+            "expected first chunk to arrive before command finished"
+        );
+
+        let mut combined = first;
+        while let Some(chunk) = rx.recv().await {
+            combined.push_str(&chunk);
+        }
+
+        let out = task.await.unwrap();
+        assert_eq!(out.exit_code, 0);
+        assert!(combined.contains("line1"));
+        assert!(combined.contains("line2"));
+        assert!(out.stdout.contains("line1"));
+        assert!(out.stdout.contains("line2"));
     }
 }

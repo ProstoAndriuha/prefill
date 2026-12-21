@@ -347,28 +347,22 @@ async fn handle_key_event(
         (KeyCode::Enter, m)
             if m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::SHIFT) =>
         {
-            app.input.push('\n');
-            app.on_input_changed();
+            app.input_insert_char('\n');
         }
         (KeyCode::Enter, _) => {
             if !app.is_streaming {
                 if slash_open && let Some(cmd) = app.slash_selected_command() {
-                    app.input = cmd.to_string();
-                    app.slash_selected = 0;
-                    app.slash_dismissed = false;
+                    app.set_input(cmd.to_string());
                 }
                 let trimmed = app.input.trim().to_string();
                 if trimmed == "/key" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.open_api_key_modal();
                 } else if trimmed == "/provider" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.open_provider_modal();
                 } else if let Some(rest) = trimmed.strip_prefix("/provider ") {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     let name = rest.trim();
                     if name.is_empty() {
                         app.open_provider_modal();
@@ -381,12 +375,10 @@ async fn handle_key_event(
                         ));
                     }
                 } else if trimmed == "/reasoning" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.open_reasoning_modal();
                 } else if let Some(rest) = trimmed.strip_prefix("/reasoning ") {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     let val = rest.trim();
                     if val.is_empty() {
                         app.open_reasoning_modal();
@@ -399,12 +391,10 @@ async fn handle_key_event(
                         );
                     }
                 } else if trimmed == "/model" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     open_model_picker(app, active_provider, models_tx);
                 } else if let Some(rest) = trimmed.strip_prefix("/model ") {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     let model_id = rest.trim();
                     if model_id.is_empty() {
                         open_model_picker(app, active_provider, models_tx);
@@ -412,27 +402,22 @@ async fn handle_key_event(
                         switch_model(model_id, app, active_provider, cmd_tx).await?;
                     }
                 } else if trimmed == "/help" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.auto_scroll = true;
                     app.push_system_message(HELP_TEXT);
                 } else if trimmed == "/clear" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     cmd_tx.send(UserCommand::ClearHistory).await?;
                     app.clear_conversation();
                 } else if trimmed == "/cost" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.auto_scroll = true;
                     app.push_system_message(app.format_cost_summary());
                 } else if trimmed == "/copy" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     copy_last_assistant_response(app);
                 } else if let Some(rest) = trimmed.strip_prefix("/copy ") {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     let arg = rest.trim();
                     if arg.is_empty() {
                         copy_last_assistant_response(app);
@@ -443,17 +428,14 @@ async fn handle_key_event(
                         app.push_system_message("Usage: /copy [all]");
                     }
                 } else if trimmed == "/select" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     return Ok(Some(KeyAction::ToggleMouseCapture));
                 } else if trimmed == "/compact" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.auto_scroll = true;
                     cmd_tx.send(UserCommand::Compact).await?;
                 } else if trimmed == "/sessions" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     if let Some(store) = session_store {
                         match store.list_sessions() {
                             Ok(sessions) => app.open_sessions_modal(sessions),
@@ -467,8 +449,7 @@ async fn handle_key_event(
                         app.push_system_message("Session persistence is not enabled.");
                     }
                 } else if trimmed == "/rewind" || trimmed.starts_with("/rewind ") {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.auto_scroll = true;
                     let arg = trimmed.strip_prefix("/rewind").unwrap_or("").trim();
                     let steps_back = if arg.is_empty() {
@@ -485,14 +466,12 @@ async fn handle_key_event(
                         }
                     }
                 } else if trimmed == "/replay" {
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.auto_scroll = true;
                     cmd_tx.send(UserCommand::Replay).await?;
                 } else if trimmed.starts_with('/') {
                     let cmd = trimmed.split_whitespace().next().unwrap_or(&trimmed);
-                    app.input.clear();
-                    app.on_input_changed();
+                    app.clear_input();
                     app.auto_scroll = true;
                     app.push_system_message(format!(
                         "Unknown command '{cmd}'. Type /help for available commands."
@@ -514,17 +493,30 @@ async fn handle_key_event(
                 }
             }
         }
-        (KeyCode::Backspace, _) => {
-            app.input.pop();
-            app.on_input_changed();
+        (KeyCode::Left, m) if m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::CONTROL) => {
+            app.input_move_word_left();
         }
+        (KeyCode::Right, m)
+            if m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::CONTROL) =>
+        {
+            app.input_move_word_right();
+        }
+        (KeyCode::Left, _) => app.input_move_left(),
+        (KeyCode::Right, _) => app.input_move_right(),
+        (KeyCode::Delete, _) => app.input_delete(),
+        (KeyCode::Char('a'), m) if m.contains(KeyModifiers::CONTROL) => app.input_move_home(),
+        (KeyCode::Char('e'), m) if m.contains(KeyModifiers::CONTROL) => app.input_move_end(),
+        (KeyCode::Char('w'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.input_delete_word_back();
+        }
+        (KeyCode::Char('k'), m) if m.contains(KeyModifiers::CONTROL) => app.input_delete_to_end(),
+        (KeyCode::Backspace, _) => app.input_backspace(),
         (KeyCode::Up, _) if slash_open => app.slash_select_prev(),
         (KeyCode::Down, _) if slash_open => app.slash_select_next(),
         (KeyCode::Up, _) => app.history_prev(),
         (KeyCode::Down, _) => app.history_next(),
         (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
-            app.input.push(c);
-            app.on_input_changed();
+            app.input_insert_char(c);
         }
         _ => {}
     }

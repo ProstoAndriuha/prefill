@@ -135,6 +135,7 @@ pub async fn run_headless_prompt(
             AgentEvent::TurnStarted
             | AgentEvent::StateChanged(_)
             | AgentEvent::ReasoningDelta(_)
+            | AgentEvent::ToolOutputDelta { .. }
             | AgentEvent::ProviderChanged { .. }
             | AgentEvent::ContextUsage { .. }
             | AgentEvent::Compacted { .. }
