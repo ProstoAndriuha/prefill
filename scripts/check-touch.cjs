@@ -84,6 +84,17 @@ const sizes = [[390,844], [844,390], [768,1024], [1024,768], [820,1180], [1180,8
         await ready.getByText("Review schedule").waitFor();
         await resize(844, 390);
         await ready.getByText("Review schedule").tap();
+        for (const name of ["Read brief", "Review copy", "Choose image"]) {
+          await page.fill("#new-sub", name);
+          await page.keyboard.press("Enter");
+        }
+        await button("Move subtask up: Choose image");
+        const subs = page.locator('input[aria-label="Subtask"]');
+        await page.locator('[aria-label="Move subtask up: Choose image"]:focus').waitFor();
+        assert.equal(await subs.nth(1).inputValue(), "Choose image");
+        await page.keyboard.press("Alt+ArrowUp");
+        await page.locator('[aria-label="Move subtask down: Choose image"]:focus').waitFor();
+        assert.equal(await subs.first().inputValue(), "Choose image");
         await button("Focus");
         await page.waitForSelector(".focus-overlay");
         await button("Exit focus mode (Esc)");

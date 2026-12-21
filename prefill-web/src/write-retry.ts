@@ -121,7 +121,9 @@ export class WriteRetryCoordinator {
     const delay = Math.max(0, this.blockedUntil - this.clock.now());
     this.timer = this.clock.setTimeout(() => {
       this.timer = null;
-      void this.drain();
+      // Another response may have extended the cooldown while this timer was armed.
+      if (this.isCoolingDown()) this.armTimer();
+      else void this.drain();
     }, delay);
   }
 

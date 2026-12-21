@@ -511,7 +511,7 @@ function PrintSound({ url, rec }: { url: string | null; rec: FileRec }) {
   const bars = Array.from({ length: 28 }, (_, i) => 4 + ((i * 37) % 11) + ((i * 7) % 5));
   const done = time.of ? time.at / time.of : 0;
   return (
-    <div className="flex h-[126px] w-[220px] flex-col justify-between bg-[#f7f6f2] p-3 text-[#0b0b0b]">
+    <div className="flex h-[126px] w-[220px] max-w-full flex-col justify-between bg-[#f7f6f2] p-3 text-[#0b0b0b]">
       <span className="truncate font-mono text-[11px]">{rec.name}</span>
       <div className="flex h-8 items-end gap-[3px]" aria-hidden>
         {bars.map((h, i) => (
@@ -548,7 +548,7 @@ function PrintSound({ url, rec }: { url: string | null; rec: FileRec }) {
 function PrintFile({ url, rec }: { url: string | null; rec: FileRec }) {
   const ext = (rec.name.match(/\.(\w{1,5})$/)?.[1] ?? "file").toUpperCase();
   return (
-    <div className="flex h-[126px] w-[220px] flex-col justify-between bg-[#f7f6f2] p-3 text-[#0b0b0b]">
+    <div className="flex h-[126px] w-[220px] max-w-full flex-col justify-between bg-[#f7f6f2] p-3 text-[#0b0b0b]">
       <div className="flex items-start gap-3">
         <span className="flex h-12 w-10 shrink-0 items-end justify-center border border-[#0b0b0b] bg-white pb-1 font-mono text-[9px] [clip-path:polygon(0_0,72%_0,100%_22%,100%_100%,0_100%)]">
           {ext}

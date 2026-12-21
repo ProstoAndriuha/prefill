@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// More than anyone needs; keeps one account from filling the table.
-const MAX_REMINDERS: i64 = 5000;
+pub(super) const MAX_REMINDERS: i64 = 5000;
 const MAX_DEVICES: i64 = 20;
 /// A reminder this late (the server was down) is skipped rather than sent.
 const TOO_LATE: chrono::Duration = chrono::Duration::hours(12);

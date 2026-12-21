@@ -132,6 +132,7 @@ export function useNotes(onUsage: (bytes: number) => void) {
     return () => {
       stopped = true;
       stopSync();
+      retry.current?.clear();
       timers.current.forEach(clearTimeout);
     };
   }, [pull]);
@@ -157,7 +158,7 @@ export function useNotes(onUsage: (bytes: number) => void) {
     async (id: string) => {
       const mine = dirty.current.get(id);
       const entry = entries.current.get(id);
-      if (!mine || !entry) return;
+      if (!mine || !entry || retry.current?.enqueueIfCoolingDown(id)) return;
       setState({ save: { kind: "saving" } });
       try {
         const res = await api.putRecord(id, entry.version, await vault.sealRecord(id, mine), ["file","image"].includes(mine.type) ? "file" : ("trash" in mine && mine.trash || "trashed" in mine && mine.trashed) ? "trash" : "record");

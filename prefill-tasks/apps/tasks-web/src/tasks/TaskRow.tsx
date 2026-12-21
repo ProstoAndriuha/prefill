@@ -60,7 +60,7 @@ export const TaskRow = memo(function TaskRow({ task, ctx }: { task: Entry<Task>;
       </span>
       <button
         type="button"
-        className="min-w-0 flex-1 cursor-pointer bg-transparent py-2 text-left text-[14.5px] leading-[1.35] md:py-0 max-md:text-[15px]"
+        className="min-w-0 flex-1 cursor-pointer [overflow-wrap:anywhere] bg-transparent py-2 text-left text-[14.5px] leading-[1.35] md:py-0 max-md:text-[15px]"
         onClick={() => ctx.onOpen(task.id)}
       >
         <span className={justDone ? "strike" : done ? "struck" : ""}>{t.title || "Untitled"}</span>

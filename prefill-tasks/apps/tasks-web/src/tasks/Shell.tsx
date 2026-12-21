@@ -634,7 +634,7 @@ export function TasksApp({
       </button>
     </div>
   ) : reminderError && (
-    <div role="alert" className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4 border border-ink bg-ink px-4 py-2.5 text-[14px] text-paper shadow-[3px_3px_0_var(--color-hair)] max-md:bottom-24">
+    <div role="alert" className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4 border border-ink bg-ink px-4 py-2.5 text-[14px] text-paper shadow-[3px_3px_0_var(--color-hair)] max-md:bottom-24 max-md:w-[min(92%,440px)]">
       <span>{reminderError}</span>
       <button type="button" onClick={() => setReminderError(null)} className="font-mono text-[13px] underline underline-offset-4">
         Dismiss
@@ -835,7 +835,7 @@ export function TasksApp({
   return (
     <div className="app-rail-offset flex h-dvh bg-paper">
       {rail}
-      {!collapsed && <div className="w-[232px] flex-none lg:w-[264px]">{sidebar}</div>}
+      {!collapsed && <div className={`w-[232px] flex-none lg:w-[264px] ${detail ? "max-[1200px]:hidden" : ""}`}>{sidebar}</div>}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-[52px] flex-none flex-wrap items-center gap-3 border-b border-hair px-7 py-2 max-lg:px-5">
           {collapsed && (

@@ -518,3 +518,24 @@ async fn cleanup_rejects_stale_items_and_removes_only_the_selected_record() {
     }
     assert_eq!(h.stored().await, 100);
 }
+
+#[tokio::test]
+async fn sent_reminders_free_quota_but_pending_reminders_still_count() {
+    let Some(h) = Harness::new(10_000, 0).await else { return };
+    let id = Uuid::new_v4();
+    assert_eq!(h.put(id, 0, 100).await.0, StatusCode::OK);
+    sqlx::query("INSERT INTO reminders (user_id, record_id, fire_at) SELECT $1, gen_random_uuid(), now() FROM generate_series(1, $2::bigint)")
+        .bind(h.user)
+        .bind(crate::reminders::MAX_REMINDERS)
+        .execute(&h.state.db)
+        .await
+        .unwrap();
+    let at = chrono::Utc::now().timestamp_millis() + 3_600_000;
+    assert_eq!(remind(&h, id, Some(at)).await, StatusCode::UNPROCESSABLE_ENTITY);
+    sqlx::query("UPDATE reminders SET sent_at = now() WHERE record_id = (SELECT record_id FROM reminders LIMIT 1)")
+        .execute(&h.state.db)
+        .await
+        .unwrap();
+    assert_eq!(remind(&h, id, Some(at)).await, StatusCode::OK);
+    assert_eq!(remind(&h, id, Some(at + 1000)).await, StatusCode::OK);
+}

@@ -100,3 +100,22 @@ test("multi-page import respects Retry-After, coordinates one timer, keeps newes
     p3: "v1",
   });
 });
+
+test("a later 429 extends the cooldown without stranding queued records", async () => {
+  const clk = fakeClock();
+  const writes: string[] = [];
+  const coord = new WriteRetryCoordinator({
+    clock: clk.clock,
+    writeOne: async (id) => { writes.push(id); },
+  });
+  coord.deferAfterRateLimit("first", 1000);
+  clk.advance(500);
+  coord.deferAfterRateLimit("second", 2000);
+  clk.advance(1000);
+  assert.deepEqual(writes, []);
+  assert.equal(clk.scheduledCount, 1);
+  clk.advance(1000);
+  await Promise.resolve();
+  assert.deepEqual(writes, ["first", "second"]);
+  assert.equal(clk.scheduledCount, 0);
+});

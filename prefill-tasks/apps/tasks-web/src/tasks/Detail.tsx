@@ -197,9 +197,10 @@ export function Detail({
     setSubs(next);
     const to = next.findIndex((x) => x.id === id);
     const hitEdge = (delta === -1 && to === 0) || (delta === 1 && to === next.length - 1);
-    const key = `${id}:${delta === -1 ? "up" : "down"}`;
+    // At the boundary keep focus on the enabled arrow without raising the phone keyboard.
+    const key = `${id}:${(delta === -1) !== hitEdge ? "up" : "down"}`;
     requestAnimationFrame(() => {
-      if (focusTarget === "button" && !hitEdge) {
+      if (focusTarget === "button") {
         moveSubBtnRefs.current.get(key)?.focus();
       } else {
         subRefs.current.get(id)?.focus();
@@ -540,7 +541,11 @@ export function Detail({
                 className={`h-8 min-w-0 flex-1 bg-transparent text-[14px] outline-none max-md:h-11 max-md:text-[15px] ${s.done ? "text-muted line-through" : ""}`}
               />
               {subs.length > 1 && (
-                <div className="flex items-center">
+                <div className="flex items-center" onKeyDown={(e) => {
+                  if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+                  e.preventDefault();
+                  reorderSub(s.id, e.key === "ArrowUp" ? -1 : 1, "button");
+                }}>
                   <button
                     ref={(el) => void (el ? moveSubBtnRefs.current.set(`${s.id}:up`, el) : moveSubBtnRefs.current.delete(`${s.id}:up`))}
                     type="button"
@@ -548,9 +553,9 @@ export function Detail({
                     aria-label={`Move subtask up: ${s.title}`}
                     title="Move up (Alt+Up)"
                     onClick={() => reorderSub(s.id, -1, "button")}
-                    className="grid size-7 place-items-center text-muted hover:text-ink disabled:opacity-30 disabled:hover:text-muted max-md:size-9"
+                    className="grid size-7 place-items-center text-muted hover:text-ink disabled:opacity-30 disabled:hover:text-muted max-md:size-10"
                   >
-                    <Up size={8} />
+                    <Up size={12} />
                   </button>
                   <button
                     ref={(el) => void (el ? moveSubBtnRefs.current.set(`${s.id}:down`, el) : moveSubBtnRefs.current.delete(`${s.id}:down`))}
@@ -559,9 +564,9 @@ export function Detail({
                     aria-label={`Move subtask down: ${s.title}`}
                     title="Move down (Alt+Down)"
                     onClick={() => reorderSub(s.id, 1, "button")}
-                    className="grid size-7 place-items-center text-muted hover:text-ink disabled:opacity-30 disabled:hover:text-muted max-md:size-9"
+                    className="grid size-7 place-items-center text-muted hover:text-ink disabled:opacity-30 disabled:hover:text-muted max-md:size-10"
                   >
-                    <Down size={8} />
+                    <Down size={12} />
                   </button>
                 </div>
               )}

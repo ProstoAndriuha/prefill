@@ -63,11 +63,6 @@ pub const fn ApiError(status: StatusCode, code: &'static str) -> ApiError {
 }
 
 impl ApiError {
-    pub const RATE_LIMITED: Self = Self {
-        status: StatusCode::TOO_MANY_REQUESTS,
-        code: "rate_limited",
-        retry_after_secs: None,
-    };
     pub const SERVER: Self = Self {
         status: StatusCode::INTERNAL_SERVER_ERROR,
         code: "server_error",
@@ -75,7 +70,7 @@ impl ApiError {
     };
 
     pub fn rate_limited(wait: Duration) -> Self {
-        let secs = wait.as_secs().max(1);
+        let secs = wait.as_secs().saturating_add(u64::from(wait.subsec_nanos() > 0)).max(1);
         Self {
             status: StatusCode::TOO_MANY_REQUESTS,
             code: "rate_limited",
@@ -197,7 +192,7 @@ mod tests {
 
     #[test]
     fn rate_limited_response_sets_retry_after_header() {
-        let res = ApiError::rate_limited(Duration::from_secs(42)).into_response();
+        let res = ApiError::rate_limited(Duration::from_millis(41_100)).into_response();
         assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(res.headers().get(header::RETRY_AFTER).unwrap(), "42");
     }
