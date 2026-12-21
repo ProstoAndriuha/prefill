@@ -33,6 +33,8 @@ const SELECTION_BG: Color = Color::Indexed(25);
 const COPY_TOAST_DURATION: Duration = Duration::from_millis(2500);
 const MAX_EXPANDED_TOOL_LINES: usize = 40;
 const MAX_LIVE_THINKING_LINES: usize = 4;
+const PROGRESS_TRACK_WIDTH: usize = 18;
+const PROGRESS_BAR_WIDTH: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextSelection {
@@ -297,7 +299,7 @@ impl App {
     }
 
     pub fn advance_spinner(&mut self) {
-        self.spinner_tick = (self.spinner_tick + 1) % SPINNER_FRAMES.len();
+        self.spinner_tick = self.spinner_tick.wrapping_add(1);
     }
 
     pub fn spinner_frame(&self) -> &'static str {
@@ -1522,11 +1524,14 @@ impl App {
             wrap_input_lines(&self.input, input_text_width);
         let input_height = (input_rows.len() as u16).clamp(1, 4) + 2;
 
+        let progress_height = u16::from(self.is_streaming);
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
                 Constraint::Length(1),
                 Constraint::Min(1),
+                Constraint::Length(progress_height),
                 Constraint::Length(input_height),
                 Constraint::Length(1),
             ])
@@ -1534,11 +1539,15 @@ impl App {
 
         let header_area = chunks[0];
         let transcript_area = chunks[1];
-        let input_area = chunks[2];
-        let footer_area = chunks[3];
+        let progress_area = chunks[2];
+        let input_area = chunks[3];
+        let footer_area = chunks[4];
 
         self.draw_header(frame, header_area);
         self.draw_transcript(frame, transcript_area);
+        if self.is_streaming {
+            self.draw_progress_bar(frame, progress_area);
+        }
         self.draw_input(frame, input_area, &input_rows);
         self.draw_footer(frame, footer_area);
 
@@ -2026,6 +2035,101 @@ impl App {
 
         let welcome = Paragraph::new(lines).alignment(Alignment::Center);
         frame.render_widget(welcome, card_area);
+    }
+
+    fn draw_progress_bar(&self, frame: &mut Frame, area: Rect) {
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+
+        let max_offset = PROGRESS_TRACK_WIDTH - PROGRESS_BAR_WIDTH;
+        let period = max_offset * 2;
+        let phase = self.spinner_tick % period;
+        let bar_start = if phase <= max_offset {
+            phase
+        } else {
+            period - phase
+        };
+        let bar_end = bar_start + PROGRESS_BAR_WIDTH;
+
+        let track_style = Style::default().fg(DIVIDER_FG);
+        let bar_style = Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD);
+
+        let awaiting_approval =
+            self.pending_approval.is_some() || self.agent_state == AgentState::AwaitingApproval;
+        let (phase_label, phase_style) = if awaiting_approval {
+            (
+                "Awaiting approval…".to_string(),
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else if self.agent_state == AgentState::ExecutingTools {
+            let active_tool = self
+                .messages
+                .iter()
+                .rev()
+                .find_map(|m| m.tool.as_ref().filter(|card| card.output.is_none()))
+                .map(|card| card.name.as_str());
+            let label = match active_tool {
+                Some(name) => format!("Running {name}…"),
+                None => "Running tools…".to_string(),
+            };
+            (label, Style::default().fg(Color::Cyan))
+        } else if matches!(
+            self.messages.last(),
+            Some(m) if m.role == Role::Assistant && !m.content.is_empty()
+        ) {
+            ("Streaming…".to_string(), Style::default().fg(Color::White))
+        } else {
+            ("Thinking…".to_string(), Style::default().fg(Color::Cyan))
+        };
+
+        let elapsed_text = if awaiting_approval {
+            None
+        } else {
+            self.turn_started_at
+                .map(|started| format_elapsed_ms(started.elapsed().as_millis() as u64))
+        };
+
+        let right_text = "Esc / ^C cancel ";
+        let dim = Style::default().fg(MUTED_FG);
+
+        let mut spans = vec![
+            Span::raw("  "),
+            Span::styled("─".repeat(bar_start), track_style),
+            Span::styled("━".repeat(PROGRESS_BAR_WIDTH), bar_style),
+            Span::styled("─".repeat(PROGRESS_TRACK_WIDTH - bar_end), track_style),
+        ];
+        let bar_w: usize = spans.iter().map(Span::width).sum();
+
+        let label_w = Span::raw(phase_label.as_str()).width();
+        let elapsed_w = elapsed_text
+            .as_deref()
+            .map(|e| 1 + Span::raw(e).width())
+            .unwrap_or(0);
+        let right_w = Span::raw(right_text).width();
+        let area_w = area.width as usize;
+
+        if area_w >= bar_w + 2 + label_w + elapsed_w {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(phase_label, phase_style));
+            if let Some(elapsed) = elapsed_text {
+                spans.push(Span::styled(format!(" {elapsed}"), dim));
+            }
+            let used = bar_w + 2 + label_w + elapsed_w;
+            if area_w >= used + 2 + right_w {
+                spans.push(Span::raw(" ".repeat(area_w - used - right_w)));
+                spans.push(Span::styled(right_text, dim));
+            }
+        } else if area_w > bar_w + 2 {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(phase_label, phase_style));
+        }
+
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
     }
 
     fn draw_input(&self, frame: &mut Frame, area: Rect, input_rows: &[String]) {
@@ -3003,12 +3107,10 @@ fn line_visual_height(line: &Line<'_>, width: usize) -> usize {
     if width == 0 {
         return 1;
     }
-    let w = line.width();
-    if w == 0 {
-        1
-    } else {
-        w.div_ceil(width)
-    }
+    Paragraph::new(line.clone())
+        .wrap(Wrap { trim: false })
+        .line_count(width.min(u16::MAX as usize) as u16)
+        .max(1)
 }
 
 fn format_approval_arguments(tool_name: &str, arguments: &str) -> Vec<String> {
@@ -3939,7 +4041,7 @@ mod tests {
             app.advance_spinner();
         }
         assert_eq!(app.spinner_frame(), first);
-        assert_eq!(app.spinner_tick, 0);
+        assert_eq!(app.spinner_tick, SPINNER_FRAMES.len());
     }
 
     #[test]
@@ -4317,5 +4419,140 @@ mod tests {
         app.open_provider_modal();
         assert!(!app.toggle_message_at_row(thinking_row));
         assert!(!app.messages[0].thinking.as_ref().unwrap().collapsed);
+    }
+
+    #[test]
+    fn clickable_row_matches_rendered_row_after_word_wrapped_prose() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut app = App::new("deepseek/deepseek-r1".into(), false);
+        // Deliberately craft long words so word-wrapping wraps earlier than ceil(len / width),
+        // exposing any mismatch between line_visual_height and Paragraph::wrap.
+        app.messages.push(ChatMessage::new(
+            Role::User,
+            "supercalifragilisticexpialidocious internationalization representation \
+             counterrevolutionaries electroencephalographically incomprehensible \
+             unquestionably extraordinary transformation",
+        ));
+        app.messages.push(ChatMessage {
+            role: Role::Thinking,
+            content: String::new(),
+            tool: None,
+            thinking: Some(ThinkingBlock {
+                content: "Step A: inspect wrapping\nStep B: verify exact click hit".into(),
+                elapsed_ms: Some(2400),
+                started_at: None,
+                collapsed: true,
+            }),
+        });
+
+        // Narrow enough to force multiple word wraps in the user message above the thought block.
+        let width: u16 = 44;
+        let height: u16 = 24;
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+
+        let buf = terminal.backend().buffer();
+        let actual_row = (0..height)
+            .find(|&y| {
+                let line: String = (0..width)
+                    .map(|x| buf.cell((x, y)).unwrap().symbol())
+                    .collect();
+                line.contains("▸ Thought")
+            })
+            .expect("expected collapsed '▸ Thought' row in buffer");
+
+        let rows = app.clickable_rows.borrow().clone();
+        assert_eq!(rows, vec![(actual_row, 1)]);
+
+        assert!(app.toggle_message_at_row(actual_row));
+        assert!(!app.messages[1].thinking.as_ref().unwrap().collapsed);
+        assert!(app.auto_scroll);
+    }
+
+    #[test]
+    fn progress_bar_renders_cleanly_across_ticks_and_narrow_widths() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+
+        // Idle: no progress bar row is drawn.
+        let mut term = Terminal::new(TestBackend::new(80, 16)).unwrap();
+        term.draw(|frame| app.draw(frame)).unwrap();
+        let idle_buf = term.backend().buffer();
+        for y in 0..16 {
+            let line: String = (0..80)
+                .map(|x| idle_buf.cell((x, y)).unwrap().symbol())
+                .collect();
+            assert!(!line.contains("Esc / ^C cancel"));
+        }
+
+        // Streaming: animated bar moves across ticks and shows phase + elapsed + cancel hint.
+        app.on_agent_event(AgentEvent::TurnStarted);
+        app.turn_started_at = Some(Instant::now() - Duration::from_millis(2400));
+
+        let mut bar_positions = Vec::new();
+        for tick in [0usize, 7, 14, 21, 28] {
+            app.spinner_tick = tick;
+            let mut t = Terminal::new(TestBackend::new(80, 16)).unwrap();
+            t.draw(|frame| app.draw(frame)).unwrap();
+            let buf = t.backend().buffer();
+            let line: String = (0..80)
+                .map(|x| buf.cell((x, 11)).unwrap().symbol())
+                .collect();
+            assert!(line.contains("━"), "missing active bar segment at tick {tick}: {line:?}");
+            assert!(line.contains("Thinking…"), "missing phase label at tick {tick}: {line:?}");
+            assert!(line.contains("Esc / ^C cancel"), "missing cancel hint at tick {tick}: {line:?}");
+            bar_positions.push(line.find('━').unwrap());
+        }
+        assert_eq!(bar_positions[0], bar_positions[4]);
+        assert!(bar_positions[2] > bar_positions[0]);
+        assert_eq!(bar_positions[1], bar_positions[3]);
+
+        // ExecutingTools shows active tool name; AwaitingApproval hides elapsed.
+        app.on_agent_event(AgentEvent::ToolCallStarted {
+            id: "c1".into(),
+            name: "read_file".into(),
+            arguments: "{}".into(),
+        });
+        app.on_agent_event(AgentEvent::StateChanged(AgentState::ExecutingTools));
+        let mut t = Terminal::new(TestBackend::new(80, 16)).unwrap();
+        t.draw(|frame| app.draw(frame)).unwrap();
+        let tool_line: String = (0..80)
+            .map(|x| t.backend().buffer().cell((x, 11)).unwrap().symbol())
+            .collect();
+        assert!(tool_line.contains("Running read_file…"));
+
+        app.on_agent_event(AgentEvent::ApprovalRequested {
+            id: "c1".into(),
+            tool_name: "read_file".into(),
+            arguments: "{}".into(),
+            risk: RiskLevel::ReadOnly,
+        });
+        let mut t = Terminal::new(TestBackend::new(80, 16)).unwrap();
+        t.draw(|frame| app.draw(frame)).unwrap();
+        let bar_area = Rect::new(0, 0, 80, 1);
+        let mut direct_term = Terminal::new(TestBackend::new(80, 1)).unwrap();
+        direct_term
+            .draw(|frame| app.draw_progress_bar(frame, bar_area))
+            .unwrap();
+        let approval_line: String = (0..80)
+            .map(|x| direct_term.backend().buffer().cell((x, 0)).unwrap().symbol())
+            .collect();
+        assert!(approval_line.contains("Awaiting approval…"));
+
+        // Narrow terminals never panic for any tick value.
+        for width in [0u16, 1, 5, 18, 20, 28, 40] {
+            for tick in [0usize, 5, 14, 27] {
+                app.spinner_tick = tick;
+                let mut narrow = Terminal::new(TestBackend::new(width.max(1), 1)).unwrap();
+                narrow
+                    .draw(|frame| app.draw_progress_bar(frame, Rect::new(0, 0, width, 1)))
+                    .unwrap();
+            }
+        }
     }
 }
