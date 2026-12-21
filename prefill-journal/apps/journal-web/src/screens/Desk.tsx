@@ -388,7 +388,7 @@ export function Desk({
   );
 }
 
-const SAVE_LABEL = { saved: "Saved, encrypted", saving: "Saving…", offline: "Offline, will retry", error: "Not saved" } as const;
+const SAVE_LABEL = { saved: "Saved, encrypted", saving: "Saving…", waiting: "Rate-limited, waiting to save…", offline: "Offline, will retry", error: "Not saved" } as const;
 
 function StatusBar({
   me,
@@ -410,12 +410,17 @@ function StatusBar({
   onLogout: () => void;
 }) {
   const { plan } = me;
-  const saveText = save.kind === "error" ? save.message : SAVE_LABEL[save.kind];
+  const saveText =
+    save.kind === "error"
+      ? save.message
+      : save.kind === "waiting"
+        ? `Waiting to save ${save.pending} ${save.pending === 1 ? "item" : "items"}…`
+        : SAVE_LABEL[save.kind];
   return (
     <footer data-editor={words !== null} data-save={save.kind} data-recovery={me.user.recovery_key_set} className="flex h-[calc(2rem+env(safe-area-inset-bottom))] shrink-0 items-stretch overflow-hidden border-t border-hair bg-side pb-[env(safe-area-inset-bottom)] font-mono text-[12px] whitespace-nowrap">
       <span role="status" aria-live="polite" title={saveText} className="flex w-10 shrink-0 items-center justify-center bg-ink text-paper">
         <span key={save.kind} className="save-icon-pop flex items-center justify-center">
-          {save.kind === "saving" ? <Dither className="size-4 [--px:2px]" /> : <Icon name={save.kind === "saved" ? "check" : "alert"} />}
+          {save.kind === "saving" || save.kind === "waiting" ? <Dither className="size-4 [--px:2px]" /> : <Icon name={save.kind === "saved" ? "check" : "alert"} />}
         </span>
       </span>
       <span className={`flex min-w-0 items-center truncate px-2.5 ${save.kind === "saved" ? "text-muted max-sm:hidden" : ""}`}>{saveText}</span>

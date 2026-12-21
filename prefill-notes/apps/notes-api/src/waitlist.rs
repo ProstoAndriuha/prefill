@@ -46,8 +46,8 @@ pub async fn signup(
     Json(req): Json<SignupRequest>,
 ) -> Result<Json<Done>, ApiError> {
     let ip = client_ip(&headers, peer, state.trust_proxy).to_string();
-    if !state.limits.waitlist.allow(&ip) {
-        return Err(ApiError::RATE_LIMITED);
+    if let Err(wait) = state.limits.waitlist.check(&ip) {
+        return Err(ApiError::rate_limited(wait));
     }
     // Pretend success for bots so they don't adapt.
     if req.website.as_deref().is_some_and(|w| !w.trim().is_empty()) {

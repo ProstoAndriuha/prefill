@@ -8,7 +8,7 @@ use std::{
 };
 
 use axum::{
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -17,12 +17,18 @@ use serde::Serialize;
 
 /// Every error the API returns: a status and a stable machine-readable code.
 #[derive(Debug)]
-pub struct ApiError(pub StatusCode, pub &'static str);
+pub struct ApiError {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub retry_after_secs: Option<u64>,
+}
 
 #[derive(Serialize)]
 struct ErrorBody {
     ok: bool,
     error: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after_secs: Option<u64>,
 }
 
 /// `{"ok": true}` for calls that return nothing else.
@@ -33,13 +39,49 @@ pub struct Done {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(ErrorBody { ok: false, error: self.1 })).into_response()
+        let mut res = (
+            self.status,
+            Json(ErrorBody {
+                ok: false,
+                error: self.code,
+                retry_after_secs: self.retry_after_secs,
+            }),
+        )
+            .into_response();
+        if let Some(secs) = self.retry_after_secs {
+            if let Ok(val) = HeaderValue::from_str(&secs.to_string()) {
+                res.headers_mut().insert(header::RETRY_AFTER, val);
+            }
+        }
+        res
     }
 }
 
+#[allow(non_snake_case)]
+pub const fn ApiError(status: StatusCode, code: &'static str) -> ApiError {
+    ApiError { status, code, retry_after_secs: None }
+}
+
 impl ApiError {
-    pub const RATE_LIMITED: Self = Self(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
-    pub const SERVER: Self = Self(StatusCode::INTERNAL_SERVER_ERROR, "server_error");
+    pub const RATE_LIMITED: Self = Self {
+        status: StatusCode::TOO_MANY_REQUESTS,
+        code: "rate_limited",
+        retry_after_secs: None,
+    };
+    pub const SERVER: Self = Self {
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        code: "server_error",
+        retry_after_secs: None,
+    };
+
+    pub fn rate_limited(wait: Duration) -> Self {
+        let secs = wait.as_secs().max(1);
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "rate_limited",
+            retry_after_secs: Some(secs),
+        }
+    }
 }
 
 /// Fixed-window, in-memory limiter. Keys (IPs, emails) never touch the database.
@@ -55,17 +97,29 @@ impl RateLimiter {
     }
 
     pub fn allow(&self, key: &str) -> bool {
-        let now = Instant::now();
+        self.check(key).is_ok()
+    }
+
+    pub fn check(&self, key: &str) -> Result<(), Duration> {
+        self.check_at(key, Instant::now())
+    }
+
+    pub fn check_at(&self, key: &str, now: Instant) -> Result<(), Duration> {
         let mut hits = self.hits.lock().unwrap();
         if hits.len() > 10_000 {
-            hits.retain(|_, (start, _)| now.duration_since(*start) < self.window);
+            hits.retain(|_, (start, _)| now.saturating_duration_since(*start) < self.window);
         }
         let entry = hits.entry(key.to_owned()).or_insert((now, 0));
-        if now.duration_since(entry.0) >= self.window {
+        if now.saturating_duration_since(entry.0) >= self.window {
             *entry = (now, 0);
         }
+        if entry.1 >= self.limit {
+            let elapsed = now.saturating_duration_since(entry.0);
+            let remaining = self.window.saturating_sub(elapsed).max(Duration::from_secs(1));
+            return Err(remaining);
+        }
         entry.1 += 1;
-        entry.1 <= self.limit
+        Ok(())
     }
 }
 
@@ -128,6 +182,24 @@ mod tests {
         }
         assert!(!limiter.allow("a"));
         assert!(limiter.allow("b"));
+    }
+
+    #[test]
+    fn rate_limit_reports_remaining_wait_and_resets_after_window() {
+        let limiter = RateLimiter::new(2, Duration::from_secs(60));
+        let t0 = Instant::now();
+        assert!(limiter.check_at("u1", t0).is_ok());
+        assert!(limiter.check_at("u1", t0 + Duration::from_secs(5)).is_ok());
+        let wait = limiter.check_at("u1", t0 + Duration::from_secs(15)).unwrap_err();
+        assert_eq!(wait, Duration::from_secs(45));
+        assert!(limiter.check_at("u1", t0 + Duration::from_secs(60)).is_ok());
+    }
+
+    #[test]
+    fn rate_limited_response_sets_retry_after_header() {
+        let res = ApiError::rate_limited(Duration::from_secs(42)).into_response();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(res.headers().get(header::RETRY_AFTER).unwrap(), "42");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { watchVisibleSync } from "../../../../../prefill-web/src/visible-sync";
+import { isRateLimitError, WriteRetryCoordinator } from "../../../../../prefill-web/src/write-retry";
 import {reference} from "../DrivePicker";
 import { matchesSave } from "./copies";
 import {destinationError} from "./entries";
@@ -28,8 +29,13 @@ import {
 } from "./types";
 
 export type Status = "loading" | "ready" | "error";
-/** `error` carries a message; `offline` means the write is waiting to retry. */
-export type SaveState = { kind: "saved" } | { kind: "saving" } | { kind: "offline" } | { kind: "error"; message: string };
+/** `error` carries a message; `offline` / `waiting` mean writes are queued to retry. */
+export type SaveState =
+  | { kind: "saved" }
+  | { kind: "saving" }
+  | { kind: "waiting"; pending: number; retryAt: number }
+  | { kind: "offline" }
+  | { kind: "error"; message: string };
 
 const SAVE_DELAY_MS = 600;
 const RETRY_MS = 5000;
@@ -89,6 +95,20 @@ export function useJournals() {
   const dirty = useRef(new Map<string, Content>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const chains = useRef(new Map<string, Promise<void>>());
+  const retry = useRef<WriteRetryCoordinator | null>(null);
+  if (!retry.current) {
+    retry.current = new WriteRetryCoordinator({
+      writeOne: (id) => {
+        const next = (chains.current.get(id) ?? Promise.resolve()).then(() => writeOnceRef.current(id));
+        chains.current.set(id, next);
+        return next;
+      },
+      onWaitingChange: (pending, retryAt) => {
+        if (pending > 0) setState({ save: { kind: "waiting", pending, retryAt } });
+      },
+    });
+  }
+  const writeOnceRef = useRef<(id: string) => Promise<void>>(async () => {});
   const cursor = useRef(0);
   const reportedOpen = useRef(false);
   const developing = useRef(new Map<string, Developing>());
@@ -202,9 +222,17 @@ export function useJournals() {
         pendingRemote.current.delete(id);
       }
       // Changed again while this was in flight? Keep it dirty and save again.
-      if (dirty.current.get(id) === mine) dirty.current.delete(id);
-      else schedule(id);
-      setState({ save: dirty.current.size ? { kind: "saving" } : { kind: "saved" } });
+      if (dirty.current.get(id) === mine) {
+        dirty.current.delete(id);
+        retry.current?.drop(id);
+      } else {
+        schedule(id);
+      }
+      if (retry.current?.isCoolingDown() && retry.current.pendingCount > 0) {
+        setState({ save: { kind: "waiting", pending: retry.current.pendingCount, retryAt: retry.current.retryAt } });
+      } else {
+        setState({ save: dirty.current.size ? { kind: "saving" } : { kind: "saved" } });
+      }
     } catch (e) {
       if (e instanceof ApiError && e.code === "version_conflict") {
         try {
@@ -218,9 +246,15 @@ export function useJournals() {
       } else if (e instanceof ApiError && e.code === "record_deleted") {
         entries.current.delete(id);
         dirty.current.delete(id);
+        retry.current?.drop(id);
         setState({ save: { kind: "saved" } });
+      } else if (e instanceof ApiError && isRateLimitError(e)) {
+        clearTimeout(timers.current.get(id));
+        const { pending, retryAt } = retry.current!.deferAfterRateLimit(id, e.retryAfterMs);
+        setState({ save: { kind: "waiting", pending, retryAt } });
       } else if (e instanceof ApiError && e.status !== 0 && e.status < 500) {
         // Refused for good (out of storage, unverified…): keep the change, say why, don't hammer.
+        retry.current?.drop(id);
         refused.current.set(id, e);
         setState({ save: { kind: "error", message: errorMessage(e) } });
       } else {
@@ -235,9 +269,13 @@ export function useJournals() {
     }
     touch();
   }
+  writeOnceRef.current = writeOnce;
 
   /** Writes to one record are strictly one after another, so versions never race. */
   function flush(id: string): Promise<void> {
+    if (retry.current?.enqueueIfCoolingDown(id)) {
+      return Promise.resolve();
+    }
     const next = (chains.current.get(id) ?? Promise.resolve()).then(() => writeOnce(id));
     chains.current.set(id, next);
     return next;
@@ -245,6 +283,7 @@ export function useJournals() {
 
   function schedule(id: string) {
     clearTimeout(timers.current.get(id));
+    if (retry.current?.enqueueIfCoolingDown(id)) return;
     timers.current.set(id, setTimeout(() => void flush(id), SAVE_DELAY_MS));
   }
 

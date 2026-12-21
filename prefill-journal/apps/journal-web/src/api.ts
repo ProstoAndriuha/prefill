@@ -12,11 +12,14 @@ export type Me = {
 /** Fired when the server says the session is no longer valid. */
 export const SESSION_ENDED = "prefill:session-ended";
 
+import { parseRetryAfterMs } from "../../../../prefill-web/src/write-retry";
+
 /** An error code from the API, e.g. `invalid_credentials`, `email_taken`, `rate_limited`. */
 export class ApiError extends Error {
   constructor(
     readonly code: string,
     readonly status: number,
+    readonly retryAfterMs?: number,
   ) {
     super(code);
   }
@@ -34,7 +37,7 @@ async function call<T>(path: string, body?: unknown, method?: "PUT" | "DELETE"):
   } catch {
     throw new ApiError("network", 0);
   }
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string; retry_after_secs?: number };
   // Reports are tagged with the account's id (never the email) so one person's trouble can be followed.
   const who = (data as { user?: { id?: unknown } }).user?.id;
   if (res.ok && typeof who === "string") reportUser(who);
@@ -43,7 +46,8 @@ async function call<T>(path: string, body?: unknown, method?: "PUT" | "DELETE"):
     if (res.status === 401 && data.error === "unauthorized" && path !== "/api/account/me") dispatchEvent(new Event(SESSION_ENDED));
     // A 5xx is ours to fix. The request id ties this report to the server's log line and its own report.
     if (res.status >= 500) void report("api", new ApiError(data.error ?? "server_error", res.status), { route: `${method ?? (body === undefined ? "GET" : "POST")} ${routeOf(path)}`, request_id: res.headers.get("x-request-id") ?? "", status: String(res.status) });
-    throw new ApiError(data.error ?? "server_error", res.status);
+    const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"), data.retry_after_secs);
+    throw new ApiError(data.error ?? "server_error", res.status, retryAfterMs);
   }
   return data;
 }

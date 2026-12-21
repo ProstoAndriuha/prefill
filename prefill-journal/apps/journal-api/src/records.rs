@@ -89,8 +89,8 @@ pub struct ListResponse {
 /// Writes need a verified account and are rate limited per person.
 pub(crate) fn check_can_write(state: &AppState, me: &Session) -> Result<(), ApiError> {
     me.require_verified()?;
-    if !state.limits.writes.allow(&me.id.to_string()) {
-        return Err(ApiError::RATE_LIMITED);
+    if let Err(wait) = state.limits.writes.check(&me.id.to_string()) {
+        return Err(ApiError::rate_limited(wait));
     }
     Ok(())
 }
@@ -180,8 +180,8 @@ pub async fn delete(
     Query(q): Query<DeleteQuery>,
 ) -> Result<Json<PutResponse>, ApiError> {
     let me = auth::me(&state, &headers).await?;
-    if !state.limits.writes.allow(&me.id.to_string()) {
-        return Err(ApiError::RATE_LIMITED);
+    if let Err(wait) = state.limits.writes.check(&me.id.to_string()) {
+        return Err(ApiError::rate_limited(wait));
     }
     let mut tx = state.db.begin().await.map_err(auth::db_error)?;
     members::lock(&mut tx, me.id).await?;
