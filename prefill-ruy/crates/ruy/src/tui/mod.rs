@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::ai::{gateway, LlmProvider, MockProvider, VercelGatewayProvider};
 use crate::config;
-use crate::core::{spawn_agent, AgentBudget, ToolExecutor, UserCommand};
+use crate::core::{spawn_agent, AgentBudget, PermissionDecision, RiskLevel, ToolExecutor, UserCommand};
 use crate::tui::app::App;
 use crate::tui::terminal::TerminalGuard;
 
@@ -95,6 +95,10 @@ async fn handle_key_event(
     // Ignore key-release events so terminals that emit them don't double-type.
     if key.kind != KeyEventKind::Press {
         return Ok(());
+    }
+
+    if app.pending_approval.is_some() {
+        return handle_approval_modal_key(key, app, cmd_tx).await;
     }
 
     if app.api_key_modal_open {
@@ -230,6 +234,64 @@ async fn switch_model(
         saved_path.display()
     ));
     Ok(true)
+}
+
+async fn handle_approval_modal_key(
+    key: KeyEvent,
+    app: &mut App,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<()> {
+    let Some(pending) = app.pending_approval.as_ref() else {
+        return Ok(());
+    };
+    let id = pending.id.clone();
+    let risk = pending.risk;
+
+    let decision = match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.pending_approval = None;
+            let _ = cmd_tx.send(UserCommand::Cancel).await;
+            return Ok(());
+        }
+        (KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Char('1'), m)
+            if !m.contains(KeyModifiers::CONTROL) =>
+        {
+            Some(PermissionDecision::AllowOnce)
+        }
+        (KeyCode::Char('a') | KeyCode::Char('A') | KeyCode::Char('2'), m)
+            if !m.contains(KeyModifiers::CONTROL) && risk != RiskLevel::Dangerous =>
+        {
+            Some(PermissionDecision::AllowSession)
+        }
+        (KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('3'), m)
+            if !m.contains(KeyModifiers::CONTROL) =>
+        {
+            Some(PermissionDecision::Deny)
+        }
+        (KeyCode::Esc, _) => Some(PermissionDecision::Deny),
+        (KeyCode::Up | KeyCode::Left, _) => {
+            app.approval_select_prev();
+            None
+        }
+        (KeyCode::Down | KeyCode::Right, _) => {
+            app.approval_select_next();
+            None
+        }
+        (KeyCode::Enter, _) => app
+            .pending_approval
+            .as_ref()
+            .and_then(|p| p.decision_for_selected()),
+        _ => None,
+    };
+
+    if let Some(decision) = decision {
+        app.pending_approval = None;
+        cmd_tx
+            .send(UserCommand::ApprovalResponse { id, decision })
+            .await?;
+    }
+
+    Ok(())
 }
 
 async fn handle_api_key_modal_key(

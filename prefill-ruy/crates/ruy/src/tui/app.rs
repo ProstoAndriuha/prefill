@@ -5,7 +5,31 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::ai::gateway::DEFAULT_MODELS;
-use crate::core::{AgentEvent, AgentState};
+use crate::core::{AgentEvent, AgentState, PermissionDecision, RiskLevel};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingApproval {
+    pub id: String,
+    pub tool_name: String,
+    pub arguments: String,
+    pub risk: RiskLevel,
+    pub selected: usize,
+}
+
+impl PendingApproval {
+    pub fn allow_session_enabled(&self) -> bool {
+        self.risk != RiskLevel::Dangerous
+    }
+
+    pub fn decision_for_selected(&self) -> Option<PermissionDecision> {
+        match self.selected {
+            0 => Some(PermissionDecision::AllowOnce),
+            1 if self.allow_session_enabled() => Some(PermissionDecision::AllowSession),
+            2 => Some(PermissionDecision::Deny),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Role {
@@ -74,6 +98,7 @@ pub struct App {
     pub model_selected: usize,
     pub model_loading: bool,
     pub model_error: Option<String>,
+    pub pending_approval: Option<PendingApproval>,
 }
 
 impl App {
@@ -107,7 +132,34 @@ impl App {
             model_selected: 0,
             model_loading: false,
             model_error: None,
+            pending_approval: None,
         }
+    }
+
+    pub fn approval_select_prev(&mut self) {
+        let Some(approval) = &mut self.pending_approval else {
+            return;
+        };
+        let allow_session = approval.allow_session_enabled();
+        approval.selected = match approval.selected {
+            0 => 0,
+            1 => 0,
+            2 if allow_session => 1,
+            _ => 0,
+        };
+    }
+
+    pub fn approval_select_next(&mut self) {
+        let Some(approval) = &mut self.pending_approval else {
+            return;
+        };
+        let allow_session = approval.allow_session_enabled();
+        approval.selected = match approval.selected {
+            0 if allow_session => 1,
+            0 => 2,
+            1 => 2,
+            _ => 2,
+        };
     }
 
     pub fn open_api_key_modal(&mut self) {
@@ -287,10 +339,15 @@ impl App {
                     AgentState::Idle => {
                         self.is_streaming = false;
                         self.status = "Idle".into();
+                        self.pending_approval = None;
                     }
                     AgentState::Streaming => {
                         self.is_streaming = true;
                         self.status = "Streaming...".into();
+                    }
+                    AgentState::AwaitingApproval => {
+                        self.is_streaming = true;
+                        self.status = "Awaiting approval...".into();
                     }
                     AgentState::ExecutingTools => {
                         self.is_streaming = true;
@@ -299,12 +356,31 @@ impl App {
                     AgentState::Cancelled => {
                         self.is_streaming = false;
                         self.status = "Cancelled".into();
+                        self.pending_approval = None;
                     }
                     AgentState::Error => {
                         self.is_streaming = false;
                         self.status = "Error".into();
+                        self.pending_approval = None;
                     }
                 }
+            }
+            AgentEvent::ApprovalRequested {
+                id,
+                tool_name,
+                arguments,
+                risk,
+            } => {
+                self.is_streaming = true;
+                self.agent_state = AgentState::AwaitingApproval;
+                self.status = "Awaiting approval...".into();
+                self.pending_approval = Some(PendingApproval {
+                    id,
+                    tool_name,
+                    arguments,
+                    risk,
+                    selected: 0,
+                });
             }
             AgentEvent::TextDelta(chunk) => {
                 if !matches!(self.messages.last(), Some(m) if m.role == Role::Assistant) {
@@ -422,6 +498,7 @@ impl App {
                 self.is_streaming = false;
                 self.agent_state = AgentState::Idle;
                 self.status = "Idle".into();
+                self.pending_approval = None;
                 if matches!(
                     self.messages.last(),
                     Some(msg) if msg.role == Role::Assistant && msg.content.is_empty()
@@ -433,6 +510,7 @@ impl App {
                 self.is_streaming = false;
                 self.agent_state = AgentState::Cancelled;
                 self.status = "Cancelled".into();
+                self.pending_approval = None;
                 if let Some(last) = self.messages.last_mut()
                     && last.role == Role::Assistant
                 {
@@ -440,6 +518,7 @@ impl App {
                 }
             }
             AgentEvent::Error(err) => {
+                self.pending_approval = None;
                 if self.is_streaming {
                     self.is_streaming = false;
                     self.agent_state = AgentState::Error;
@@ -553,7 +632,9 @@ impl App {
             .wrap(Wrap { trim: false });
         frame.render_widget(input_widget, input_area);
 
-        if self.api_key_modal_open {
+        if let Some(approval) = &self.pending_approval {
+            self.draw_approval_modal(frame, approval);
+        } else if self.api_key_modal_open {
             self.draw_api_key_modal(frame);
         } else if self.model_modal_open {
             self.draw_model_modal(frame);
@@ -740,6 +821,126 @@ impl App {
             frame.set_cursor_position(Position::new(cursor_x, cursor_y));
         }
     }
+
+    fn draw_approval_modal(&self, frame: &mut Frame, approval: &PendingApproval) {
+        let (border_color, badge_label, badge_color) = match approval.risk {
+            RiskLevel::Dangerous => (Color::Red, "[DANGEROUS]", Color::Red),
+            RiskLevel::Write => (Color::Yellow, "[WRITE]", Color::Yellow),
+            RiskLevel::Execute => (Color::Yellow, "[EXECUTE]", Color::Yellow),
+            RiskLevel::ReadOnly => (Color::Cyan, "[READ-ONLY]", Color::Cyan),
+        };
+
+        let arg_lines = format_approval_arguments(&approval.tool_name, &approval.arguments);
+        // Header + blank + arg lines + blank + 3 options + blank + hints + 2 borders.
+        let desired_height = (1 + 1 + arg_lines.len() + 1 + 3 + 1 + 1 + 2) as u16;
+        let max_height = frame.area().height.saturating_sub(2).max(10);
+        let popup_area = centered_rect(76, desired_height.min(max_height), frame.area());
+
+        frame.render_widget(Clear, popup_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(border_color))
+            .title(" Approval Required ");
+        let inner = block.inner(popup_area);
+        frame.render_widget(block, popup_area);
+
+        let mut lines = vec![
+            Line::from(vec![
+                Span::raw("Tool: "),
+                Span::styled(
+                    approval.tool_name.as_str(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" "),
+                Span::styled(
+                    badge_label,
+                    Style::default()
+                        .fg(badge_color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            Line::from(""),
+        ];
+
+        for line in arg_lines {
+            lines.push(Line::from(Span::styled(
+                line,
+                Style::default().fg(Color::Gray),
+            )));
+        }
+
+        lines.push(Line::from(""));
+
+        let session_enabled = approval.allow_session_enabled();
+        let options: [(&str, bool, Color); 3] = [
+            ("Allow once", true, Color::Green),
+            (
+                if session_enabled {
+                    "Allow for session"
+                } else {
+                    "Allow for session (disabled for dangerous calls)"
+                },
+                session_enabled,
+                Color::Yellow,
+            ),
+            ("Deny", true, Color::Red),
+        ];
+
+        for (idx, (label, enabled, accent)) in options.iter().enumerate() {
+            let is_selected = idx == approval.selected && *enabled;
+            let prefix = if is_selected { "> " } else { "  " };
+            let style = if !*enabled {
+                Style::default().fg(Color::DarkGray)
+            } else if is_selected {
+                Style::default().fg(*accent).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            lines.push(Line::from(Span::styled(format!("{prefix}{label}"), style)));
+        }
+
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "y/1: Allow once | a/2: Allow session | n/3/Esc: Deny | Up/Down + Enter | Ctrl+C: cancel",
+            Style::default().fg(Color::DarkGray),
+        )));
+
+        let body = Paragraph::new(lines).wrap(Wrap { trim: false });
+        frame.render_widget(body, inner);
+    }
+}
+
+fn format_approval_arguments(tool_name: &str, arguments: &str) -> Vec<String> {
+    const MAX_LINES: usize = 8;
+    const MAX_LINE_CHARS: usize = 68;
+
+    let raw = if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
+        if tool_name == "bash"
+            && let Some(cmd) = value.get("command").and_then(|v| v.as_str())
+        {
+            cmd.to_string()
+        } else {
+            serde_json::to_string_pretty(&value).unwrap_or_else(|_| arguments.to_string())
+        }
+    } else {
+        arguments.to_string()
+    };
+
+    let all_lines: Vec<&str> = raw.lines().collect();
+    if all_lines.is_empty() {
+        return vec!["(no arguments)".into()];
+    }
+
+    let mut out: Vec<String> = all_lines
+        .iter()
+        .take(MAX_LINES)
+        .map(|l| truncate_chars(l, MAX_LINE_CHARS))
+        .collect();
+    if all_lines.len() > MAX_LINES {
+        out.push(format!("... ({} more lines)", all_lines.len() - MAX_LINES));
+    }
+    out
 }
 
 fn centered_rect(max_width: u16, height: u16, area: Rect) -> Rect {
@@ -1077,5 +1278,99 @@ mod tests {
         app.toggle_tool_cards();
         assert!(!app.messages[1].tool.as_ref().unwrap().collapsed);
         assert!(!app.messages[2].tool.as_ref().unwrap().collapsed);
+    }
+
+    #[test]
+    fn approval_requested_opens_modal_and_clears_on_terminal_events() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        assert!(app.pending_approval.is_none());
+
+        app.on_agent_event(AgentEvent::ApprovalRequested {
+            id: "c1".into(),
+            tool_name: "bash".into(),
+            arguments: r#"{"command":"cargo test"}"#.into(),
+            risk: RiskLevel::Execute,
+        });
+        assert_eq!(app.agent_state, AgentState::AwaitingApproval);
+        assert_eq!(app.status, "Awaiting approval...");
+        assert_eq!(
+            app.pending_approval.as_ref().map(|p| (p.id.as_str(), p.risk, p.selected)),
+            Some(("c1", RiskLevel::Execute, 0))
+        );
+
+        app.on_agent_event(AgentEvent::Cancelled);
+        assert!(app.pending_approval.is_none());
+        assert_eq!(app.agent_state, AgentState::Cancelled);
+
+        app.on_agent_event(AgentEvent::ApprovalRequested {
+            id: "c2".into(),
+            tool_name: "edit_file".into(),
+            arguments: r#"{"path":"src/lib.rs"}"#.into(),
+            risk: RiskLevel::Write,
+        });
+        assert!(app.pending_approval.is_some());
+        app.on_agent_event(AgentEvent::TurnFinished);
+        assert!(app.pending_approval.is_none());
+
+        app.on_agent_event(AgentEvent::ApprovalRequested {
+            id: "c3".into(),
+            tool_name: "bash".into(),
+            arguments: r#"{"command":"ls"}"#.into(),
+            risk: RiskLevel::Execute,
+        });
+        app.on_agent_event(AgentEvent::Error("boom".into()));
+        assert!(app.pending_approval.is_none());
+    }
+
+    #[test]
+    fn approval_modal_option_selection_respects_risk_level() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+
+        // Execute allows selecting AllowOnce (0), AllowSession (1), Deny (2).
+        app.on_agent_event(AgentEvent::ApprovalRequested {
+            id: "c1".into(),
+            tool_name: "bash".into(),
+            arguments: r#"{"command":"cargo test"}"#.into(),
+            risk: RiskLevel::Execute,
+        });
+        assert_eq!(
+            app.pending_approval.as_ref().and_then(PendingApproval::decision_for_selected),
+            Some(PermissionDecision::AllowOnce)
+        );
+        app.approval_select_next();
+        assert_eq!(
+            app.pending_approval.as_ref().and_then(PendingApproval::decision_for_selected),
+            Some(PermissionDecision::AllowSession)
+        );
+        app.approval_select_next();
+        assert_eq!(
+            app.pending_approval.as_ref().and_then(PendingApproval::decision_for_selected),
+            Some(PermissionDecision::Deny)
+        );
+        app.approval_select_prev();
+        assert_eq!(
+            app.pending_approval.as_ref().and_then(PendingApproval::decision_for_selected),
+            Some(PermissionDecision::AllowSession)
+        );
+
+        // Dangerous skips AllowSession when navigating.
+        app.on_agent_event(AgentEvent::ApprovalRequested {
+            id: "c2".into(),
+            tool_name: "bash".into(),
+            arguments: r#"{"command":"rm -rf tmp"}"#.into(),
+            risk: RiskLevel::Dangerous,
+        });
+        app.approval_select_next();
+        assert_eq!(app.pending_approval.as_ref().unwrap().selected, 2);
+        assert_eq!(
+            app.pending_approval.as_ref().and_then(PendingApproval::decision_for_selected),
+            Some(PermissionDecision::Deny)
+        );
+        app.approval_select_prev();
+        assert_eq!(app.pending_approval.as_ref().unwrap().selected, 0);
+        assert_eq!(
+            app.pending_approval.as_ref().and_then(PendingApproval::decision_for_selected),
+            Some(PermissionDecision::AllowOnce)
+        );
     }
 }

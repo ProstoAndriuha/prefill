@@ -184,15 +184,20 @@ impl Sandbox for LocalSandbox {
         timeout: Duration,
         max_output_bytes: usize,
     ) -> Result<CommandOutput> {
-        let mut child = Command::new("sh")
-            .arg("-c")
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
             .arg(command)
             .current_dir(&self.root)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
+
+        let mut child = cmd
             .spawn()
             .with_context(|| format!("failed to spawn command: {command}"))?;
+        let mut pg_guard = ProcessGroupGuard::new(child.id());
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -202,12 +207,20 @@ impl Sandbox for LocalSandbox {
 
         let mut timed_out = false;
         let exit_code = match tokio::time::timeout(timeout, child.wait()).await {
-            Ok(Ok(status)) => status.code().unwrap_or(-1),
+            Ok(Ok(status)) => {
+                pg_guard.disarm();
+                status.code().unwrap_or(-1)
+            }
             Ok(Err(err)) => return Err(err).context("failed waiting for command"),
             Err(_) => {
                 timed_out = true;
+                #[cfg(unix)]
+                if let Some(pid) = child.id() {
+                    terminate_process_group(pid);
+                }
                 let _ = child.kill().await;
                 let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+                pg_guard.disarm();
                 -1
             }
         };
@@ -234,6 +247,60 @@ impl Sandbox for LocalSandbox {
         })
     }
 }
+
+struct ProcessGroupGuard {
+    pid: Option<u32>,
+}
+
+impl ProcessGroupGuard {
+    fn new(pid: Option<u32>) -> Self {
+        Self { pid }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            terminate_process_group(pid);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn terminate_process_group(pid: u32) {
+    let pgid = format!("-{pid}");
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &pgid])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    for _ in 0..5 {
+        let alive = std::process::Command::new("kill")
+            .args(["-0", &pgid])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !alive {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pgid])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn terminate_process_group(_pid: u32) {}
 
 async fn read_stream_capped<R: AsyncRead + Unpin>(
     mut reader: R,
@@ -418,5 +485,25 @@ mod tests {
         assert!(out.truncated);
         assert!(out.stdout.len() <= 51);
         assert!(out.stdout.chars().all(|c| c == 'é'));
+    }
+
+    #[tokio::test]
+    async fn dropping_command_future_cancels_process_group_promptly() {
+        let dir = TempDir::new("sandbox-cancel-pg");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        let start = std::time::Instant::now();
+        let res = tokio::time::timeout(
+            Duration::from_millis(50),
+            sandbox.run_command("sleep 30", Duration::from_secs(30), 4096),
+        )
+        .await;
+        let elapsed = start.elapsed();
+
+        assert!(res.is_err(), "expected cancellation via outer timeout");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "cancellation took too long: {elapsed:?}"
+        );
     }
 }

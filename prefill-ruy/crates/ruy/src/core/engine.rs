@@ -8,6 +8,7 @@ use tokio::task::JoinHandle;
 use crate::ai::{LlmProvider, Message, StreamEvent, TokenUsage, ToolCallAssembler};
 use crate::core::budget::{AgentBudget, BudgetTracker, LoopDetector};
 use crate::core::events::{AgentEvent, AgentState, UserCommand};
+use crate::core::permissions::{classify_tool_call, PermissionDecision, PermissionPolicy};
 use crate::core::tool_executor::ToolExecutor;
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -24,16 +25,26 @@ pub struct AgentHandle {
     pub task: JoinHandle<()>,
 }
 
-/// Spawns the background agent loop on the Tokio runtime.
+/// Spawns the background agent loop on the Tokio runtime using the default permission policy.
 pub fn spawn_agent(
     provider: Arc<dyn LlmProvider>,
     tools: Arc<dyn ToolExecutor>,
     budget: AgentBudget,
 ) -> AgentHandle {
+    spawn_agent_with_policy(provider, tools, budget, PermissionPolicy::default())
+}
+
+/// Spawns the background agent loop on the Tokio runtime with an explicit permission policy.
+pub fn spawn_agent_with_policy(
+    provider: Arc<dyn LlmProvider>,
+    tools: Arc<dyn ToolExecutor>,
+    budget: AgentBudget,
+    policy: PermissionPolicy,
+) -> AgentHandle {
     let (cmd_tx, cmd_rx) = mpsc::channel(CHANNEL_CAPACITY);
     let (event_tx, event_rx) = mpsc::channel(CHANNEL_CAPACITY);
 
-    let task = tokio::spawn(run_loop(provider, tools, budget, cmd_rx, event_tx));
+    let task = tokio::spawn(run_loop(provider, tools, budget, policy, cmd_rx, event_tx));
 
     AgentHandle {
         cmd_tx,
@@ -46,6 +57,7 @@ async fn run_loop(
     mut provider: Arc<dyn LlmProvider>,
     tools: Arc<dyn ToolExecutor>,
     budget: AgentBudget,
+    mut policy: PermissionPolicy,
     mut cmd_rx: mpsc::Receiver<UserCommand>,
     event_tx: mpsc::Sender<AgentEvent>,
 ) {
@@ -62,6 +74,7 @@ async fn run_loop(
                     &provider,
                     &tools,
                     budget,
+                    &mut policy,
                     &async_cost_usd,
                     &mut history,
                     prompt,
@@ -81,8 +94,8 @@ async fn run_loop(
                     .send(AgentEvent::ProviderChanged { model, is_mock })
                     .await;
             }
-            UserCommand::Cancel => {
-                // Nothing running right now; safe to ignore.
+            UserCommand::ApprovalResponse { .. } | UserCommand::Cancel => {
+                // Nothing awaiting approval or running right now; safe to ignore.
             }
             UserCommand::Quit => {
                 break;
@@ -112,6 +125,7 @@ async fn run_turn(
     provider: &Arc<dyn LlmProvider>,
     tools: &Arc<dyn ToolExecutor>,
     budget: AgentBudget,
+    policy: &mut PermissionPolicy,
     async_cost_usd: &Arc<Mutex<f64>>,
     history: &mut Vec<Message>,
     prompt: String,
@@ -188,6 +202,7 @@ async fn run_turn(
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
                                 .await;
                         }
+                        Some(UserCommand::ApprovalResponse { .. }) => {}
                     }
                 }
 
@@ -237,6 +252,7 @@ async fn run_turn(
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
                                 .await;
                         }
+                        Some(UserCommand::ApprovalResponse { .. }) => {}
                     }
                 }
 
@@ -371,13 +387,7 @@ async fn run_turn(
             tool_calls.clone(),
         ));
 
-        if event_tx
-            .send(AgentEvent::StateChanged(AgentState::ExecutingTools))
-            .await
-            .is_err()
-        {
-            return true;
-        }
+        let mut in_executing_state = false;
 
         for call in tool_calls {
             if event_tx
@@ -390,6 +400,85 @@ async fn run_turn(
                 .is_err()
             {
                 return true;
+            }
+
+            if policy.needs_approval(&call) {
+                let risk = classify_tool_call(&call);
+                in_executing_state = false;
+                if event_tx
+                    .send(AgentEvent::StateChanged(AgentState::AwaitingApproval))
+                    .await
+                    .is_err()
+                    || event_tx
+                        .send(AgentEvent::ApprovalRequested {
+                            id: call.id.clone(),
+                            tool_name: call.name.clone(),
+                            arguments: call.arguments.clone(),
+                            risk,
+                        })
+                        .await
+                        .is_err()
+                {
+                    return true;
+                }
+
+                let decision = loop {
+                    match cmd_rx.recv().await {
+                        Some(UserCommand::ApprovalResponse { id, decision }) if id == call.id => {
+                            break decision;
+                        }
+                        Some(UserCommand::Cancel) => {
+                            history.truncate(turn_start_len);
+                            let _ = event_tx
+                                .send(AgentEvent::StateChanged(AgentState::Cancelled))
+                                .await;
+                            let _ = event_tx.send(AgentEvent::Cancelled).await;
+                            return false;
+                        }
+                        Some(UserCommand::Quit) | None => {
+                            return true;
+                        }
+                        Some(UserCommand::SubmitPrompt(_)) | Some(UserCommand::SetProvider(_)) => {
+                            let _ = event_tx
+                                .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
+                                .await;
+                        }
+                        Some(UserCommand::ApprovalResponse { .. }) => {}
+                    }
+                };
+
+                policy.record_decision(&call, decision);
+                if decision == PermissionDecision::Deny {
+                    if event_tx
+                        .send(AgentEvent::ToolCallFinished {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            output: "Denied by user.".into(),
+                            is_error: true,
+                        })
+                        .await
+                        .is_err()
+                    {
+                        return true;
+                    }
+                    history.push(Message::tool_result(
+                        call.id,
+                        call.name,
+                        "Tool execution denied by user.".into(),
+                    ));
+                    continue;
+                }
+            }
+
+            if !in_executing_state {
+                if event_tx
+                    .send(AgentEvent::StateChanged(AgentState::ExecutingTools))
+                    .await
+                    .is_err()
+                {
+                    return true;
+                }
+                in_executing_state = true;
             }
 
             let output = {
@@ -418,6 +507,7 @@ async fn run_turn(
                                         .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
                                         .await;
                                 }
+                                Some(UserCommand::ApprovalResponse { .. }) => {}
                             }
                         }
 
@@ -448,6 +538,7 @@ async fn run_turn(
 mod tests {
     use super::*;
     use crate::ai::{FinishReason, MockProvider, ToolCall, ToolCallDelta, ToolDefinition};
+    use crate::core::permissions::RiskLevel;
     use crate::core::tool_executor::{NoopToolExecutor, ToolOutput};
     use async_trait::async_trait;
     use futures::stream;
@@ -456,6 +547,7 @@ mod tests {
     struct ScriptedProvider {
         model: String,
         steps: Mutex<VecDeque<Vec<StreamEvent>>>,
+        recorded_messages: Arc<Mutex<Vec<Vec<Message>>>>,
     }
 
     impl ScriptedProvider {
@@ -463,6 +555,7 @@ mod tests {
             Self {
                 model: model.to_string(),
                 steps: Mutex::new(steps.into()),
+                recorded_messages: Arc::new(Mutex::new(Vec::new())),
             }
         }
     }
@@ -475,9 +568,10 @@ mod tests {
 
         async fn stream_chat(
             &self,
-            _messages: Vec<Message>,
+            messages: Vec<Message>,
             _tools: &[ToolDefinition],
         ) -> anyhow::Result<crate::ai::EventStream> {
+            self.recorded_messages.lock().unwrap().push(messages);
             let events = self
                 .steps
                 .lock()
@@ -621,7 +715,12 @@ mod tests {
         ));
         let tools = Arc::new(EchoToolExecutor::new());
 
-        let mut handle = spawn_agent(provider, tools.clone(), AgentBudget::default());
+        let mut handle = spawn_agent_with_policy(
+            provider,
+            tools.clone(),
+            AgentBudget::default(),
+            PermissionPolicy::allow_all(),
+        );
         handle
             .cmd_tx
             .send(UserCommand::SubmitPrompt("run echo".into()))
@@ -680,7 +779,12 @@ mod tests {
             max_total_tokens: None,
             max_cost_usd: None,
         };
-        let mut handle = spawn_agent(provider, Arc::new(EchoToolExecutor::new()), budget);
+        let mut handle = spawn_agent_with_policy(
+            provider,
+            Arc::new(EchoToolExecutor::new()),
+            budget,
+            PermissionPolicy::allow_all(),
+        );
         handle
             .cmd_tx
             .send(UserCommand::SubmitPrompt("loop".into()))
@@ -722,10 +826,11 @@ mod tests {
             vec![repeated_step(1), repeated_step(2), repeated_step(3)],
         ));
 
-        let mut handle = spawn_agent(
+        let mut handle = spawn_agent_with_policy(
             provider,
             Arc::new(EchoToolExecutor::new()),
             AgentBudget::default(),
+            PermissionPolicy::allow_all(),
         );
         handle
             .cmd_tx
@@ -793,6 +898,223 @@ mod tests {
             }
         }
         assert_eq!(text, "from live");
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    fn echo_step(id: &str, text: &str) -> Vec<StreamEvent> {
+        vec![
+            StreamEvent::ToolCallDelta(ToolCallDelta {
+                index: 0,
+                id: Some(id.into()),
+                name: Some("echo".into()),
+                arguments_delta: Some(format!(r#"{{"text":"{text}"}}"#)),
+            }),
+            StreamEvent::FinishReason(FinishReason::ToolCalls),
+            StreamEvent::Done,
+        ]
+    }
+
+    #[tokio::test]
+    async fn approval_allow_once_executes_tool() {
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/approval",
+            vec![
+                echo_step("call_1", "once"),
+                vec![StreamEvent::TextDelta("done".into()), StreamEvent::Done],
+            ],
+        ));
+        let tools = Arc::new(EchoToolExecutor::new());
+        let mut handle = spawn_agent(provider, tools.clone(), AgentBudget::default());
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("run echo".into()))
+            .await
+            .unwrap();
+
+        let mut saw_awaiting = false;
+        let mut saw_finished_ok = false;
+        while let Some(ev) = handle.event_rx.recv().await {
+            match ev {
+                AgentEvent::StateChanged(AgentState::AwaitingApproval) => saw_awaiting = true,
+                AgentEvent::ApprovalRequested {
+                    id,
+                    tool_name,
+                    risk,
+                    ..
+                } => {
+                    assert_eq!(id, "call_1");
+                    assert_eq!(tool_name, "echo");
+                    assert_eq!(risk, RiskLevel::Execute);
+                    handle
+                        .cmd_tx
+                        .send(UserCommand::ApprovalResponse {
+                            id,
+                            decision: PermissionDecision::AllowOnce,
+                        })
+                        .await
+                        .unwrap();
+                }
+                AgentEvent::ToolCallFinished { id, is_error, .. } => {
+                    assert_eq!(id, "call_1");
+                    assert!(!is_error);
+                    saw_finished_ok = true;
+                }
+                AgentEvent::TurnFinished => break,
+                _ => {}
+            }
+        }
+
+        assert!(saw_awaiting);
+        assert!(saw_finished_ok);
+        assert_eq!(tools.calls.lock().unwrap().len(), 1);
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn approval_deny_skips_tool_and_notifies_model() {
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/deny",
+            vec![
+                echo_step("call_1", "nope"),
+                vec![StreamEvent::TextDelta("understood".into()), StreamEvent::Done],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let tools = Arc::new(EchoToolExecutor::new());
+        let mut handle = spawn_agent(provider, tools.clone(), AgentBudget::default());
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("try echo".into()))
+            .await
+            .unwrap();
+
+        let mut saw_denied_event = false;
+        while let Some(ev) = handle.event_rx.recv().await {
+            match ev {
+                AgentEvent::ApprovalRequested { id, .. } => {
+                    handle
+                        .cmd_tx
+                        .send(UserCommand::ApprovalResponse {
+                            id,
+                            decision: PermissionDecision::Deny,
+                        })
+                        .await
+                        .unwrap();
+                }
+                AgentEvent::ToolCallFinished {
+                    id,
+                    output,
+                    is_error,
+                    ..
+                } => {
+                    assert_eq!(id, "call_1");
+                    assert_eq!(output, "Denied by user.");
+                    assert!(is_error);
+                    saw_denied_event = true;
+                }
+                AgentEvent::TurnFinished => break,
+                _ => {}
+            }
+        }
+
+        assert!(saw_denied_event);
+        assert!(tools.calls.lock().unwrap().is_empty());
+
+        {
+            let calls = recorded.lock().unwrap();
+            assert_eq!(calls.len(), 2);
+            let second_turn_msgs = &calls[1];
+            assert!(second_turn_msgs.iter().any(|m| {
+                m.tool_call_id.as_deref() == Some("call_1")
+                    && m.content.as_deref() == Some("Tool execution denied by user.")
+            }));
+        }
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn approval_allow_session_skips_subsequent_prompts() {
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/session",
+            vec![
+                echo_step("call_1", "first"),
+                echo_step("call_2", "second"),
+                vec![StreamEvent::TextDelta("all done".into()), StreamEvent::Done],
+            ],
+        ));
+        let tools = Arc::new(EchoToolExecutor::new());
+        let mut handle = spawn_agent(provider, tools.clone(), AgentBudget::default());
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("run twice".into()))
+            .await
+            .unwrap();
+
+        let mut approval_prompts = 0;
+        while let Some(ev) = handle.event_rx.recv().await {
+            match ev {
+                AgentEvent::ApprovalRequested { id, .. } => {
+                    approval_prompts += 1;
+                    handle
+                        .cmd_tx
+                        .send(UserCommand::ApprovalResponse {
+                            id,
+                            decision: PermissionDecision::AllowSession,
+                        })
+                        .await
+                        .unwrap();
+                }
+                AgentEvent::TurnFinished => break,
+                _ => {}
+            }
+        }
+
+        assert_eq!(approval_prompts, 1);
+        assert_eq!(tools.calls.lock().unwrap().len(), 2);
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancel_during_approval_stops_turn() {
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/cancel-approval",
+            vec![echo_step("call_1", "blocked")],
+        ));
+        let tools = Arc::new(EchoToolExecutor::new());
+        let mut handle = spawn_agent(provider, tools.clone(), AgentBudget::default());
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("cancel me".into()))
+            .await
+            .unwrap();
+
+        let mut saw_cancelled_state = false;
+        let mut saw_cancelled_event = false;
+        while let Some(ev) = handle.event_rx.recv().await {
+            match ev {
+                AgentEvent::ApprovalRequested { .. } => {
+                    handle.cmd_tx.send(UserCommand::Cancel).await.unwrap();
+                }
+                AgentEvent::StateChanged(AgentState::Cancelled) => saw_cancelled_state = true,
+                AgentEvent::Cancelled => {
+                    saw_cancelled_event = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+
+        assert!(saw_cancelled_state);
+        assert!(saw_cancelled_event);
+        assert!(tools.calls.lock().unwrap().is_empty());
 
         let _ = handle.cmd_tx.send(UserCommand::Quit).await;
         handle.task.await.unwrap();

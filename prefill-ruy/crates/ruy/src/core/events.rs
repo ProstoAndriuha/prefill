@@ -2,11 +2,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::ai::LlmProvider;
+use crate::core::permissions::{PermissionDecision, RiskLevel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentState {
     Idle,
     Streaming,
+    AwaitingApproval,
     ExecutingTools,
     Cancelled,
     Error,
@@ -16,6 +18,11 @@ pub enum AgentState {
 pub enum UserCommand {
     /// Submit a new user prompt to the agent.
     SubmitPrompt(String),
+    /// Respond to a pending tool-call approval prompt.
+    ApprovalResponse {
+        id: String,
+        decision: PermissionDecision,
+    },
     /// Cancel the currently running turn.
     Cancel,
     /// Hot-swap the active LLM provider.
@@ -28,6 +35,11 @@ impl fmt::Debug for UserCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SubmitPrompt(prompt) => f.debug_tuple("SubmitPrompt").field(prompt).finish(),
+            Self::ApprovalResponse { id, decision } => f
+                .debug_struct("ApprovalResponse")
+                .field("id", id)
+                .field("decision", decision)
+                .finish(),
             Self::Cancel => f.write_str("Cancel"),
             Self::SetProvider(provider) => f
                 .debug_struct("SetProvider")
@@ -47,6 +59,13 @@ pub enum AgentEvent {
     StateChanged(AgentState),
     /// An incremental chunk of assistant text.
     TextDelta(String),
+    /// Approval is required before executing a tool call.
+    ApprovalRequested {
+        id: String,
+        tool_name: String,
+        arguments: String,
+        risk: RiskLevel,
+    },
     /// A tool call execution is starting.
     ToolCallStarted {
         id: String,
