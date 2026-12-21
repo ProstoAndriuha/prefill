@@ -73,6 +73,11 @@ impl VercelGatewayProvider {
 
         Ok(Self::new(api_key, model, base_url))
     }
+
+    pub fn with_model(mut self, model: String) -> Self {
+        self.model = model;
+        self
+    }
 }
 
 #[derive(Serialize)]

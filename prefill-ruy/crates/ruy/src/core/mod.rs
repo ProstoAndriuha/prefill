@@ -2,6 +2,7 @@ pub mod budget;
 pub mod compaction;
 pub mod engine;
 pub mod events;
+pub mod headless;
 pub mod permissions;
 pub mod tool_executor;
 
@@ -15,5 +16,6 @@ pub use engine::{
     AgentHandle, AgentOptions,
 };
 pub use events::{AgentEvent, AgentState, UserCommand};
+pub use headless::{run_headless_prompt, HeadlessRunResult};
 pub use permissions::{classify_tool_call, PermissionDecision, PermissionPolicy, RiskLevel};
 pub use tool_executor::{NoopToolExecutor, ToolExecutor, ToolOutput};

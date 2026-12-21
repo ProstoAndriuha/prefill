@@ -18,6 +18,7 @@ use crate::session::{
     build_replay_steps, messages_from_branch, reconstruct_branch, rewind_target, SessionNodeKind,
     SessionStore,
 };
+use crate::telemetry::{TelemetryKind, TelemetrySink};
 
 const CHANNEL_CAPACITY: usize = 256;
 const CODING_AGENT_SYSTEM_PROMPT: &str = "\
@@ -68,6 +69,7 @@ pub struct AgentOptions {
     pub session_store: Option<Arc<SessionStore>>,
     pub skills_prompt: Option<String>,
     pub hooks: Option<Arc<HookRegistry>>,
+    pub telemetry: Option<Arc<TelemetrySink>>,
 }
 
 /// Spawns the background agent loop on the Tokio runtime with explicit permission and compaction settings.
@@ -281,6 +283,7 @@ async fn run_loop(
         session_store,
         skills_prompt,
         hooks,
+        telemetry,
     } = options;
     let compaction_hook: Option<Arc<dyn CompactionHook>> = match (compaction_hook, hooks.as_ref()) {
         (Some(explicit), _) => Some(explicit),
@@ -311,6 +314,7 @@ async fn run_loop(
                     &compaction_config,
                     compaction_hook.as_ref(),
                     hooks.as_ref(),
+                    telemetry.as_ref(),
                     &async_cost_usd,
                     &mut session,
                     &mut history,
@@ -349,6 +353,12 @@ async fn run_loop(
                 .await
                 {
                     Ok(Some(summary)) => {
+                        if let Some(sink) = telemetry.as_ref() {
+                            sink.record(TelemetryKind::Compaction {
+                                before_tokens: summary.before_tokens,
+                                after_tokens: summary.after_tokens,
+                            });
+                        }
                         session
                             .record_compaction(provider.model(), &summary, &event_tx)
                             .await;
@@ -371,9 +381,13 @@ async fn run_loop(
                             .await;
                     }
                     Err(err) => {
-                        let _ = event_tx
-                            .send(AgentEvent::Error(format!("Compaction failed: {err}")))
-                            .await;
+                        let message = format!("Compaction failed: {err}");
+                        if let Some(sink) = telemetry.as_ref() {
+                            sink.record(TelemetryKind::Error {
+                                message: message.clone(),
+                            });
+                        }
+                        let _ = event_tx.send(AgentEvent::Error(message)).await;
                     }
                 }
             }
@@ -543,6 +557,7 @@ async fn run_turn(
     compaction_config: &CompactionConfig,
     compaction_hook: Option<&Arc<dyn CompactionHook>>,
     hooks: Option<&Arc<HookRegistry>>,
+    telemetry: Option<&Arc<TelemetrySink>>,
     async_cost_usd: &Arc<Mutex<f64>>,
     session: &mut SessionTracker,
     history: &mut Vec<Message>,
@@ -606,6 +621,12 @@ async fn run_turn(
         {
             let removed = summary.before_messages.saturating_sub(summary.after_messages);
             turn_start_len = turn_start_len.saturating_sub(removed);
+            if let Some(sink) = telemetry {
+                sink.record(TelemetryKind::Compaction {
+                    before_tokens: summary.before_tokens,
+                    after_tokens: summary.after_tokens,
+                });
+            }
             session
                 .record_compaction(provider.model(), &summary, event_tx)
                 .await;
@@ -671,10 +692,16 @@ async fn run_turn(
                     match result {
                         Ok(s) => break s,
                         Err(err) => {
+                            let message = err.to_string();
+                            if let Some(sink) = telemetry {
+                                sink.record(TelemetryKind::Error {
+                                    message: message.clone(),
+                                });
+                            }
                             history.truncate(turn_start_len);
                             emit_context_usage(event_tx, history, compaction_config, provider)
                                 .await;
-                            let _ = event_tx.send(AgentEvent::Error(err.to_string())).await;
+                            let _ = event_tx.send(AgentEvent::Error(message)).await;
                             let _ = event_tx
                                 .send(AgentEvent::StateChanged(AgentState::Error))
                                 .await;
@@ -755,10 +782,16 @@ async fn run_turn(
                         }
                         Some(Err(err)) => {
                             drop(stream);
+                            let message = err.to_string();
+                            if let Some(sink) = telemetry {
+                                sink.record(TelemetryKind::Error {
+                                    message: message.clone(),
+                                });
+                            }
                             history.truncate(turn_start_len);
                             emit_context_usage(event_tx, history, compaction_config, provider)
                                 .await;
-                            let _ = event_tx.send(AgentEvent::Error(err.to_string())).await;
+                            let _ = event_tx.send(AgentEvent::Error(message)).await;
                             let _ = event_tx
                                 .send(AgentEvent::StateChanged(AgentState::Error))
                                 .await;
@@ -770,6 +803,18 @@ async fn run_turn(
         }
 
         drop(stream);
+
+        let step_duration_ms = started.elapsed().as_millis() as u64;
+        if let Some(sink) = telemetry {
+            sink.record(TelemetryKind::TurnCompleted {
+                model: provider.model().to_string(),
+                ttft_ms,
+                duration_ms: step_duration_ms,
+                prompt_tokens: usage.map(|u| u.prompt_tokens),
+                completion_tokens: usage.map(|u| u.completion_tokens),
+                cost_usd: None,
+            });
+        }
 
         let usage_exceeded = usage
             .and_then(|u| tracker.record_usage(u.prompt_tokens, u.completion_tokens).err());
@@ -826,9 +871,15 @@ async fn run_turn(
         let tool_calls = match assembler.finish() {
             Ok(calls) => calls,
             Err(err) => {
+                let message = err.to_string();
+                if let Some(sink) = telemetry {
+                    sink.record(TelemetryKind::Error {
+                        message: message.clone(),
+                    });
+                }
                 history.truncate(turn_start_len);
                 emit_context_usage(event_tx, history, compaction_config, provider).await;
-                let _ = event_tx.send(AgentEvent::Error(err.to_string())).await;
+                let _ = event_tx.send(AgentEvent::Error(message)).await;
                 let _ = event_tx
                     .send(AgentEvent::StateChanged(AgentState::Error))
                     .await;
@@ -939,6 +990,13 @@ async fn run_turn(
 
                 policy.record_decision(&call, decision);
                 if decision == PermissionDecision::Deny {
+                    if let Some(sink) = telemetry {
+                        sink.record(TelemetryKind::ToolExecuted {
+                            name: call.name.clone(),
+                            duration_ms: 0,
+                            is_error: true,
+                        });
+                    }
                     if event_tx
                         .send(AgentEvent::ToolCallFinished {
                             id: call.id.clone(),
@@ -979,6 +1037,13 @@ async fn run_turn(
                 && let Err(reason) = hook_registry.run_before_tool(&mut call).await
             {
                 let blocked_output = format!("Blocked by hook: {reason}");
+                if let Some(sink) = telemetry {
+                    sink.record(TelemetryKind::ToolExecuted {
+                        name: call.name.clone(),
+                        duration_ms: 0,
+                        is_error: true,
+                    });
+                }
                 if event_tx
                     .send(AgentEvent::ToolCallFinished {
                         id: call.id.clone(),
@@ -999,6 +1064,7 @@ async fn run_turn(
                 continue;
             }
 
+            let tool_started = Instant::now();
             let mut output = {
                 let exec_fut = tools.execute(&call);
                 tokio::pin!(exec_fut);
@@ -1049,6 +1115,14 @@ async fn run_turn(
 
             if let Some(hook_registry) = hooks {
                 hook_registry.run_after_tool(&call, &mut output).await;
+            }
+
+            if let Some(sink) = telemetry {
+                sink.record(TelemetryKind::ToolExecuted {
+                    name: call.name.clone(),
+                    duration_ms: tool_started.elapsed().as_millis() as u64,
+                    is_error: output.is_error,
+                });
             }
 
             if event_tx

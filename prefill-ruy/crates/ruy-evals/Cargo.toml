@@ -9,3 +9,5 @@ publish = false
 ruy = { path = "../ruy", default-features = false }
 anyhow.workspace = true
 tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
