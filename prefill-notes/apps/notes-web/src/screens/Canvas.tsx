@@ -1397,7 +1397,7 @@ export function Canvas({ page, onChange, images, saveImage, files: stored, saveF
       {ready && doc.els.length > 0 && <Minimap doc={doc} view={view} size={rectOfView()} measure={measure} onJump={(p) => { const r = rectOfView(); setView((v) => ({ ...v, x: r.width / 2 - p.x * v.k, y: r.height / 2 - p.y * v.k })); }} />}
 
       {/* zoom, history, grid, export */}
-      <div data-ui className="absolute bottom-3 left-3 flex items-center gap-2" onPointerDown={(e) => e.stopPropagation()}>
+      <div data-ui className="drawing-actions absolute bottom-3 left-3 flex items-center gap-2" onPointerDown={(e) => e.stopPropagation()}>
         <div className={`flex items-center p-0.5 ${ISLAND}`} style={{ boxShadow: LIFT }}>
           <Btn label="Zoom out (⌘-)" onClick={() => zoomBy(0.8)}>
             <Icon name="minus" />

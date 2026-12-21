@@ -1,3 +1,4 @@
+import { AppMenuButton } from "../AppRail";
 import {DrivePicker,reference} from "../DrivePicker";
 import {api} from "../api";
 import {vault} from "../crypto/client";
@@ -210,6 +211,7 @@ export function Detail({
   return (
     <aside aria-label="Task detail" className={phone ? "flex min-h-0 flex-1 flex-col overflow-y-auto bg-paper" : "flex h-full w-[400px] flex-none flex-col overflow-y-auto border-l border-ink bg-card"}>
       <div className={`flex items-center gap-2 ${phone ? "safe-top px-2 pt-2" : "border-b border-hair px-4 py-2.5"}`}>
+        <AppMenuButton />
         {phone ? (
           <button type="button" onClick={onClose} className="flex h-11 items-center gap-1.5 px-2 text-[15px]">
             <Back /> {list ? list.data.name : "Inbox"}

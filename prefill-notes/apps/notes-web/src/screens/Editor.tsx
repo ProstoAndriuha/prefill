@@ -38,7 +38,8 @@ function bubbleSpot(editor: TiptapEditor): { top: number; left: number } | null 
     const a = editor.view.coordsAtPos(from);
     const b = editor.view.coordsAtPos(to);
     const mid = (a.left + b.right) / 2;
-    const left = Math.min(Math.max(mid, 230), window.innerWidth - 230);
+    const half = Math.min(230, window.innerWidth / 2);
+    const left = Math.min(Math.max(mid, half), window.innerWidth - half);
     const top = Math.min(a.top, b.top) - 46;
     return { top: top < 6 ? Math.max(a.bottom, b.bottom) + 10 : top, left };
   } catch {

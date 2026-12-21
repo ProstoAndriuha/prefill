@@ -1054,12 +1054,16 @@ export function Docs({
                 <button
                   key={h.pos}
                   style={{ paddingLeft: h.level * 10 }}
-                  onClick={() =>
-                    chain()
-                      .setTextSelection(h.pos + 1)
-                      .scrollIntoView()
-                      .run()
-                  }
+                  onClick={() => {
+                    if (phone) {
+                      // Navigate without focusing the editor and raising the keyboard.
+                      toggleOutline(false);
+                      const heading = editor.view.nodeDOM(h.pos);
+                      if (heading instanceof HTMLElement) heading.scrollIntoView({ block: "start" });
+                    } else {
+                      chain().setTextSelection(h.pos + 1).scrollIntoView().run();
+                    }
+                  }}
                 >
                   {h.text}
                 </button>

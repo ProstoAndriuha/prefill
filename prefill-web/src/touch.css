@@ -1,0 +1,86 @@
+/* Keep the app switcher on the short edge, leaving the long axis for content. */
+@media screen and (pointer: coarse), screen and (width < 60rem), screen and (max-height: 540px) {
+  aside.app-rail {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    padding-top: max(4px, env(safe-area-inset-top));
+    padding-left: env(safe-area-inset-left);
+    z-index: 20;
+  }
+  aside.app-rail > :is(nav, .app-rail-utils) { flex: none; }
+  aside.app-rail .app-rail-item::after { display: none; }
+  .app-rail-offset, .suite.suite--rail { padding-right: env(safe-area-inset-right); }
+  html:root { --app-rail-w: calc(52px + env(safe-area-inset-left)); }
+}
+
+@media screen and (width <= 600px), screen and (width < 60rem) and (height <= 500px) {
+  html:root { --app-rail-w: env(safe-area-inset-left, 0px); }
+  .app-rail-offset, .suite.suite--rail { --switcher-height: env(safe-area-inset-top); padding-top: env(safe-area-inset-top); }
+  .app-rail-offset .safe-top { padding-top: 0; }
+  .app-rail-offset .sidebar-shell aside > div:has(.app-menu-button) { height: 48px; }
+}
+button.app-menu-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--color-ink);
+  border-radius: 12px;
+}
+button.app-menu-button:active { background: var(--color-hair); }
+#prefill-apps {
+  margin: auto auto 0;
+  width: min(100%, 480px);
+  max-width: 100%;
+  max-height: 92dvh;
+  padding: 0;
+  border: none;
+  border-radius: 22px 22px 0 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  overscroll-behavior: contain;
+}
+#prefill-apps::backdrop { background: rgb(0 0 0 / 35%); }
+#prefill-apps > div { padding: 10px 16px max(16px, env(safe-area-inset-bottom)); }
+#prefill-apps header { display: flex; align-items: center; justify-content: space-between; font-weight: 650; font-size: 18px; }
+#prefill-apps header button { width: 44px; height: 44px; font-size: 24px; }
+#prefill-apps aside {
+  position: static;
+  width: auto;
+  display: block;
+  border: none;
+  padding: 0;
+  background: transparent;
+}
+#prefill-apps nav, #prefill-apps .app-rail-utils {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0,1fr));
+  gap: 8px;
+}
+#prefill-apps .app-rail-rule, #prefill-apps .app-rail-tile, #prefill-apps aside > span { display: none; }
+#prefill-apps .app-rail-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  height: 76px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rail-accent) 14%, var(--color-paper));
+  color: var(--color-ink);
+  font-size: 14px;
+}
+#prefill-apps .is-active { box-shadow: inset 0 0 0 2px var(--rail-accent); }
+#prefill-apps .app-rail-item::before { content: attr(data-tip); order: 1; }
+#prefill-apps .app-rail-home { grid-column: 1 / -1; }
+#prefill-apps .app-rail-utils { margin-top: 12px; }
+#prefill-apps .app-rail-home, #prefill-apps .app-rail-util { flex-direction: row; height: 48px; background: var(--color-side); }
+#prefill-apps .app-rail-util::before { content: attr(aria-label); font-size: 12px; }
+#prefill-apps .app-rail-avatar::before { content: "Account"; }
+#prefill-apps .app-rail-item:active { background: var(--color-hair); }
+@media (max-height: 500px) {
+  #prefill-apps .app-rail-item { height: 44px; flex-direction: row; }
+}

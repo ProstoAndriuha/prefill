@@ -1,3 +1,5 @@
+import { AppSwitcher } from "../../../../prefill-web/src/AppSwitcher";
+export { AppMenuButton, useAppMenu } from "../../../../prefill-web/src/AppSwitcher";
 import type { CSSProperties, MouseEvent } from "react";
 import { switchApp } from "./handoff";
 import { modKey } from "./platform";
@@ -39,7 +41,7 @@ export function AppRail({
   };
 
   return (
-    <aside className="app-rail" aria-label="Prefill apps">
+    <AppSwitcher><aside className="app-rail" aria-label="Prefill apps">
       <nav className="app-rail-group" aria-label="Workspace">
         <a
           href="/drive/?home=1"
@@ -100,7 +102,7 @@ export function AppRail({
           )}
         </div>
       )}
-    </aside>
+    </aside></AppSwitcher>
   );
 }
 

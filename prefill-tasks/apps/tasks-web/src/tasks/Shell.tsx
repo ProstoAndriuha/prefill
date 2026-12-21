@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppMenuButton } from "../AppRail";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePhone } from "../device";
 import { Loading } from "../ui";
 import { modKey, modName } from "../platform";
 import { handOffTo } from "../cross";
 import { dayKey, setClock, setWeekStart, shortDate } from "./dates";
-import { Back, Collapse, Gear, Mark, Menu, Search } from "./pixels";
+import { Back, Collapse, Gear, Mark, Menu, Search, ViewIcon } from "./pixels";
 import { QuickAdd, type QuickDefaults } from "./QuickAdd";
 import { AppRail } from "../AppRail";
 import { appPath, routePath } from "../base";
@@ -392,7 +393,7 @@ export function TasksApp({
   };
 
   const listHeaderRight = (l: (typeof lists)[number]) => (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="list-switch flex flex-wrap items-center gap-2">
       <button className="nbtn" onClick={() => columns.open("add")}>+ Add {l.data.layout === "board" ? "column" : "section"}</button>
       <div role="group" aria-label="Show as" className="flex border border-ink font-mono text-[12px] [&>button]:h-[30px] [&>button]:px-3 [&>button[aria-pressed=true]]:bg-ink [&>button[aria-pressed=true]]:text-paper">
         <button type="button" aria-pressed={l.data.layout !== "board"} onClick={() => store.editList(l.id, { layout: "list" })}>
@@ -523,7 +524,7 @@ export function TasksApp({
           tags={tags}
           tagCounts={c.tags}
           onOpen={(id) => go({ kind: "list", id })}
-          onAddList={(n) => store.addList(n)}
+          onAddList={(n) => go({ kind: "list", id: store.addList(n) })}
           onOpenTag={(name) => go({ kind: "tag", name })}
         />
       );
@@ -737,30 +738,45 @@ export function TasksApp({
     />
   );
 
+  // Actions opened from a task must remain mounted in every layout.
+  const overlays = (
+    <Fragment key="task-overlays">
+      {columns.overlay}
+      {quickAdd}
+      {datePicker}
+      {extraEl}
+      {planEl}
+      {weeklyEl}
+      {focusEl}
+      {paletteEl}
+      {helpEl}
+      {toast}
+    </Fragment>
+  );
+
   if (phone && detail) {
     return (
       <div className="app-rail-offset flex h-dvh flex-col bg-paper">
         {rail}
         {detail}
-        {datePicker}
-        {extraEl}
-        {toast}
+        {overlays}
       </div>
     );
   }
 
   if (phone) {
-    const tab = view.kind === "today" || view.kind === "upcoming" || view.kind === "calendar" ? view.kind : "more";
+    const tab = ["list", "lists", "tag"].includes(view.kind) ? "lists" : view.kind === "today" || view.kind === "upcoming" || view.kind === "calendar" ? view.kind : "more";
     return (
       <div className="app-rail-offset flex h-dvh flex-col bg-paper">
         {rail}
-        <header className="safe-top flex flex-none items-center gap-2.5 px-4 pb-1 pt-3">
+        <header className="task-nav safe-top flex flex-none items-center gap-2 px-4 pb-1 pt-3">
+          <AppMenuButton />
           {view.kind === "list" || view.kind === "tag" ? (
             <button type="button" onClick={() => go({ kind: "lists" })} className="-ml-2 flex h-11 items-center gap-1.5 px-2 text-[15px]">
               <Back /> Lists
             </button>
           ) : (
-            <span className="flex min-w-0 items-center gap-2">
+            <span className="task-brand flex min-w-0 items-center gap-2">
               <Mark size={18} />
               <span className="text-[14px] font-semibold tracking-tight">prefill</span>
               <span className="border-l border-hair pl-2 font-mono text-[10.5px] font-medium uppercase tracking-[.06em] text-muted">Tasks</span>
@@ -773,8 +789,8 @@ export function TasksApp({
             <Search />
           </button>
         </header>
-        <main className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-6 pt-1">{body}</main>
-        <PhoneTabs tab={tab} go={go} onAdd={openQuick} onMore={() => setMoreOpen(true)} />
+        <main className="task-content flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-6 pt-1">{body}</main>
+        <PhoneTabs tab={tab} moreOpen={moreOpen} go={go} onAdd={openQuick} onMore={() => setMoreOpen(true)} />
         {moreOpen && (
           <PhoneMore
             counts={c}
@@ -797,15 +813,7 @@ export function TasksApp({
             }}
           />
         )}
-        {columns.overlay}
-        {quickAdd}
-        {datePicker}
-        {extraEl}
-        {planEl}
-        {weeklyEl}
-        {focusEl}
-        {paletteEl}
-        {toast}
+        {overlays}
       </div>
     );
   }
@@ -842,31 +850,28 @@ export function TasksApp({
         </main>
       </div>
       {detail}
-      {columns.overlay}
-      {quickAdd}
-      {datePicker}
-      {extraEl}
-      {planEl}
-      {weeklyEl}
-      {focusEl}
-      {paletteEl}
-      {helpEl}
-      {toast}
+      {overlays}
     </div>
   );
 }
 
-function PhoneTabs({ tab, go, onAdd, onMore }: { tab: string; go: (v: View) => void; onAdd: () => void; onMore: () => void }) {
+function PhoneTabs({ tab, moreOpen, go, onAdd, onMore }: { tab: string; moreOpen: boolean; go: (v: View) => void; onAdd: () => void; onMore: () => void }) {
   const item = "flex min-h-[56px] min-w-0 flex-1 flex-col items-center justify-center gap-1 font-mono text-[10.5px]";
   return (
     <nav aria-label="Views" className="safe-bottom relative flex flex-none items-stretch border-t border-hair bg-side">
       <button type="button" aria-current={tab === "today" ? "page" : undefined} onClick={() => go({ kind: "today" })} className={`${item} ${tab === "today" ? "font-semibold text-ink shadow-[inset_0_3px_0_var(--brand)]" : "text-muted"}`}>
-        <span aria-hidden className={`size-4 border-2 border-current ${tab === "today" ? "bg-ink" : ""}`} />
+        <ViewIcon name="today" size={20} />
         Today
       </button>
       <button type="button" aria-current={tab === "upcoming" ? "page" : undefined} onClick={() => go({ kind: "upcoming" })} className={`${item} ${tab === "upcoming" ? "font-semibold text-ink shadow-[inset_0_3px_0_var(--brand)]" : "text-muted"}`}>
-        <span aria-hidden className={`size-4 border-2 border-current [background:radial-gradient(currentColor_.8px,transparent_1px)_0_0/4px_4px] ${tab === "upcoming" ? "!bg-ink" : ""}`} />
+        <ViewIcon name="upcoming" size={20} />
         Upcoming
+      </button>
+      <button type="button" aria-current={tab === "lists" ? "page" : undefined} onClick={() => go({ kind: "lists" })} className={`${item} ${tab === "lists" ? "font-semibold text-ink shadow-[inset_0_3px_0_var(--brand)]" : "text-muted"}`}>
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" strokeWidth="2">
+          <path d="M2 4h3m2 0h11M2 10h3m2 0h11M2 16h3m2 0h11" />
+        </svg>
+        Lists
       </button>
       <span className="phone-tab-add">
         <button type="button" onClick={onAdd} aria-label="New task" title="New task">
@@ -876,10 +881,10 @@ function PhoneTabs({ tab, go, onAdd, onMore }: { tab: string; go: (v: View) => v
         </button>
       </span>
       <button type="button" aria-current={tab === "calendar" ? "page" : undefined} onClick={() => go({ kind: "calendar" })} className={`${item} ${tab === "calendar" ? "font-semibold text-ink shadow-[inset_0_3px_0_var(--brand)]" : "text-muted"}`}>
-        <span aria-hidden className={`size-4 border-2 border-current [background:linear-gradient(currentColor,currentColor)_1px_3px/4px_1px_no-repeat,linear-gradient(currentColor,currentColor)_1px_1px/1px_7px_no-repeat,linear-gradient(currentColor,currentColor)_6px_6px/1px_2px_no-repeat] ${tab === "calendar" ? "bg-ink" : ""}`} />
+        <ViewIcon name="calendar" size={20} />
         Calendar
       </button>
-      <button type="button" aria-current={tab === "more" ? "page" : undefined} aria-expanded={tab === "more"} onClick={onMore} className={`${item} ${tab === "more" ? "font-semibold text-ink shadow-[inset_0_3px_0_var(--brand)]" : "text-muted"}`}>
+      <button type="button" aria-current={tab === "more" ? "page" : undefined} aria-expanded={moreOpen} onClick={onMore} className={`${item} ${tab === "more" ? "font-semibold text-ink shadow-[inset_0_3px_0_var(--brand)]" : "text-muted"}`}>
         <span aria-hidden className="flex size-4 flex-col items-center justify-center gap-[3px]">
           <i className={`block h-[2.5px] w-4 ${tab === "more" ? "bg-ink" : "bg-current"}`} />
           <i className={`block h-[2.5px] w-4 ${tab === "more" ? "bg-ink" : "bg-current"}`} />
@@ -1000,7 +1005,7 @@ function ListMenu({
         <Menu />
       </button>
       {open && (
-        <div role="menu" className="hard-shadow-sm absolute right-0 top-10 z-20 w-64 border border-ink bg-card py-1 text-[14px]">
+        <div role="menu" className="hard-shadow-sm absolute right-0 top-10 z-20 w-64 max-h-[65dvh] overflow-y-auto border border-ink bg-card py-1 text-[14px]">
           <div className="border-b border-hair px-3.5 pb-2.5 pt-1.5">
             <div className="mb-1.5 font-mono text-[11px] text-muted">Show completed</div>
             <div className="grid grid-cols-2 gap-1">

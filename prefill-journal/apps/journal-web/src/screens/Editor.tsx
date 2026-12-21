@@ -1,3 +1,4 @@
+import { AppMenuButton } from "../AppRail";
 import {DrivePicker} from "../DrivePicker";
 import { hasPageContent } from "../journal/copies";
 import { Glyph } from "./Glyph";
@@ -275,7 +276,7 @@ export function Editor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-hair pr-2 pl-2 md:flex-nowrap md:pl-3">
+      <header className="journal-nav flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-hair pr-2 pl-2 md:flex-nowrap md:pl-3">
         <span className="contents md:hidden">
           <IconBtn icon="chevron-left" label="Back to the list" onClick={onBack} />
         </span>
@@ -332,10 +333,11 @@ export function Editor({
             void add(files);
           }}
         />
+        <AppMenuButton />
       </header>
 
       {canWrite && (
-        <div className="relative z-20 my-3">
+        <div className="journal-tools relative z-20 my-3 shrink-0">
           <div className="tool-dock" role="toolbar" aria-label="Journal tools">
             <button
               aria-label="Write"
@@ -569,7 +571,7 @@ export function Editor({
         >
           {right ? (
             <>
-              <h1 className="flex h-12 items-baseline text-[26px] font-semibold tracking-[-0.02em]">{heading}</h1>
+              <h1 className="flex min-h-12 items-baseline text-[26px] font-semibold tracking-[-0.02em]">{heading}</h1>
               <MoodRow
                 mood={page?.mood}
                 custom={store.settings.customMoods ?? []}
@@ -689,7 +691,7 @@ function MoodRow({
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Mood for this day">
       {!open && (
-        <span className="flex items-center gap-2 sm:hidden">
+        <span className="flex items-center gap-2 md:hidden">
           {current ? (
             <span className="mood-chip" style={{ ["--mood" as string]: current.color }}>
               <span aria-hidden className="inline-block size-2 border border-ink" style={{ background: current.color }} />
@@ -701,8 +703,8 @@ function MoodRow({
           </button>
         </span>
       )}
-      <div className={`${open ? "flex" : "hidden sm:flex"} w-full flex-wrap items-center gap-1.5 sm:w-auto`}>
-      <span className="mr-1 hidden font-mono text-[11px] text-muted sm:inline">Mood</span>
+      <div className={`${open ? "flex" : "hidden md:flex"} w-full flex-wrap items-center gap-1.5 md:w-auto`}>
+      <span className="mr-1 hidden font-mono text-[11px] text-muted md:inline">Mood</span>
       {all.map((m) => {
         const on = mood === m.id;
         return (
@@ -778,7 +780,7 @@ function MoodRow({
         </button>
       )}
       {open && (
-        <button type="button" className="mood-chip border-dashed sm:hidden" onClick={() => { setOpen(false); setAdding(false); }}>
+        <button type="button" className="mood-chip border-dashed md:hidden" onClick={() => { setOpen(false); setAdding(false); }}>
           Done
         </button>
       )}

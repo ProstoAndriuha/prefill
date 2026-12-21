@@ -98,7 +98,11 @@ export function Board({
   const scrollBy = (dir: -1 | 1) => {
     const el = scroller.current;
     if (!el) return;
-    el.scrollBy({ left: dir * Math.max(240, el.clientWidth * 0.7), behavior: "smooth" });
+    const first = el.children[0];
+    const second = el.children[1];
+    if (!first || !second) return;
+    const step = second.getBoundingClientRect().left - first.getBoundingClientRect().left;
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
   };
 
   const colName = (id: string | null) => (id === null ? "Tasks" : (sections.find((s) => s.id === id)?.name ?? ""));
@@ -292,12 +296,12 @@ export function Board({
   const dragging = drag && tasks.find((t) => t.id === drag.id);
 
   return (
-    <div className="flex min-h-0 flex-col gap-3">
-      <div className="flex min-h-8 flex-wrap items-center gap-2 max-md:px-4">
+    <div className="kanban flex min-h-0 flex-col gap-3">
+      <div className="board-nav flex min-h-8 flex-wrap items-center gap-2 max-md:px-4">
         <p role="status" className="font-mono text-[12px] text-muted">
           {drag?.over ? `Moving to ${colName(drag.over.section)} · Esc to cancel` : moving ? `Move column to ${colName(moving.to)}` : ""}
         </p>
-        <div className="ml-auto flex items-center gap-1.5">
+        {columns.length > 1 && <div className="ml-auto flex items-center gap-1.5">
           <span className="font-mono text-[11px] text-muted">
             {columns.length} {columns.length === 1 ? "column" : "columns"}
           </span>
@@ -307,11 +311,11 @@ export function Board({
           <button type="button" className="board-scroll-btn" aria-label="Scroll columns right" title="More columns" disabled={!nav.right} onClick={() => scrollBy(1)}>
             ›
           </button>
-        </div>
+        </div>}
       </div>
       {hint && (
         <div className="board-hint mx-10 max-lg:mx-6 max-md:mx-4">
-          <span>Drag cards between columns, or use ••• for options. Columns are this list's sections.</span>
+          <span>Hold a card to drag it, or use ••• to move it.</span>
           <button type="button" onClick={dismissHint}>
             Got it
           </button>

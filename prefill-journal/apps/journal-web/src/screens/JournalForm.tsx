@@ -43,7 +43,7 @@ export function JournalForm({
   }
 
   return (
-    <form onSubmit={submit} aria-labelledby="nj-h" className="mx-auto flex w-full max-w-[560px] flex-col gap-6 px-5 py-10">
+    <form onSubmit={submit} aria-labelledby="nj-h" className="mx-auto flex w-full max-w-[560px] flex-col gap-6 px-5 py-10 max-md:gap-4 max-md:px-3 max-md:py-4">
         <div className="flex items-center justify-between">
           <h1 id="nj-h" className="text-[26px] font-semibold tracking-[-0.02em]">
             {editing ? "Journal details" : "New journal"}
@@ -62,15 +62,15 @@ export function JournalForm({
             maxLength={40}
             autoFocus={!editing}
             placeholder="Daily"
-            className="h-9 border border-hair bg-paper px-2.5 focus:border-ink text-[14px] font-normal outline-none placeholder:text-muted/70"
+            className="h-9 border border-hair bg-paper px-2.5 focus:border-ink text-[14px] max-md:text-base max-md:h-11 font-normal outline-none placeholder:text-muted/70"
           />
         </label>
 
         <Choice legend="Cover">
-          <div className="grid grid-cols-5 gap-2">
+          <div className="grid grid-cols-5 gap-2 max-sm:gap-1">
             {COVERS.map((c) => (
               <button type="button" key={c} className="opt" aria-pressed={j.cover === c} onClick={() => set({ cover: c })}>
-                <span aria-hidden className={`block h-[58px] w-[44px] border border-ink cover-${c}`} />
+                <span aria-hidden className={`block h-[58px] w-[44px] max-w-full border border-ink cover-${c}`} />
                 {COVER_LABEL[c]}
               </button>
             ))}

@@ -177,7 +177,7 @@ export function Settings({
                   <b className="block text-[14px] font-medium">Theme</b>
                   <span className={hint}>On this device. Auto follows the system's light or dark setting.</span>
                 </div>
-                <div role="group" aria-label="Theme" className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                <div role="group" aria-label="Theme" className="grid grid-cols-[repeat(auto-fit,minmax(84px,1fr))] gap-1.5">
                   {THEMES.map((t) => (
                     <button
                       key={t.id}

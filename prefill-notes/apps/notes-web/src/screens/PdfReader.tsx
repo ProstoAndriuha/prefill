@@ -78,7 +78,7 @@ export function PdfReader({ page, files, onChange }: { page: Entry<Page>; files:
     ro.observe(el);
     setWidth(el.clientWidth);
     return () => ro.disconnect();
-  }, []);
+  }, [pdf]);
 
   // Which page is in view, for the counter.
   useEffect(() => {
@@ -118,7 +118,8 @@ export function PdfReader({ page, files, onChange }: { page: Entry<Page>; files:
   if (error) return <Centered>{error}</Centered>;
   if (!pdf) return <Centered>Opening the PDF…</Centered>;
 
-  const fit = Math.max(320, width - (panel ? 280 : 0) - 48);
+  // The observer already reports the space left after the marks pane.
+  const fit = Math.max(120, width - 48);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div role="toolbar" aria-label="PDF tools" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-hair bg-paper px-3 py-1.5 text-[13px]">
@@ -132,8 +133,8 @@ export function PdfReader({ page, files, onChange }: { page: Entry<Page>; files:
         <Swatches label={tool === "pen" ? "Pen colour" : "Highlight colour"} colors={tool === "pen" ? INKS : COLORS} value={tool === "pen" ? ink : color} onPick={tool === "pen" ? setInk : setColor} />
         <span className="mx-1 hidden h-5 w-px bg-hair sm:block" />
         <label className="flex items-center gap-1 font-mono text-[12px]">
-          <span className="sr-only">Page</span>
           <input
+            aria-label="Page"
             type="number"
             min={1}
             max={pdf.numPages}
@@ -158,7 +159,7 @@ export function PdfReader({ page, files, onChange }: { page: Entry<Page>; files:
           Marks ({marks.all.length})
         </button>
       </div>
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <div ref={scroller} tabIndex={-1} className="min-w-0 flex-1 overflow-auto bg-side p-6 outline-none">
           <div className="mx-auto flex w-fit flex-col gap-4">
             {Array.from({ length: pdf.numPages }, (_, i) => (
@@ -188,7 +189,7 @@ function MarksPanel({ marks, go }: { marks: Marks; go: (n: number) => void }) {
   const list = marks.all.filter((m) => m.t !== "ink").sort((a, b) => a.page - b.page);
   const inks = marks.all.filter((m) => m.t === "ink").length;
   return (
-    <aside aria-label="Marks" className="w-[280px] shrink-0 overflow-y-auto border-l border-hair bg-paper p-3">
+    <aside aria-label="Marks" className="max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:max-w-[88%] w-[280px] shrink-0 overflow-y-auto border-l border-hair bg-paper p-3">
       <h2 className="m-0 mb-2 text-[13px] font-semibold">Highlights and notes</h2>
       {list.length === 0 && <p className="m-0 text-[13px] text-muted">Nothing yet. Pick Highlight and select some text, or Note and click the page.</p>}
       <ul className="m-0 flex list-none flex-col gap-2 p-0">

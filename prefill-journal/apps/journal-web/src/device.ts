@@ -2,7 +2,7 @@ import { BASE } from "./base";
 import { useSyncExternalStore } from "react";
 
 /** Phones get a one-thing-at-a-time layout: the page list, or one page. */
-const phoneQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 767px)") : null;
+const phoneQuery = typeof matchMedia === "function" ? matchMedia("(width < 60rem)") : null;
 
 export const isPhone = () => !!phoneQuery?.matches;
 

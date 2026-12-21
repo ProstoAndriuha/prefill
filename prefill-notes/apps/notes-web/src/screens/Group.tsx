@@ -1,3 +1,4 @@
+import { AppMenuButton } from "../AppRail";
 import type {LibraryView} from "./Library";
 import { lazy, Suspense, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { useContextMenu, type MenuItem } from "../ContextMenu";
@@ -38,6 +39,7 @@ export type GroupCtx = {
   onOpenPdf: (fileId: string) => void;
   onReveal: (page: string) => void;
   onExport: (page: Entry<Page>) => void;
+  pageActions?: MenuItem[];
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   /** Phone layout: one pane, a back button instead of tabs. */
@@ -272,18 +274,12 @@ export function Group({ leaf, index, ctx }: { leaf: Leaf; index: number; ctx: Gr
           </button>
         </div>
       ) : ctx.phone ? (
-        <div className="flex h-12 shrink-0 items-center gap-1 border-b border-hair bg-side px-1.5">
-          <button type="button" onClick={() => ctx.onBack?.()} className="flex h-10 shrink-0 items-center gap-1 px-1.5 text-[14px]">
-            <Icon name="chevron-left" />
-            <span>All pages</span>
+        <div className="note-nav flex h-12 shrink-0 items-center border-b border-hair px-2">
+          <button type="button" onClick={ctx.onBack} className="flex h-11 items-center gap-1 pr-2 text-[16px] font-medium">
+            <Icon name="chevron-left" /> Notes
           </button>
-          <span className="flex min-w-0 flex-1 items-center gap-2 px-1 text-[15px] font-medium">
-            {active && <PageGlyph page={active.data} />}
-            <span className="truncate">{active ? active.data.title || "Untitled" : ""}</span>
-          </span>
-          <BarButton icon="search" label="Search notes" onClick={ctx.search} />
-          <button className="action" onClick={() => ctx.library("Open pages")}>
-            Tabs {leaf.tabs.length}
+          <button className="ml-auto flex h-11 items-center gap-1.5 px-2 text-sm" onClick={() => ctx.library("Open pages")} aria-label={`Open pages, ${leaf.tabs.length} tabs`}>
+            <Icon name="file" /> {leaf.tabs.length}
           </button>
           <BarButton icon="plus" label="New page" onClick={() => ctx.library("New")} />
           <BarButton
@@ -292,23 +288,16 @@ export function Group({ leaf, index, ctx }: { leaf: Leaf; index: number; ctx: Gr
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               cm.at(r.right - 200, r.bottom + 2, [
+                { label: "Search notes", icon: "search", onSelect: ctx.search },
                 ...(active ? [{ label: "Page options", onSelect: () => ctx.library({ kind: "manage", id: active.id }) }] : []),
                 { label: "New drawing", icon: "canvas", onSelect: ctx.onNewCanvas },
-                ...(active
-                  ? ([
-                      "sep",
-                      {
-                        label: isCanvas(active.data) ? "Export as SVG" : isPdfPage(active.data) ? "Export highlights" : "Export as markdown",
-                        icon: "download",
-                        onSelect: () => ctx.onExport(active),
-                      },
-                      { label: "Close this page", icon: "x", onSelect: () => dispatch({ type: "close", group: leaf.id, page: active.id }) },
-                    ] as MenuItem[])
-                  : []),
+                ...(ctx.pageActions ?? []),
+                ...(active ? ["sep", { label: "Close this page", icon: "x", onSelect: () => dispatch({ type: "close", group: leaf.id, page: active.id }) }] as MenuItem[] : []),
                 { label: "Reopen closed page", icon: "undo", disabled: !ws.closed.length, onSelect: () => dispatch({ type: "reopen" }) },
               ]);
             }}
           />
+          {!ctx.focusMode && <AppMenuButton />}
         </div>
       ) : (
         <div className="flex h-10 shrink-0 items-center border-b border-hair bg-side pointer-coarse:h-12">
@@ -447,7 +436,7 @@ export function Group({ leaf, index, ctx }: { leaf: Leaf; index: number; ctx: Gr
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setZone(null);
         }}
       >
-        <div className="h-full overflow-y-auto">
+        <div className="note-scroll h-full overflow-y-auto">
           {active ? (
             isPdfPage(active.data) ? (
               <Suspense fallback={<div className="grid h-full min-h-[40dvh] place-items-center font-mono text-[12px] text-muted">Opening the reader…</div>}>

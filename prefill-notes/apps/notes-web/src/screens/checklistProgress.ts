@@ -39,7 +39,7 @@ function build(doc: PMNode, hidden: Set<number>, onToggle: (offset: number) => v
   const decos: Decoration[] = [];
   doc.forEach((node, offset, index) => {
     if (node.type.name !== "heading") return;
-    const after = doc.child(index + 1);
+    const after = doc.maybeChild(index + 1);
     if (!after || after.type.name !== "taskList") return;
     let total = 0;
     let done = 0;

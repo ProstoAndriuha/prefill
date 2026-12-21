@@ -1,3 +1,4 @@
+import { useAppMenu } from "../AppRail";
 import type { ColumnControls } from "./Columns";
 import { useEffect, useRef, useState } from "react";
 import { longDate } from "./dates";
@@ -135,6 +136,7 @@ export function TodayScreen({
   const [doneOpen, setDoneOpen] = useState(false);
   // Rows kept in place by the "Show completed" setting (or the Undo window) stay in these lists,
   // so the tick animation plays and the completed task does not vanish under the pointer.
+  const compact = useAppMenu();
   const { openOverdue } = v;
   const openDue = v.due.filter((t) => t.data.done === null);
   const doneOverdue = v.overdue.length - openOverdue.length;
@@ -157,25 +159,41 @@ export function TodayScreen({
   };
   return (
     <>
-      <Heading
-        title="Today"
-        sub={`${longDate(day)} · encrypted on this device`}
-        right={
-          v.total > 0 ? (
-            <div className="flex flex-col items-end gap-2 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:gap-2.5">
-              <div className="flex items-center gap-2">
-                {onPlan && (
-                  <button type="button" className="nbtn h-8" onClick={onPlan}>
-                    Plan my day
-                  </button>
-                )}
-                <Meter total={v.total} finished={v.finished} onReview={reviewDone} />
+      {compact ? (
+        <div className="today-summary">
+          <div>
+            <h1>Today</h1>
+            <p>{longDate(day)}</p>
+          </div>
+          {v.total > 0 && onPlan && <button type="button" onClick={onPlan}>Plan my day</button>}
+          {v.total > 0 && (
+            <button className="day-progress" type="button" onClick={reviewDone} aria-label={`${v.finished} of ${v.total} done today. Show completed tasks`}>
+              <span><i style={{ width: `${100 * v.finished / v.total}%` }} /></span>
+              {v.finished} of {v.total} done
+            </button>
+          )}
+        </div>
+      ) : (
+        <Heading
+          title="Today"
+          sub={`${longDate(day)} · encrypted on this device`}
+          right={
+            v.total > 0 ? (
+              <div className="flex flex-col items-end gap-2 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:gap-2.5">
+                <div className="flex items-center gap-2">
+                  {onPlan && (
+                    <button type="button" className="nbtn h-8" onClick={onPlan}>
+                      Plan my day
+                    </button>
+                  )}
+                  <Meter total={v.total} finished={v.finished} onReview={reviewDone} />
+                </div>
+                <span className="font-mono text-[12px] text-muted">{`${v.finished} of ${v.total} done today`}</span>
               </div>
-              <span className="font-mono text-[12px] text-muted">{`${v.finished} of ${v.total} done today`}</span>
-            </div>
-          ) : undefined
-        }
-      />
+            ) : undefined
+          }
+        />
+      )}
       {planned > 0 && (
         <p className={`-mt-4 font-mono text-[12px] max-md:-mt-2 max-md:px-4 ${over ? "text-ink" : "text-muted"}`} role={over ? "status" : undefined}>
           {over ? `⚠ About ${durationLabel(planned)} of estimates planned — more than your ${dayHours}h day.` : `About ${durationLabel(planned)} of estimates planned.`}
@@ -358,13 +376,13 @@ export function ListsScreen({
   const [name, setName] = useState("");
   return (
     <>
-      <Heading title="Lists" />
+      <Heading title="Lists" sub="Open a list to switch between List and Board." />
       <div className="task-card">
         {lists.map((l) => (
           <button key={l.id} type="button" onClick={() => onOpen(l.id)} className="task-row w-full text-left text-[15px]">
             <Swatch pattern={PATTERNS[l.data.pattern % PATTERNS.length]} size={18} />
             <span className="min-w-0 flex-1 truncate">{l.data.name || "Untitled list"}</span>
-            <span className="font-mono text-[12px] text-muted">{counts.get(l.id) ?? ""}</span>
+            <span className="text-[13px] text-muted">{l.data.layout === "board" ? "Board" : "List"} · {counts.get(l.id) ?? 0}</span>
             <Chevron />
           </button>
         ))}
@@ -377,7 +395,8 @@ export function ListsScreen({
           }}
         >
           <Plus />
-          <input aria-label="New list" value={name} onChange={(e) => setName(e.target.value)} placeholder="New list" enterKeyHint="done" className="min-w-0 flex-1 bg-transparent py-3 text-[15px] outline-none" />
+          <input aria-label="New list" value={name} onChange={(e) => setName(e.target.value)} placeholder="New list" enterKeyHint="done" className="min-w-0 flex-1 bg-transparent py-3 text-base outline-none" />
+          <button type="submit" className="nbtn solid disabled:opacity-40" disabled={!name.trim()}>Create</button>
         </form>
       </div>
       {tags.length > 0 && (

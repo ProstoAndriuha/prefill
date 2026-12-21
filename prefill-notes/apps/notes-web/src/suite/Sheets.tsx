@@ -513,17 +513,21 @@ function MobileForm({ model, tick, onChanged }: { model: Model; tick: number; on
   const [index, setIndex] = useState<number | "new">(records[0] ?? "new");
   const [form, setForm] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState("");
+  // Only load a draft when changing records. Selection polling must never reset typing.
   useEffect(() => {
     const next: Record<string, string> = {};
     for (let c = 1; c <= colsN; c++) next[col(c - 1)] = index === "new" ? "" : cell(index, c);
     setForm(next);
-    setSaved("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, tick]);
+  }, [index, sheet, model]);
   const current = index === "new" ? Math.max(2, rowsN + 1) : index;
   const pos = index === "new" ? records.length : records.indexOf(index);
   const save = () => {
-    for (let c = 1; c <= colsN; c++) model.setUserInput(sheet, current, c, form[col(c - 1)] ?? "");
+    for (let c = 1; c <= colsN; c++) {
+      // Unchanged cells may contain formulas behind their displayed values.
+      const value = form[col(c - 1)] ?? "";
+      if (value !== cell(current, c)) model.setUserInput(sheet, current, c, value);
+    }
     setSaved(index === "new" ? `Added as row ${current}` : `Saved row ${current}`);
     if (index === "new") setIndex(current);
     onChanged();
@@ -548,7 +552,7 @@ function MobileForm({ model, tick, onChanged }: { model: Model; tick: number; on
         {headers.map((h, i) => (
           <label key={i}>
             <span>{h || col(i)}</span>
-            <input aria-label={h || col(i)} value={form[col(i)] ?? ""} onChange={(e) => setForm({ ...form, [col(i)]: e.target.value })} placeholder={h || col(i)} />
+            <input aria-label={h || col(i)} value={form[col(i)] ?? ""} onChange={(e) => { setSaved(""); setForm({ ...form, [col(i)]: e.target.value }); }} placeholder={h || col(i)} />
           </label>
         ))}
         <button type="submit" className="solid h-11 w-full text-[14px]">{index === "new" ? "Add record" : "Save changes"}</button>
@@ -592,7 +596,8 @@ export default function Sheets({
   const [revision, refresh] = useState(0);
   const [error, fail] = useState("");
   const [notice, setNotice] = useState("");
-  const [tick, setTick] = useState(0);
+  const [, setTick] = useState(0);
+  const [recordVersion, setRecordVersion] = useState(0);
   const [menu, setMenu] = useState<string | null>(null);
   const [viz, setViz] = useState<{ sel: Selection; suggested: boolean } | null>(null);
   const [mobileView, setMobileView] = useState<"grid" | "records" | "form">("grid");
@@ -920,7 +925,7 @@ export default function Sheets({
   };
   const menuBtn = (id: string, label: string) => (
     <div className="sheet-menu-wrap">
-      <button type="button" className="sheet-menu-btn" aria-haspopup="menu" aria-expanded={menu === id} onClick={() => setMenu((m) => (m === id ? null : id))}>
+      <button type="button" className="sheet-menu-btn" aria-haspopup="menu" aria-expanded={menu === id} onClick={() => { setFormatOpen(false); setMenu((m) => (m === id ? null : id)); }}>
         {label} <span aria-hidden>▾</span>
       </button>
       {menu === id && menus(id)}
@@ -969,7 +974,7 @@ export default function Sheets({
         <button type="button" role="menuitemcheckbox" aria-checked={gridLines} onClick={() => { try { model.setShowGridLines(sheetIndex, !gridLines); refresh((r) => r + 1); commit(); } catch { /* ignore */ } setMenu(null); }}>Gridlines</button>
         <button type="button" role="menuitemcheckbox" aria-checked={frozen} onClick={() => { try { model.setFrozenRowsCount(sheetIndex, frozen ? 0 : 1); refresh((r) => r + 1); commit(); } catch { /* ignore */ } setMenu(null); }}>Freeze header row</button>
         <div className="doc-menu-sep" />
-        <div className="doc-menu-label">On phones</div>
+        <div className="doc-menu-label">Spreadsheet view</div>
         <button type="button" role="menuitemradio" aria-checked={mobileView === "grid"} onClick={() => { setMobileView("grid"); setMenu(null); }}>Grid view</button>
         <button type="button" role="menuitemradio" aria-checked={mobileView === "records"} onClick={() => { setMobileView("records"); setMenu(null); }}>Records (cards)</button>
         <button type="button" role="menuitemradio" aria-checked={mobileView === "form"} onClick={() => { setMobileView("form"); setMenu(null); }}>Form view</button>
@@ -986,7 +991,7 @@ export default function Sheets({
           </button>
         </div>
       )}
-      {!phone && (
+      {!phone && mobileView === "grid" && (
         <div className="tools sheet-toolbar" role="toolbar" aria-label="Spreadsheet tools">
           <button type="button" className="sheet-ico" aria-label="Undo" title="Undo" onClick={() => { try { model.undo(); refresh((r) => r + 1); commit(); } catch { /* ignore */ } }}>
             ↶
@@ -1042,26 +1047,28 @@ export default function Sheets({
           )}
         </div>
       )}
-      {phone && (
+      {(phone || mobileView !== "grid") && (
         <div className="sheet-mobile-bar" role="tablist" aria-label="Spreadsheet view">
           {(["grid", "records", "form"] as const).map((v) => (
-            <button key={v} type="button" role="tab" aria-selected={mobileView === v} onClick={() => setMobileView(v)}>
+            <button key={v} type="button" role="tab" aria-selected={mobileView === v} onClick={() => { setFormatOpen(false); setMenu(null); setMobileView(v); }}>
               {v === "grid" ? "Grid" : v === "records" ? "Records" : "Form"}
             </button>
           ))}
           <span className="ml-auto" />
+          {mobileView === "grid" && <>
           <button type="button" className="sheet-mobile-fit" onClick={toggleFit} aria-pressed={fit}>
             Fit
           </button>
           <button type="button" className="sheet-mobile-viz" onClick={openVisualize}>
             ▥ Visualize
           </button>
+          </>}
         </div>
       )}
-      <div ref={stage} className="sheet-stage" data-view={phone ? mobileView : "grid"}>
+      <div ref={stage} className="sheet-stage" data-view={mobileView}>
         <Canvas key={revision} model={model} />
-        {phone && mobileView === "records" && <MobileRecords model={model} tick={tick + revision} onChanged={() => { commit(); setTick((t) => t + 1); }} />}
-        {phone && mobileView === "form" && <MobileForm model={model} tick={tick + revision} onChanged={() => { commit(); setTick((t) => t + 1); }} />}
+        {mobileView === "records" && <MobileRecords model={model} tick={recordVersion + revision} onChanged={() => { commit(); setRecordVersion((t) => t + 1); }} />}
+        {mobileView === "form" && <MobileForm model={model} tick={recordVersion + revision} onChanged={() => { commit(); setRecordVersion((t) => t + 1); }} />}
         {assist && (
           <div className="formula-assist" role="status" aria-live="polite">
             {assist.info ? (
@@ -1135,9 +1142,9 @@ export default function Sheets({
               </>
             ) : selectionHint}
           </span>
-          <button type="button" onClick={() => setMobileView("records")}>
-            Records
-          </button>
+          {menuBtn("insert", "Insert")}
+          {menuBtn("data", "Data")}
+          {menuBtn("view", "View")}
           <button type="button" onClick={() => { save.current(encodeStable()); flash("Saved"); }}>
             Save
           </button>

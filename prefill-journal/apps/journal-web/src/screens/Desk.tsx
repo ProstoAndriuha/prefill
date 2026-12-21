@@ -1,3 +1,4 @@
+import { AppMenuButton } from "../AppRail";
 import { Actions, type Action } from "./Actions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Me } from "../api";
@@ -311,6 +312,7 @@ export function Desk({
             <div className={`flex h-10 shrink-0 items-center border-b border-hair px-2 ${sidebar ? "md:hidden" : ""}`}>
               <span className="contents md:hidden">
                 <IconBtn icon="chevron-left" label="Back to the list" onClick={() => setShowList(true)} />
+                <AppMenuButton />
               </span>
               <span className="contents max-md:hidden">
                 <IconBtn icon="sidebar" label="Show the sidebar (Alt B)" onClick={() => setSidebar(true)} />
@@ -324,7 +326,7 @@ export function Desk({
       <StatusBar
         me={me}
         save={store.save}
-        words={words}
+        words={phone && showList ? null : words}
         days={written}
         theme={theme}
         onPlan={() => onOpenSecurity("plan")}
@@ -410,7 +412,7 @@ function StatusBar({
   const { plan } = me;
   const saveText = save.kind === "error" ? save.message : SAVE_LABEL[save.kind];
   return (
-    <footer className="flex h-[calc(2rem+env(safe-area-inset-bottom))] shrink-0 items-stretch overflow-hidden border-t border-hair bg-side pb-[env(safe-area-inset-bottom)] font-mono text-[12px] whitespace-nowrap">
+    <footer data-editor={words !== null} data-save={save.kind} data-recovery={me.user.recovery_key_set} className="flex h-[calc(2rem+env(safe-area-inset-bottom))] shrink-0 items-stretch overflow-hidden border-t border-hair bg-side pb-[env(safe-area-inset-bottom)] font-mono text-[12px] whitespace-nowrap">
       <span role="status" aria-live="polite" title={saveText} className="flex w-10 shrink-0 items-center justify-center bg-ink text-paper">
         <span key={save.kind} className="save-icon-pop flex items-center justify-center">
           {save.kind === "saving" ? <Dither className="size-4 [--px:2px]" /> : <Icon name={save.kind === "saved" ? "check" : "alert"} />}
@@ -478,7 +480,7 @@ function StatusBar({
 
 function Empty({ onDaily, onOwn }: { onDaily: () => void; onOwn: () => void }) {
   return (
-    <section className="relative flex min-h-[520px] w-full flex-1 items-center justify-center overflow-hidden px-6 py-12 text-muted">
+    <section className="journal-welcome relative flex min-h-[520px] w-full flex-1 items-center justify-center overflow-hidden px-6 py-12 text-muted">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 opacity-80 [background-image:radial-gradient(var(--color-hair)_1px,transparent_1.2px)] [background-size:16px_16px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_74%)]"

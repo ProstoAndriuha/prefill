@@ -248,8 +248,8 @@ export function Calendar({
   const status = drag?.kind === "move" && drag.target ? `Moving to ${rangeTitle("day", [drag.target.day], drag.target.day)}${drag.target.min !== null ? `, ${timeLabel(toTime(drag.target.min))}` : ", no time"} · Esc to cancel` : drag?.kind === "resize" ? `Estimate ${durationLabel(Math.max(SNAP, snap(drag.est + ((drag.y - drag.startY) / HOUR) * 60)))}` : "";
 
   const header = (
-    <div className="flex flex-wrap items-center gap-3 max-md:px-4">
-      <h1 className="mr-auto text-[28px] font-semibold tracking-[-.02em] max-md:w-full max-md:text-[24px]">{rangeTitle(mode, days, anchor)}</h1>
+    <div className="flex flex-wrap items-center gap-3 max-md:gap-2 max-md:px-3 max-md:justify-between max-md:[&_button]:h-10 max-md:[&_button]:px-2">
+      <h1 className="mr-auto text-[28px] font-semibold tracking-[-.02em] max-sm:w-full max-md:text-[22px]">{rangeTitle(mode, days, anchor)}</h1>
       <div className="flex border border-ink">
         <button type="button" aria-label="Earlier" onClick={() => step(-1)} className="grid h-[30px] w-9 place-items-center [&>svg]:rotate-180">
           <Chevron />
@@ -269,7 +269,7 @@ export function Calendar({
         ))}
       </div>
       {!phone && (
-        <span className="flex items-center gap-1 font-mono text-[12px] text-muted">
+        <span className="flex items-center gap-1 font-mono text-[12px] text-muted pointer-coarse:hidden">
           <span className="kbd">G</span> then <span className="kbd">C</span>
         </span>
       )}
@@ -351,13 +351,13 @@ export function Calendar({
   return (
     <>
       {header}
-      <p role="status" className="-mt-4 h-4 font-mono text-[12px] text-muted max-md:px-4">
+      <p role="status" className="-mt-4 h-4 empty:hidden font-mono text-[12px] text-muted max-md:px-4">
         {status}
       </p>
       <div className="flex items-start gap-5 max-xl:flex-col">
-        <div className="min-w-0 flex-1 border border-ink bg-card max-lg:w-full max-md:border-x-0">
+        <div className="min-w-0 flex-1 border border-ink bg-card max-xl:w-full max-md:border-x-0">
           <div className={mode === "week" ? "overflow-x-auto" : ""}>
-            <div className={mode === "week" && phone ? "min-w-[680px]" : ""}>
+            <div className={mode === "week" ? "min-w-[680px]" : ""}>
               {/* day heads */}
               <div className="grid border-b border-hair" style={{ gridTemplateColumns: `56px repeat(${cols}, minmax(0,1fr))` }}>
                 <span />

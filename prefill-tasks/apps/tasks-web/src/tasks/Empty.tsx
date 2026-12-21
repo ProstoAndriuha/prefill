@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
  */
 export function Empty({ art, title, text, action }: { art: ReactNode; title: string; text: string; action?: ReactNode }) {
   return (
-    <div className="relative overflow-hidden border border-ink bg-card px-6 py-9 text-center shadow-[4px_4px_0_var(--color-ink)] max-md:shadow-[3px_3px_0_var(--color-ink)]">
+    <div className="task-empty relative shrink-0 overflow-hidden border border-ink bg-card px-6 py-9 text-center shadow-[4px_4px_0_var(--color-ink)] max-md:shadow-[3px_3px_0_var(--color-ink)]">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 opacity-70 [background-image:radial-gradient(var(--color-hair)_1px,transparent_1.2px)] [background-size:14px_14px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_76%)]"

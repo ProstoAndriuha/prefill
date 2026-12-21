@@ -1,3 +1,4 @@
+import { AppMenuButton } from "../AppRail";
 import type {LibraryView} from "./Library";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { useContextMenu, type MenuItem } from "../ContextMenu";
@@ -519,6 +520,7 @@ export function Sidebar({
       <div className="@container flex h-10 shrink-0 items-center justify-between gap-2 border-b border-hair pr-2 pl-4">
         <span className="flex min-w-0 items-center gap-2">
           <Logo />
+          <AppMenuButton />
         </span>
         <span className="flex shrink-0">
           <span className="contents max-md:hidden"><IconBtn icon="sidebar" label="Hide the sidebar (Alt B)" onClick={onCollapse} /></span>

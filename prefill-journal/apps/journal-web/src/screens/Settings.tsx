@@ -73,7 +73,7 @@ export function Settings({ me, store, onBack, onAccount }: { me: Me; store: Jour
         </nav>
       </aside>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[700px] flex-col gap-8 px-5 pb-16 pt-5 md:px-8 md:pt-10">
+        <div className="@container mx-auto flex w-full max-w-[700px] flex-col gap-8 px-5 pb-16 pt-5 md:px-8 md:pt-10">
           <h1 className="hidden text-[26px] font-semibold tracking-[-0.02em] md:block">Settings</h1>
           <select
             aria-label="Settings section"
@@ -198,12 +198,12 @@ function Section({ id, title, note, children }: { id: string; title: string; not
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+    <div className="flex flex-col gap-3 py-4 @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-6">
       <div className="min-w-0">
         <p className="text-[14.5px] font-medium break-words">{label}</p>
         {hint && <p className="mt-0.5 max-w-[440px] text-[13px] leading-[1.45] text-muted">{hint}</p>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="max-w-full @xl:max-w-[65%]">{children}</div>
     </div>
   );
 }

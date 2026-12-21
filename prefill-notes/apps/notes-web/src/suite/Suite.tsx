@@ -1,3 +1,4 @@
+import { AppMenuButton } from "../AppRail";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppGlyph } from "../AppMenu";
 import { AppRail } from "../AppRail";
@@ -291,7 +292,7 @@ function SuiteSettings({ me, onBack, onOpenSecurity, onLogout }: { me: Me; onBac
                     <b className="block text-[14px] font-medium">Theme</b>
                     <span className={hint}>On this device. Auto follows the system's light or dark setting.</span>
                   </div>
-                  <div role="group" aria-label="Theme" className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  <div role="group" aria-label="Theme" className="grid grid-cols-[repeat(auto-fit,minmax(84px,1fr))] gap-1.5">
                     {THEMES.map((t) => (
                       <button
                         key={t.id}
@@ -1178,7 +1179,7 @@ export default function Suite(props: Props) {
       <input aria-label="Title" className="title" value={current.data.name} onChange={(e) => change(current, { ...current.data, name: e.target.value })} />
     )
   ) : (
-    <input ref={query} className="search" aria-label="Search files" placeholder={`Search files      ${modKey} K`} value={search} onChange={(e) => find(e.target.value)} />
+    <input ref={query} className="search" aria-label="Search files" placeholder={phone ? "Search files" : `Search files      ${modKey} K`} value={search} onChange={(e) => find(e.target.value)} />
   );
 
   return (
@@ -1213,15 +1214,16 @@ export default function Suite(props: Props) {
         }}
       />
       <header className="mast">
+        <AppMenuButton />
         {!current && view !== "Home" && (
           <button type="button" className="mobile mast-menu-btn" aria-label={menu ? "Close menu" : "Open menu"} aria-expanded={menu} onClick={() => toggle(!menu)}>
-            ☰
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" strokeWidth="1.8"><path d="M2 5h16M2 10h16M2 15h16" /></svg>
           </button>
         )}
         {current && (
           <button
             type="button"
-            className="mast-back"
+            className="mast-back" aria-label="Back to library"
             disabled={transferring}
             onClick={() =>
               account(() => {
@@ -1283,7 +1285,7 @@ export default function Suite(props: Props) {
         )}
         {!current && view !== "Home" && (
           <button type="button" className="mast-primary mobile" aria-label={primaryLabel} title={primaryLabel} onClick={() => { toggle(false); primaryAction(); }}>
-            <span aria-hidden>{app === "drive" ? "↑" : "＋"}</span>
+            <span aria-hidden>{app === "drive" ? "↑" : "＋"}</span><span className="primary-label">{app === "drive" ? "Upload" : "New"}</span>
           </button>
         )}
         {current && phone ? (
@@ -1470,7 +1472,7 @@ export default function Suite(props: Props) {
                 <button onClick={() => act(() => create("sheets"))}>Sheet</button>
               </div>
             ) : (
-              <button onClick={trigger}>↑ Import {app === "docs" ? "Markdown" : "CSV or XLSX"}</button>
+              <button onClick={() => { toggle(false); trigger(); }}>↑ Import {app === "docs" ? "Markdown" : "CSV or XLSX"}</button>
             )}
             <nav aria-label="Library">
               {((app === "drive"
@@ -1614,10 +1616,10 @@ export default function Suite(props: Props) {
                       ))}
                     </select>
                     <div className="layout-toggle" role="group" aria-label="Layout">
-                      <button type="button" aria-pressed={layout === "list"} title="List view" onClick={() => setLayout("list")}>
+                      <button type="button" aria-pressed={layout === "list"} title="List view" aria-label="List view" onClick={() => setLayout("list")}>
                         ☰
                       </button>
-                      <button type="button" aria-pressed={layout === "grid"} title="Grid view" onClick={() => setLayout("grid")}>
+                      <button type="button" aria-pressed={layout === "grid"} title="Grid view" aria-label="Grid view" onClick={() => setLayout("grid")}>
                         ▦
                       </button>
                     </div>
@@ -1862,6 +1864,16 @@ export default function Suite(props: Props) {
               </>
             )}
           </section>
+          {phone && view !== "Home" && !checked.size && (
+            <nav className="library-tabs" aria-label="Library shortcuts">
+              {(["My files", "Recent", "Starred", "Trash"] as const).map((v, i) => (
+                <button type="button" key={v} aria-current={view === v && !folder && !search ? "page" : undefined} onClick={() => home("", v)}>
+                  <Icon name={([ "file", "undo", "pin", "trash" ] as const)[i]} />
+                  {v === "My files" && app === "drive" ? "Files" : labelFor(v)}
+                </button>
+              ))}
+            </nav>
+          )}
           {checked.size > 0 && (
             <div className="bulk-bar" role="region" aria-label="Bulk actions">
               <b>{checked.size} selected</b>

@@ -2,6 +2,8 @@
 @source "./";
 
 @theme {
+  /* Keep md in sync with usePhone in device.ts. */
+  --breakpoint-md: 60rem;
   --color-paper: #f7f6f2;
   --color-ink: #0b0b0b;
   --color-side: #efede7;
@@ -347,7 +349,7 @@ html[data-theme="terminal"] {
 
 /* The sidebar opens and closes in discrete steps, like the rest of the app's motion: the column
    steps its width while the panel slides and fades inside it. Reduced motion is handled globally. */
-@media (min-width: 768px) {
+@media (width >= 60rem) {
   .sidebar-shell { transition: width 150ms steps(4); }
   .sidebar-slide { transition: transform 150ms steps(4), opacity 150ms steps(4); }
   .sidebar-slide[data-open="false"] {
@@ -837,7 +839,7 @@ html[data-accent="mono"] .reflection-activity i[data-lv="4"] { background: var(-
 .side-month::after { content: ""; flex: 1; height: 1px; background: var(--color-hair); }
 .side-mood-dot { width: 7px; height: 7px; flex: none; border: 1px solid var(--color-ink); }
 .journal-bottom-nav { display: none; }
-@media (max-width: 767px) {
+@media (width < 60rem) {
   .journal-bottom-nav { display: flex; flex: none; border-top: 1px solid var(--color-hair); background: var(--color-side); padding-bottom: env(safe-area-inset-bottom); position: relative; z-index: 25; }
   .journal-bottom-nav button { flex: 1; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: 10.5px var(--font-mono); color: var(--color-muted); }
   .journal-bottom-nav button[aria-current="page"] { color: var(--color-ink); font-weight: 600; box-shadow: inset 0 3px 0 var(--brand); }
@@ -934,3 +936,62 @@ aside.app-rail .app-rail-item:hover::after, aside.app-rail .app-rail-item:focus-
   .app-rail-rule { margin: 2px 0; }
 }
 @media print { .app-rail { display: none !important; } .app-rail-offset { padding-left: 0 !important; } }
+
+@media (max-height: 520px) {
+  .journal-welcome { min-height: max-content; padding-block: 12px; }
+  .journal-welcome svg, .journal-welcome svg + p { display: none; }
+  .journal-welcome h2 ~ * { margin-top: 8px; }
+}
+
+@media (width < 60rem) {
+  .tool-dock { flex-wrap: nowrap; justify-content: safe center; }
+  .tool-dock > * { flex-shrink: 0; }
+  .sheet > h1 { font-size: clamp(20px, 6vw, 26px); }
+  .sheet .mood-chip { min-height: 32px; }
+}
+@media (max-height: 520px) {
+  .journal-tools { margin-block: 4px; }
+  .journal-tools .tool-dock { padding: 2px; }
+
+}
+
+@media screen and (width <= 600px), screen and (width < 60rem) and (height <= 500px) {
+  .journal-nav { min-height: 48px; flex-wrap: nowrap; gap: 0; }
+  .journal-nav button { min-height: 44px; }
+  .journal-nav > button { min-width: 40px; }
+  .journal-nav p { overflow: hidden; }
+  .journal-tools .tool-dock > i:last-of-type:has(+ [aria-label="Text size"]) { display: none; }
+  .journal-nav p { font-size: 14px; }
+  .journal-tools {
+    order: 1;
+    margin: 0;
+    border-top: 1px solid var(--color-hair);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .journal-tools .tool-dock {
+    width: 100%;
+    max-width: none;
+    padding: 5px 8px;
+    gap: 3px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--color-paper);
+  }
+  .journal-tools .tool-dock button { min-width: 44px; height: 44px; border-radius: 10px; }
+  .journal-tools .tool-dock .insert-tool { background: var(--color-side); }
+  .sheet { padding: 18px 20px 44px; background-position: 0 60px; }
+  .sheet::before { height: 60px; }
+  .sheet > h1 { font-size: clamp(21px, 6vw, 26px); min-height: 42px; }
+  .sheet .mood-chip { border-radius: 16px; padding-inline: 10px; }
+  footer[data-editor="true"][data-recovery="true"]:is([data-save="saved"],[data-save="saving"]) { display: none; }
+}
+@media (height <= 500px) {
+  .journal-tools .tool-dock { padding-block: 2px; }
+  .sheet { padding-top: 6px; background-position: 0 40px; }
+  .sheet::before { height: 40px; }
+  .sheet > h1 { font-size: 21px; min-height: 34px; }
+}
+@media (max-width: 480px) {
+  .reflection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

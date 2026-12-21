@@ -1,3 +1,4 @@
+import { AppMenuButton } from "../AppRail";
 import { Fragment, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "../icons";
 import { dayToDate, firstLine, localDay, onThisDay } from "../journal/look";
@@ -155,6 +156,7 @@ export function Sidebar({
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-hair pr-2 pl-4">
         <span className="flex min-w-0 items-center gap-2">
           <Logo />
+          <AppMenuButton />
         </span>
         <span className="flex shrink-0">
           <span className="contents max-md:hidden">

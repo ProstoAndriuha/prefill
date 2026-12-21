@@ -170,11 +170,12 @@ export function Shell({
     setPhoneView("page");
   };
   const showList = () => {
+    setFocus(false);
     if (history.state?.prefillView === "page") history.back();
     else setPhoneView("list");
   };
   useEffect(() => {
-    const onPop = () => setPhoneView("list");
+    const onPop = () => { setFocus(false); setPhoneView("list"); };
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
@@ -503,10 +504,13 @@ export function Shell({
   // on a phone, opening a page any other way (a link, reopen, the palette) shows it too;
   // the page restored at start-up does not: a phone starts on the list
   const lastActive = useRef(activeId);
+  const wasCompact = useRef(phone);
   useEffect(() => {
-    if (activeId && activeId !== lastActive.current) showPage();
+    // Keep the open editor visible when a split layout becomes a single pane.
+    if (activeId && (activeId !== lastActive.current || !wasCompact.current)) showPage();
+    wasCompact.current = phone;
     lastActive.current = activeId;
-  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeId, phone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // on a phone, a page that closes (or is deleted elsewhere) leaves the list in view
   useEffect(() => {
@@ -646,6 +650,7 @@ export function Shell({
               saveImage: notes.createImage,
               onReveal: showInSidebar,
               onExport: exportPage,
+              pageActions: pageActions || undefined,
               sidebarOpen: sidebar.open,
               onToggleSidebar: toggleSidebar,
               phone,
@@ -757,7 +762,7 @@ export function Shell({
       )}
 
       {!(focus && page) && (
-      <footer className="flex h-[calc(2rem+env(safe-area-inset-bottom))] max-sm:h-[calc(2.75rem+env(safe-area-inset-bottom))] shrink-0 pb-[env(safe-area-inset-bottom)] items-stretch overflow-hidden border-t border-hair bg-side font-mono text-[12px] whitespace-nowrap [&>*]:shrink-0 [&>.crumb]:shrink">
+      <footer data-editor={phoneView === "page"} data-save={notes.save.kind} data-recovery={me.user.recovery_key_set} className="flex h-[calc(2rem+env(safe-area-inset-bottom))] max-sm:h-[calc(2.75rem+env(safe-area-inset-bottom))] shrink-0 pb-[env(safe-area-inset-bottom)] items-stretch overflow-hidden border-t border-hair bg-side font-mono text-[12px] whitespace-nowrap [&>*]:shrink-0 [&>.crumb]:shrink">
         <span role="status" aria-live="polite" title={saveText} className="flex w-10 items-center justify-center bg-ink text-paper">
           {saving ? <Dither className="size-4 [--px:2px]" /> : <Icon name={notes.save.kind === "saved" ? "check" : "alert"} />}
         </span>

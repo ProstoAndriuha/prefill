@@ -2,6 +2,8 @@
 @source "./";
 
 @theme {
+  /* Keep md in sync with usePhone in device.ts. */
+  --breakpoint-md: 60rem;
   --color-paper: #f7f6f2;
   --color-ink: #0b0b0b;
   --color-side: #efede7;
@@ -301,7 +303,7 @@ html[data-theme="terminal"] {
 
 /* The sidebar opens and closes in discrete steps, like the rest of the app's motion: the column
    steps its width while the panel slides and fades inside it. Reduced motion is handled globally. */
-@media (min-width: 768px) {
+@media (width >= 60rem) {
   .sidebar-shell { transition: width 150ms steps(4); }
   .sidebar-slide { transition: transform 150ms steps(4), opacity 150ms steps(4); }
   .sidebar-slide[data-open="false"] {
@@ -341,7 +343,7 @@ html {
 /* the square checkbox; done fills it and draws the pixel tick */
 .cb { width: 18px; height: 18px; flex: none; border: 1.5px solid var(--color-ink); background: var(--color-card); padding: 0; cursor: pointer; display: grid; place-items: center; }
 .cb[aria-pressed="true"] { background: var(--color-ink); }
-@media (max-width: 767px) { .cb { width: 20px; height: 20px; border-width: 2px; } }
+@media (width < 60rem) { .cb { width: 20px; height: 20px; border-width: 2px; } }
 
 /* a tag chip */
 .tag-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border: 1px solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font: 11px var(--font-mono); white-space: nowrap; }
@@ -399,7 +401,7 @@ html {
 .task-row:last-child { border-bottom: 0; }
 .task-row[data-selected="true"] { background: color-mix(in srgb, var(--color-hair) 35%, var(--color-card)); }
 .task-row[data-done="true"] { background: var(--color-paper); }
-@media (max-width: 767px) {
+@media (width < 60rem) {
   .task-card { border-left: 0; border-right: 0; box-shadow: none; }
   .task-row { min-height: 52px; padding: 6px 16px; }
 }
@@ -414,7 +416,7 @@ html {
 /* chips in quick add */
 .chip { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border: 1px solid var(--color-ink); background: var(--color-card); font-size: 13px; color: var(--color-ink); white-space: nowrap; cursor: pointer; }
 .chip[aria-pressed="true"] { background: var(--color-ink); color: var(--color-paper); }
-@media (max-width: 767px) { .chip { height: 36px; font-size: 14px; } }
+@media (width < 60rem) { .chip { height: 36px; font-size: 14px; } }
 
 /* a checker scrim behind dialogs and sheets */
 .scrim { background: conic-gradient(color-mix(in srgb, var(--color-ink) 45%, transparent) 25%, transparent 0 50%, color-mix(in srgb, var(--color-ink) 45%, transparent) 0 75%, transparent 0) 0 0/4px 4px; }
@@ -550,7 +552,7 @@ html[data-accent="mono"] .plan-task i { color: var(--color-paper); }
 .plan-slot { flex: none; border: 1px solid var(--color-hair); background: var(--color-paper); padding: 1px 6px; font: 11.5px var(--font-mono); white-space: nowrap; }
 .plan-slot-later { border-style: dashed; border-color: var(--color-ink); }
 .plan-list { background: var(--color-card); }
-@media (max-width: 767px) {
+@media (width < 60rem) {
   .plan-task i { display: none; }
   .plan-slot { font-size: 10.5px; padding: 1px 4px; }
 }
@@ -641,3 +643,98 @@ aside.app-rail .app-rail-item:hover::after, aside.app-rail .app-rail-item:focus-
   .app-rail-rule { margin: 2px 0; }
 }
 @media print { .app-rail { display: none !important; } .app-rail-offset { padding-left: 0 !important; } }
+
+.phone-more-sheet > div { max-height: 90dvh; overflow-y: auto; }
+@media (max-height: 520px) {
+  .task-empty { padding-block: 12px; }
+  .task-empty div[aria-hidden="true"] { display: none; }
+  .task-empty p { margin-block: 4px; }
+}
+
+.today-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0 8px;
+  padding: 0 18px;
+}
+.today-summary h1 { font-size: 30px; font-weight: 650; letter-spacing: -.03em; }
+.today-summary p { color: var(--color-muted); font-size: 14px; }
+.today-summary > button:first-of-type:not(.day-progress) {
+  min-height: 44px;
+  background: var(--color-side);
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 550;
+  border-radius: 14px;
+}
+.day-progress { display: flex; width: 100%; align-items: center; min-height: 40px; gap: 12px; font-size: 13px; color: var(--color-muted); }
+.day-progress > span { display: block; flex: 1; height: 6px; background: var(--color-hair); border-radius: 4px; overflow: hidden; }
+.day-progress i { display: block; height: 100%; background: var(--brand); }
+@media screen and (width <= 600px), screen and (width < 60rem) and (height <= 500px) {
+  .task-nav { min-height: 48px; padding: 0 16px 0 6px; gap: 2px; }
+  .task-brand > :not(:last-child) { display: none; }
+  .task-brand > span:last-child { border: 0; padding: 0; font: 600 16px var(--font-sans); text-transform: none; letter-spacing: normal; color: var(--color-ink); }
+  .task-content { gap: 12px; }
+  .task-content:has(.today-summary) { gap: 6px; }
+  .task-content section > h2 { font: 600 14px var(--font-sans); color: var(--color-ink); padding: 8px 18px; }
+  .task-content section > h2 > span:first-child { margin-left: auto; font-size: 12px; }
+  .task-row[data-task] { padding: 3px 18px; gap: 14px; }
+  .task-row .cb { position: relative; width: 23px; height: 23px; border-radius: 8px; border-width: 1.5px; }
+  .task-row .cb::after { position: absolute; inset: -10px; content: ""; }
+  .task-row > button { font-size: 16px; }
+  nav[aria-label="Views"] { background: var(--color-paper); }
+  nav[aria-label="Views"] > button { font: 500 12px var(--font-sans); }
+  .phone-tab-add { margin-top: -8px; }
+  .phone-tab-add button { border-radius: 50%; border: none; box-shadow: 0 2px 5px #0002; }
+}
+@media (height <= 500px) and (width < 60rem) {
+  .today-summary { flex-wrap: nowrap; gap: 16px; }
+  .today-summary h1 { font-size: 22px; }
+  .today-summary .day-progress { width: min(34vw, 300px); }
+  nav[aria-label="Views"] > button { min-height: 46px; flex-direction: row; gap: 8px; }
+  .phone-tab-add button { width: 44px; height: 44px; }
+}
+
+/* Let the main pane scroll vertically. Only the columns scroll sideways. */
+@media (width < 60rem) {
+  .task-content > * { flex-shrink: 0; }
+  .kanban { gap: 8px; }
+  .board-nav:not(:has(button)):has(p:empty) { display: none; }
+  .board-scroll > section {
+    min-width: 0;
+    width: min(84%, 300px);
+    max-width: none;
+    border-radius: 14px;
+    border-color: var(--color-hair);
+  }
+  .board-scroll > section:only-child { width: 100%; }
+  .board-scroll [role="button"] { border-radius: 10px; border-color: var(--color-hair); }
+  .board-scroll-btn { height: 40px; width: 44px; font-size: 22px; border-radius: 10px; border-color: var(--color-hair); }
+  .board-hint { flex-wrap: nowrap; margin: 0 16px; font: 13px var(--font-sans); border: 0; background: var(--color-side); border-radius: 10px; }
+  .board-hint button { flex: none; min-height: 32px; }
+  .list-switch { width: 100%; gap: 6px; }
+  .list-switch [role="group"] { order: -1; margin-right: auto; border-radius: 10px; overflow: hidden; }
+  .list-switch [role="group"] button { min-height: 40px; padding-inline: 10px; font: 500 14px var(--font-sans); }
+  .list-switch .nbtn { min-height: 42px; padding-inline: 8px; }
+  .list-switch [aria-label="List options"] { width: 40px; height: 42px; }
+  .task-content:has(.kanban) { gap: 8px; }
+  .task-content:has(.kanban) h1 + p { margin-top: 0; }
+  nav[aria-label="Views"] .phone-tab-add { width: 52px; }
+}
+@media (width < 380px) {
+  nav[aria-label="Views"] > button { font-size: 10px; }
+  .list-switch [role="group"] button { padding-inline: 7px; }
+  .list-switch .nbtn { font-size: 12px; }
+}
+@media (width >= 600px) and (width < 60rem) {
+  .list-switch { width: auto; }
+  .board-scroll > section { width: clamp(236px, 37%, 310px); }
+  .board-scroll > section:only-child { width: min(100%, 480px); }
+}
+@media (height <= 500px) and (width < 60rem) {
+  .board-hint { display: none; }
+  .task-content:has(.kanban) h1 { font-size: 20px; }
+  .task-content:has(.kanban) h1 + p { display: none; }
+}
