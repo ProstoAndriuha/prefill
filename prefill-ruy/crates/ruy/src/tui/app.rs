@@ -1,0 +1,765 @@
+use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::Frame;
+
+use crate::ai::gateway::DEFAULT_MODELS;
+use crate::core::{AgentEvent, AgentState};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+    System,
+    Tool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatMessage {
+    pub role: Role,
+    pub content: String,
+}
+
+/// Holds all UI-only state for the TUI (completely decoupled from `ruy::core`).
+pub struct App {
+    pub messages: Vec<ChatMessage>,
+    pub input: String,
+    pub is_streaming: bool,
+    pub agent_state: AgentState,
+    pub status: String,
+    pub model: String,
+    pub is_mock: bool,
+    pub ttft_ms: Option<u64>,
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub total_cost_usd: Option<f64>,
+    pub scroll: u16,
+    pub should_quit: bool,
+    pub api_key_modal_open: bool,
+    pub api_key_input: String,
+    pub api_key_error: Option<String>,
+    pub model_modal_open: bool,
+    pub model_filter: String,
+    pub model_list: Vec<String>,
+    pub model_selected: usize,
+    pub model_loading: bool,
+    pub model_error: Option<String>,
+}
+
+impl App {
+    pub fn new(model: String, is_mock: bool) -> Self {
+        let welcome = if is_mock {
+            "Welcome to ruy (mock mode). Enter an API key or run /key or /model anytime."
+        } else {
+            "Welcome to ruy. Type a prompt and press Enter (/model to switch model, /key to update API key)."
+        };
+
+        Self {
+            messages: vec![ChatMessage {
+                role: Role::System,
+                content: welcome.into(),
+            }],
+            input: String::new(),
+            is_streaming: false,
+            agent_state: AgentState::Idle,
+            status: "Idle".into(),
+            model,
+            is_mock,
+            ttft_ms: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_cost_usd: None,
+            scroll: 0,
+            should_quit: false,
+            api_key_modal_open: is_mock,
+            api_key_input: String::new(),
+            api_key_error: None,
+            model_modal_open: false,
+            model_filter: String::new(),
+            model_list: Vec::new(),
+            model_selected: 0,
+            model_loading: false,
+            model_error: None,
+        }
+    }
+
+    pub fn open_api_key_modal(&mut self) {
+        self.model_modal_open = false;
+        self.api_key_modal_open = true;
+        self.api_key_input.clear();
+        self.api_key_error = None;
+    }
+
+    pub fn close_api_key_modal(&mut self) {
+        self.api_key_modal_open = false;
+        self.api_key_input.clear();
+        self.api_key_error = None;
+    }
+
+    pub fn open_model_modal(&mut self) {
+        self.api_key_modal_open = false;
+        self.model_modal_open = true;
+        self.model_filter.clear();
+        self.model_error = None;
+        self.model_loading = true;
+
+        let mut models: Vec<String> = DEFAULT_MODELS.iter().map(|m| (*m).to_string()).collect();
+        if !self.model.is_empty() && !models.iter().any(|m| m == &self.model) {
+            models.insert(0, self.model.clone());
+        }
+        self.model_selected = models.iter().position(|m| m == &self.model).unwrap_or(0);
+        self.model_list = models;
+    }
+
+    pub fn close_model_modal(&mut self) {
+        self.model_modal_open = false;
+        self.model_filter.clear();
+        self.model_selected = 0;
+        self.model_loading = false;
+        self.model_error = None;
+    }
+
+    pub fn filtered_models(&self) -> Vec<&str> {
+        let query = self.model_filter.trim().to_lowercase();
+        if query.is_empty() {
+            return self.model_list.iter().map(String::as_str).collect();
+        }
+        self.model_list
+            .iter()
+            .filter(|m| m.to_lowercase().contains(&query))
+            .map(String::as_str)
+            .collect()
+    }
+
+    pub fn on_models_loaded(&mut self, result: Result<Vec<String>, String>) {
+        self.model_loading = false;
+        if !self.model_modal_open {
+            return;
+        }
+
+        match result {
+            Ok(mut models) => {
+                if models.is_empty() {
+                    self.model_error = Some(
+                        "Live catalog unavailable (showing defaults): empty model list".into(),
+                    );
+                    return;
+                }
+
+                self.model_error = None;
+                let prev_selected = self
+                    .filtered_models()
+                    .get(self.model_selected)
+                    .map(|s| (*s).to_string());
+
+                if !self.model.is_empty() && !models.iter().any(|m| m == &self.model) {
+                    models.insert(0, self.model.clone());
+                }
+                self.model_list = models;
+
+                let filtered = self.filtered_models();
+                if filtered.is_empty() {
+                    self.model_selected = 0;
+                } else if let Some(prev) = prev_selected {
+                    self.model_selected = filtered.iter().position(|m| *m == prev).unwrap_or(0);
+                } else {
+                    self.model_selected = filtered
+                        .iter()
+                        .position(|m| *m == self.model)
+                        .unwrap_or(0);
+                }
+            }
+            Err(err) => {
+                self.model_error = Some(format!(
+                    "Live catalog unavailable (showing defaults): {err}"
+                ));
+            }
+        }
+    }
+
+    pub fn model_select_prev(&mut self) {
+        let count = self.filtered_models().len();
+        if count == 0 {
+            self.model_selected = 0;
+        } else {
+            self.model_selected = self.model_selected.min(count - 1).saturating_sub(1);
+        }
+    }
+
+    pub fn model_select_next(&mut self) {
+        let count = self.filtered_models().len();
+        if count == 0 {
+            self.model_selected = 0;
+        } else {
+            self.model_selected = (self.model_selected + 1).min(count - 1);
+        }
+    }
+
+    pub fn chosen_model_on_enter(&self) -> Option<String> {
+        let filtered = self.filtered_models();
+        if !filtered.is_empty() {
+            let idx = self.model_selected.min(filtered.len() - 1);
+            return Some(filtered[idx].to_string());
+        }
+
+        let custom = self.model_filter.trim();
+        if custom.is_empty() {
+            None
+        } else {
+            Some(custom.to_string())
+        }
+    }
+
+    pub fn push_system_message(&mut self, content: impl Into<String>) {
+        self.messages.push(ChatMessage {
+            role: Role::System,
+            content: content.into(),
+        });
+    }
+
+    /// Takes the current input text (if non-empty), appends it to the transcript
+    /// as a User message, clears the input box, and returns the prompt to send.
+    pub fn take_input(&mut self) -> Option<String> {
+        let trimmed = self.input.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let prompt = trimmed.to_string();
+        self.input.clear();
+        self.messages.push(ChatMessage {
+            role: Role::User,
+            content: prompt.clone(),
+        });
+        Some(prompt)
+    }
+
+    /// Updates UI state in response to an event from the background agent brain.
+    pub fn on_agent_event(&mut self, event: AgentEvent) {
+        match event {
+            AgentEvent::TurnStarted => {
+                self.is_streaming = true;
+                self.agent_state = AgentState::Streaming;
+                self.status = "Streaming...".into();
+                self.messages.push(ChatMessage {
+                    role: Role::Assistant,
+                    content: String::new(),
+                });
+            }
+            AgentEvent::StateChanged(state) => {
+                self.agent_state = state;
+                match state {
+                    AgentState::Idle => {
+                        self.is_streaming = false;
+                        self.status = "Idle".into();
+                    }
+                    AgentState::Streaming => {
+                        self.is_streaming = true;
+                        self.status = "Streaming...".into();
+                    }
+                    AgentState::ExecutingTools => {
+                        self.is_streaming = true;
+                        self.status = "Running tools...".into();
+                    }
+                    AgentState::Cancelled => {
+                        self.is_streaming = false;
+                        self.status = "Cancelled".into();
+                    }
+                    AgentState::Error => {
+                        self.is_streaming = false;
+                        self.status = "Error".into();
+                    }
+                }
+            }
+            AgentEvent::TextDelta(chunk) => {
+                if !matches!(self.messages.last(), Some(m) if m.role == Role::Assistant) {
+                    self.messages.push(ChatMessage {
+                        role: Role::Assistant,
+                        content: String::new(),
+                    });
+                }
+                if let Some(last) = self.messages.last_mut() {
+                    last.content.push_str(&chunk);
+                }
+            }
+            AgentEvent::ToolCallStarted {
+                id: _,
+                name,
+                arguments,
+            } => {
+                if matches!(
+                    self.messages.last(),
+                    Some(msg) if msg.role == Role::Assistant && msg.content.is_empty()
+                ) {
+                    self.messages.pop();
+                }
+                self.messages.push(ChatMessage {
+                    role: Role::Tool,
+                    content: format!("-> {name}({arguments})"),
+                });
+            }
+            AgentEvent::ToolCallFinished {
+                id: _,
+                name,
+                output,
+                is_error,
+            } => {
+                let tag = if is_error { " [err]" } else { "" };
+                self.messages.push(ChatMessage {
+                    role: Role::Tool,
+                    content: format!("<- {name}{tag}: {output}"),
+                });
+            }
+            AgentEvent::TurnMetrics {
+                ttft_ms,
+                prompt_tokens,
+                completion_tokens,
+            } => {
+                if ttft_ms.is_some() {
+                    self.ttft_ms = ttft_ms;
+                }
+                if prompt_tokens.is_some() {
+                    self.prompt_tokens = prompt_tokens;
+                }
+                if completion_tokens.is_some() {
+                    self.completion_tokens = completion_tokens;
+                }
+            }
+            AgentEvent::CostUpdated {
+                cost_usd,
+                prompt_tokens,
+                completion_tokens,
+            } => {
+                if let Some(cost) = cost_usd {
+                    self.total_cost_usd = Some(self.total_cost_usd.unwrap_or(0.0) + cost);
+                }
+                if prompt_tokens.is_some() {
+                    self.prompt_tokens = prompt_tokens;
+                }
+                if completion_tokens.is_some() {
+                    self.completion_tokens = completion_tokens;
+                }
+            }
+            AgentEvent::BudgetExceeded(reason) => {
+                self.push_system_message(format!("Budget exceeded: {reason}"));
+            }
+            AgentEvent::LoopDetected(reason) => {
+                self.push_system_message(format!("Loop detected: {reason}"));
+            }
+            AgentEvent::ProviderChanged { model, is_mock } => {
+                self.model = model.clone();
+                self.is_mock = is_mock;
+                let msg = if is_mock {
+                    format!("Switched to mock provider ({model}).")
+                } else {
+                    format!("Connected to {model}.")
+                };
+                self.push_system_message(msg);
+            }
+            AgentEvent::TurnFinished => {
+                self.is_streaming = false;
+                self.agent_state = AgentState::Idle;
+                self.status = "Idle".into();
+                if matches!(
+                    self.messages.last(),
+                    Some(msg) if msg.role == Role::Assistant && msg.content.is_empty()
+                ) {
+                    self.messages.pop();
+                }
+            }
+            AgentEvent::Cancelled => {
+                self.is_streaming = false;
+                self.agent_state = AgentState::Cancelled;
+                self.status = "Cancelled".into();
+                if let Some(last) = self.messages.last_mut()
+                    && last.role == Role::Assistant
+                {
+                    last.content.push_str(" [cancelled]");
+                }
+            }
+            AgentEvent::Error(err) => {
+                if self.is_streaming {
+                    self.is_streaming = false;
+                    self.agent_state = AgentState::Error;
+                    self.status = "Error".into();
+                    if matches!(
+                        self.messages.last(),
+                        Some(msg) if msg.role == Role::Assistant && msg.content.is_empty()
+                    ) {
+                        self.messages.pop();
+                    }
+                }
+                self.push_system_message(format!("Error: {err}"));
+            }
+        }
+    }
+
+    pub fn scroll_up(&mut self) {
+        self.scroll = self.scroll.saturating_sub(1);
+    }
+
+    pub fn scroll_down(&mut self) {
+        self.scroll = self.scroll.saturating_add(1);
+    }
+
+    /// Draws the entire TUI frame from current state (Transcript + Status Bar + Input + optional modal).
+    pub fn draw(&self, frame: &mut Frame) {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(1),
+                Constraint::Length(1),
+                Constraint::Length(5),
+            ])
+            .split(frame.area());
+
+        let transcript_area = chunks[0];
+        let status_area = chunks[1];
+        let input_area = chunks[2];
+
+        // 1. Transcript pane
+        let mut lines: Vec<Line> = Vec::new();
+        for msg in &self.messages {
+            let (label, color) = match msg.role {
+                Role::User => ("You: ", Color::Cyan),
+                Role::Assistant => ("ruy: ", Color::Green),
+                Role::System => ("sys: ", Color::Yellow),
+                Role::Tool => ("tool: ", Color::Magenta),
+            };
+
+            let prefix = Span::styled(
+                label,
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            );
+
+            let mut msg_lines = msg.content.split('\n');
+            let first = msg_lines.next().unwrap_or("");
+            lines.push(Line::from(vec![prefix, Span::raw(first)]));
+
+            for continuation in msg_lines {
+                lines.push(Line::from(format!("     {continuation}")));
+            }
+            lines.push(Line::from(""));
+        }
+
+        let transcript = Paragraph::new(lines)
+            .block(Block::default().borders(Borders::ALL).title(" ruy "))
+            .wrap(Wrap { trim: false })
+            .scroll((self.scroll, 0));
+        frame.render_widget(transcript, transcript_area);
+
+        // 2. Status bar
+        let model_label = if self.is_mock {
+            format!("{} [mock]", self.model)
+        } else {
+            self.model.clone()
+        };
+        let mut parts = vec![format!("{model_label} | {}", self.status)];
+        if let Some(ttft) = self.ttft_ms {
+            parts.push(format!("TTFT: {ttft}ms"));
+        }
+        if self.prompt_tokens.is_some() || self.completion_tokens.is_some() {
+            let p = self.prompt_tokens.unwrap_or(0);
+            let c = self.completion_tokens.unwrap_or(0);
+            parts.push(format!("tok: {p}/{c}"));
+        }
+        if let Some(cost) = self.total_cost_usd {
+            parts.push(format!("${cost:.4}"));
+        }
+        parts.push("/model: model | /key: API key | Enter: send | Ctrl+C: cancel/quit".into());
+        let status_text = format!(" {}", parts.join(" | "));
+        let status = Paragraph::new(status_text).style(Style::default().fg(Color::DarkGray));
+        frame.render_widget(status, status_area);
+
+        // 3. Multi-line input box
+        let input_title = if self.is_streaming {
+            " Input (busy — Ctrl+C/Esc to cancel) "
+        } else {
+            " Input "
+        };
+        let input_widget = Paragraph::new(self.input.as_str())
+            .block(Block::default().borders(Borders::ALL).title(input_title))
+            .wrap(Wrap { trim: false });
+        frame.render_widget(input_widget, input_area);
+
+        if self.api_key_modal_open {
+            self.draw_api_key_modal(frame);
+        } else if self.model_modal_open {
+            self.draw_model_modal(frame);
+        } else {
+            // Place the terminal cursor at the end of the current input text
+            let input_lines: Vec<&str> = self.input.split('\n').collect();
+            let line_idx = input_lines.len().saturating_sub(1) as u16;
+            let col_idx = input_lines
+                .last()
+                .map(|l| l.chars().count())
+                .unwrap_or(0) as u16;
+
+            let cursor_x = (input_area.x + 1 + col_idx)
+                .min(input_area.right().saturating_sub(2));
+            let cursor_y = (input_area.y + 1 + line_idx)
+                .min(input_area.bottom().saturating_sub(2));
+            frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+        }
+    }
+
+    fn draw_api_key_modal(&self, frame: &mut Frame) {
+        let popup_height = if self.api_key_error.is_some() { 9 } else { 8 };
+        let popup_area = centered_rect(68, popup_height, frame.area());
+
+        frame.render_widget(Clear, popup_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(" API Key Setup ");
+        let inner = block.inner(popup_area);
+        frame.render_widget(block, popup_area);
+
+        let masked = "•".repeat(self.api_key_input.chars().count());
+        let mut lines = vec![
+            Line::from("Enter your AI_GATEWAY_API_KEY:"),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("> ", Style::default().fg(Color::Cyan)),
+                Span::raw(masked.as_str()),
+            ]),
+            Line::from(""),
+        ];
+
+        if let Some(err) = &self.api_key_error {
+            lines.push(Line::from(Span::styled(
+                err.as_str(),
+                Style::default().fg(Color::Red),
+            )));
+        }
+
+        lines.push(Line::from(Span::styled(
+            "Enter: save to ~/.config/ruy/.env & connect | Esc: cancel",
+            Style::default().fg(Color::DarkGray),
+        )));
+
+        let body = Paragraph::new(lines).wrap(Wrap { trim: false });
+        frame.render_widget(body, inner);
+
+        let input_len = self.api_key_input.chars().count() as u16;
+        let cursor_x = (inner.x + 2 + input_len).min(inner.right().saturating_sub(1));
+        let cursor_y = (inner.y + 2).min(inner.bottom().saturating_sub(1));
+        frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+    }
+
+    fn draw_model_modal(&self, frame: &mut Frame) {
+        let popup_area = centered_rect(72, 16, frame.area());
+
+        frame.render_widget(Clear, popup_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::Cyan))
+            .title(" Select Model ");
+        let inner = block.inner(popup_area);
+        frame.render_widget(block, popup_area);
+
+        let filter_label = "Filter / custom ID: ";
+        let mut lines = vec![Line::from(vec![
+            Span::styled(filter_label, Style::default().fg(Color::Cyan)),
+            Span::raw(self.model_filter.as_str()),
+        ])];
+
+        let filtered = self.filtered_models();
+        if self.model_loading {
+            lines.push(Line::from(Span::styled(
+                "Loading live models from Vercel AI Gateway...",
+                Style::default().fg(Color::DarkGray),
+            )));
+        } else {
+            lines.push(Line::from(Span::styled(
+                format!("{} / {} models", filtered.len(), self.model_list.len()),
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+
+        let error_rows = u16::from(self.model_error.is_some());
+        let reserved_rows = 2 + 1 + error_rows;
+        let list_height = inner.height.saturating_sub(reserved_rows) as usize;
+
+        let mut rendered_rows = 0usize;
+
+        if filtered.is_empty() {
+            let typed = self.model_filter.trim();
+            if !typed.is_empty() && list_height > 0 {
+                lines.push(Line::from(Span::styled(
+                    format!("Enter: use custom model '{typed}'"),
+                    Style::default().fg(Color::Yellow),
+                )));
+                rendered_rows = 1;
+            } else if list_height > 0 {
+                lines.push(Line::from(Span::styled(
+                    "No models available.",
+                    Style::default().fg(Color::DarkGray),
+                )));
+                rendered_rows = 1;
+            }
+        } else if list_height > 0 {
+            let selected = self.model_selected.min(filtered.len() - 1);
+            let scroll_offset = if selected >= list_height {
+                selected + 1 - list_height
+            } else {
+                0
+            };
+
+            for (idx, model) in filtered
+                .iter()
+                .enumerate()
+                .skip(scroll_offset)
+                .take(list_height)
+            {
+                let is_selected = idx == selected;
+                let is_active = *model == self.model;
+
+                let prefix_style = if is_selected {
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+                let model_style = if is_selected {
+                    Style::default().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default()
+                };
+
+                let mut spans = vec![
+                    Span::styled(if is_selected { "> " } else { "  " }, prefix_style),
+                    Span::styled(*model, model_style),
+                ];
+                if is_active {
+                    spans.push(Span::styled(" (active)", Style::default().fg(Color::Green)));
+                }
+                lines.push(Line::from(spans));
+                rendered_rows += 1;
+            }
+        }
+
+        while rendered_rows < list_height {
+            lines.push(Line::from(""));
+            rendered_rows += 1;
+        }
+
+        if let Some(err) = &self.model_error {
+            lines.push(Line::from(Span::styled(
+                err.as_str(),
+                Style::default().fg(Color::Red),
+            )));
+        }
+
+        lines.push(Line::from(Span::styled(
+            "Up/Down: navigate | Enter: select | Esc: cancel",
+            Style::default().fg(Color::DarkGray),
+        )));
+
+        let body = Paragraph::new(lines);
+        frame.render_widget(body, inner);
+
+        if inner.width > 0 && inner.height > 0 {
+            let filter_len = (filter_label.chars().count() + self.model_filter.chars().count()) as u16;
+            let cursor_x = (inner.x + filter_len).min(inner.right().saturating_sub(1));
+            let cursor_y = inner.y.min(inner.bottom().saturating_sub(1));
+            frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+        }
+    }
+}
+
+fn centered_rect(max_width: u16, height: u16, area: Rect) -> Rect {
+    let w = max_width.min(area.width);
+    let h = height.min(area.height);
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height.saturating_sub(h) / 2;
+    Rect::new(x, y, w, h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_model_modal_includes_and_selects_active_model() {
+        let mut app = App::new("custom/my-model".into(), true);
+        app.open_model_modal();
+
+        assert!(app.model_modal_open);
+        assert!(!app.api_key_modal_open);
+        assert!(app.model_loading);
+        assert_eq!(app.model_list[0], "custom/my-model");
+        assert_eq!(app.model_selected, 0);
+        assert_eq!(app.chosen_model_on_enter().as_deref(), Some("custom/my-model"));
+    }
+
+    #[test]
+    fn model_filter_matches_case_insensitively_and_supports_custom_id() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        app.open_model_modal();
+
+        app.model_filter = "GEMINI".into();
+        let filtered = app.filtered_models();
+        assert_eq!(
+            filtered,
+            vec!["google/gemini-2.5-pro", "google/gemini-2.5-flash"]
+        );
+
+        app.model_select_next();
+        assert_eq!(
+            app.chosen_model_on_enter().as_deref(),
+            Some("google/gemini-2.5-flash")
+        );
+        app.model_select_next();
+        assert_eq!(app.model_selected, 1);
+
+        app.model_filter = "my-org/custom-llm".into();
+        assert!(app.filtered_models().is_empty());
+        assert_eq!(
+            app.chosen_model_on_enter().as_deref(),
+            Some("my-org/custom-llm")
+        );
+    }
+
+    #[test]
+    fn on_models_loaded_preserves_selection_and_clears_loading() {
+        let mut app = App::new("openai/gpt-4o".into(), false);
+        app.open_model_modal();
+        assert!(app.model_loading);
+
+        app.model_filter = "openai".into();
+        app.model_selected = 1;
+        let selected_before = app.chosen_model_on_enter().unwrap();
+        assert_eq!(selected_before, "openai/gpt-4o");
+
+        app.on_models_loaded(Ok(vec![
+            "anthropic/claude-opus-4".into(),
+            "openai/gpt-4.1".into(),
+            "openai/gpt-4o".into(),
+        ]));
+
+        assert!(!app.model_loading);
+        assert!(app.model_error.is_none());
+        assert_eq!(app.chosen_model_on_enter().as_deref(), Some("openai/gpt-4o"));
+    }
+
+    #[test]
+    fn on_models_loaded_error_keeps_defaults_and_sets_error() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), true);
+        app.open_model_modal();
+        assert!(app.model_loading);
+
+        app.on_models_loaded(Err("HTTP 503 from https://ai-gateway.vercel.sh/v1/models".into()));
+
+        assert!(!app.model_loading);
+        assert_eq!(app.model_list.len(), DEFAULT_MODELS.len());
+        assert_eq!(
+            app.model_error.as_deref(),
+            Some("Live catalog unavailable (showing defaults): HTTP 503 from https://ai-gateway.vercel.sh/v1/models")
+        );
+    }
+}

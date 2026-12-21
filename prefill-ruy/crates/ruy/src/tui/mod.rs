@@ -1,0 +1,327 @@
+mod app;
+mod terminal;
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use futures::StreamExt;
+use tokio::sync::mpsc;
+
+use crate::ai::{gateway, LlmProvider, MockProvider, VercelGatewayProvider};
+use crate::config;
+use crate::core::{spawn_agent, AgentBudget, ToolExecutor, UserCommand};
+use crate::tui::app::App;
+use crate::tui::terminal::TerminalGuard;
+
+pub async fn run(
+    provider: Arc<dyn LlmProvider>,
+    tools: Arc<dyn ToolExecutor>,
+    budget: AgentBudget,
+) -> Result<()> {
+    let mut guard = TerminalGuard::enter()?;
+    let mut app = App::new(provider.model().to_string(), provider.is_mock());
+    let mut active_provider = Arc::clone(&provider);
+    let mut handle = spawn_agent(provider, tools, budget);
+    let mut terminal_events = EventStream::new();
+    let (models_tx, mut models_rx) = mpsc::channel::<Result<Vec<String>, String>>(4);
+
+    // Draw the initial frame before waiting for any events.
+    guard.terminal.draw(|frame| app.draw(frame))?;
+
+    while !app.should_quit {
+        tokio::select! {
+            maybe_term_event = terminal_events.next() => {
+                match maybe_term_event {
+                    Some(Ok(Event::Key(key))) => {
+                        handle_key_event(
+                            key,
+                            &mut app,
+                            &mut active_provider,
+                            &handle.cmd_tx,
+                            &models_tx,
+                        )
+                        .await?;
+                    }
+                    Some(Ok(Event::Resize(_, _))) => {
+                        // Nothing to update in `App`; the redraw below adapts to the new size.
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(err)) => {
+                        return Err(err.into());
+                    }
+                    None => {
+                        app.should_quit = true;
+                    }
+                }
+            }
+
+            maybe_agent_event = handle.event_rx.recv() => {
+                match maybe_agent_event {
+                    Some(event) => app.on_agent_event(event),
+                    None => {
+                        // Agent background task exited unexpectedly.
+                        app.should_quit = true;
+                    }
+                }
+            }
+
+            Some(models) = models_rx.recv() => {
+                app.on_models_loaded(models);
+            }
+        }
+
+        guard.terminal.draw(|frame| app.draw(frame))?;
+    }
+
+    // Drop the terminal event stream before restoring raw mode.
+    drop(terminal_events);
+
+    // Ask the background agent brain to shut down cleanly and wait for it.
+    let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+    let _ = handle.task.await;
+
+    // `guard` is dropped automatically here, restoring the user's normal shell.
+    Ok(())
+}
+
+async fn handle_key_event(
+    key: KeyEvent,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+    models_tx: &mpsc::Sender<Result<Vec<String>, String>>,
+) -> Result<()> {
+    // Ignore key-release events so terminals that emit them don't double-type.
+    if key.kind != KeyEventKind::Press {
+        return Ok(());
+    }
+
+    if app.api_key_modal_open {
+        return handle_api_key_modal_key(key, app, active_provider, cmd_tx).await;
+    }
+
+    if app.model_modal_open {
+        return handle_model_modal_key(key, app, active_provider, cmd_tx).await;
+    }
+
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+            if app.is_streaming {
+                let _ = cmd_tx.send(UserCommand::Cancel).await;
+            } else {
+                app.should_quit = true;
+            }
+        }
+        (KeyCode::Esc, _) => {
+            if app.is_streaming {
+                let _ = cmd_tx.send(UserCommand::Cancel).await;
+            }
+        }
+        (KeyCode::Enter, m)
+            if m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::SHIFT) =>
+        {
+            app.input.push('\n');
+        }
+        (KeyCode::Enter, _) => {
+            if !app.is_streaming {
+                let trimmed = app.input.trim().to_string();
+                if trimmed == "/key" {
+                    app.input.clear();
+                    app.open_api_key_modal();
+                } else if trimmed == "/model" {
+                    app.input.clear();
+                    open_model_picker(app, active_provider, models_tx);
+                } else if let Some(rest) = trimmed.strip_prefix("/model ") {
+                    app.input.clear();
+                    let model_id = rest.trim();
+                    if model_id.is_empty() {
+                        open_model_picker(app, active_provider, models_tx);
+                    } else {
+                        switch_model(model_id, app, active_provider, cmd_tx).await?;
+                    }
+                } else if let Some(prompt) = app.take_input() {
+                    cmd_tx.send(UserCommand::SubmitPrompt(prompt)).await?;
+                }
+            }
+        }
+        (KeyCode::Backspace, _) => {
+            app.input.pop();
+        }
+        (KeyCode::Up, _) => app.scroll_up(),
+        (KeyCode::Down, _) => app.scroll_down(),
+        (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
+            app.input.push(c);
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
+
+fn open_model_picker(
+    app: &mut App,
+    active_provider: &Arc<dyn LlmProvider>,
+    models_tx: &mpsc::Sender<Result<Vec<String>, String>>,
+) {
+    app.open_model_modal();
+    let is_mock = app.is_mock;
+    let provider = Arc::clone(active_provider);
+    let tx = models_tx.clone();
+    tokio::spawn(async move {
+        let result = if is_mock {
+            let base_url = std::env::var("AI_GATEWAY_BASE_URL")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| gateway::DEFAULT_BASE_URL.to_string());
+            gateway::fetch_gateway_models(&base_url, None).await
+        } else {
+            provider.list_models().await
+        };
+        let _ = tx.send(result.map_err(|err| format!("{err:#}"))).await;
+    });
+}
+
+async fn switch_model(
+    model_id: &str,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<bool> {
+    let saved_path = match config::save_model(model_id) {
+        Ok(path) => path,
+        Err(err) => {
+            if app.model_modal_open {
+                app.model_error = Some(err.to_string());
+            } else {
+                app.push_system_message(format!("Failed to save model: {err}"));
+            }
+            return Ok(false);
+        }
+    };
+
+    let chosen = model_id.trim().to_string();
+    let new_provider: Arc<dyn LlmProvider> = if !app.is_mock {
+        match VercelGatewayProvider::from_env() {
+            Ok(provider) => Arc::new(provider),
+            Err(err) => {
+                if app.model_modal_open {
+                    app.model_error = Some(err.to_string());
+                } else {
+                    app.push_system_message(format!("Failed to reload provider: {err}"));
+                }
+                return Ok(false);
+            }
+        }
+    } else {
+        Arc::new(MockProvider::with_model(chosen.clone()))
+    };
+
+    *active_provider = Arc::clone(&new_provider);
+    cmd_tx.send(UserCommand::SetProvider(new_provider)).await?;
+    app.model = chosen.clone();
+    app.push_system_message(format!(
+        "Saved {}={} to {}.",
+        config::MODEL_ENV,
+        chosen,
+        saved_path.display()
+    ));
+    Ok(true)
+}
+
+async fn handle_api_key_modal_key(
+    key: KeyEvent,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<()> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.should_quit = true;
+        }
+        (KeyCode::Esc, _) => {
+            app.close_api_key_modal();
+        }
+        (KeyCode::Enter, _) => {
+            let trimmed = app.api_key_input.trim().to_string();
+            if trimmed.is_empty() {
+                app.api_key_error = Some("API key cannot be empty.".into());
+                return Ok(());
+            }
+
+            match config::save_api_key(&trimmed) {
+                Ok(path) => match VercelGatewayProvider::from_env() {
+                    Ok(provider) => {
+                        let provider: Arc<dyn LlmProvider> = Arc::new(provider);
+                        *active_provider = Arc::clone(&provider);
+                        cmd_tx.send(UserCommand::SetProvider(provider)).await?;
+                        app.close_api_key_modal();
+                        app.push_system_message(format!(
+                            "Saved AI_GATEWAY_API_KEY to {}.",
+                            path.display()
+                        ));
+                    }
+                    Err(err) => {
+                        app.api_key_error = Some(err.to_string());
+                    }
+                },
+                Err(err) => {
+                    app.api_key_error = Some(err.to_string());
+                }
+            }
+        }
+        (KeyCode::Backspace, _) => {
+            app.api_key_input.pop();
+            app.api_key_error = None;
+        }
+        (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
+            app.api_key_input.push(c);
+            app.api_key_error = None;
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
+
+async fn handle_model_modal_key(
+    key: KeyEvent,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<()> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.should_quit = true;
+        }
+        (KeyCode::Esc, _) => {
+            app.close_model_modal();
+        }
+        (KeyCode::Up, _) => {
+            app.model_select_prev();
+        }
+        (KeyCode::Down, _) => {
+            app.model_select_next();
+        }
+        (KeyCode::Enter, _) => {
+            if let Some(chosen) = app.chosen_model_on_enter()
+                && switch_model(&chosen, app, active_provider, cmd_tx).await?
+            {
+                app.close_model_modal();
+            }
+        }
+        (KeyCode::Backspace, _) => {
+            app.model_filter.pop();
+            app.model_selected = 0;
+            app.model_error = None;
+        }
+        (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
+            app.model_filter.push(c);
+            app.model_selected = 0;
+            app.model_error = None;
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
