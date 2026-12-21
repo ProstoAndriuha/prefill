@@ -56,6 +56,7 @@ Keybindings:
   Ctrl+Y         Copy last assistant response to clipboard
   F2             Toggle mouse capture to drag-select text natively
   Ctrl+O         Toggle expand/collapse all tool cards
+  Ctrl+T         Toggle expand/collapse all thinking blocks (^T thoughts)
   Ctrl+C / Esc   Dismiss suggestions, cancel active turn, or quit when idle
   @path/to/file  Attach workspace file content to prompt";
 
@@ -207,6 +208,8 @@ fn handle_mouse_event(mouse: MouseEvent, app: &mut App) -> bool {
                             }
                         }
                     }
+                } else {
+                    app.toggle_message_at_row(mouse.row);
                 }
                 true
             } else {
@@ -309,6 +312,9 @@ async fn handle_key_event(
         }
         (KeyCode::Char('o'), m) if m.contains(KeyModifiers::CONTROL) => {
             app.toggle_tool_cards();
+        }
+        (KeyCode::Char('t'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.toggle_thinking_blocks();
         }
         (KeyCode::Char('y'), m) if m.contains(KeyModifiers::CONTROL) => {
             copy_last_assistant_response(app);

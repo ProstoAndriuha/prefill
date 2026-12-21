@@ -177,6 +177,7 @@ pub struct App {
     pub selection: Option<TextSelection>,
     pub copy_toast: Option<(String, Instant)>,
     last_screen_grid: RefCell<Vec<Vec<String>>>,
+    clickable_rows: RefCell<Vec<(u16, usize)>>,
     last_max_scroll: Cell<u16>,
     last_step_had_prompt_tokens: bool,
     last_step_had_completion_tokens: bool,
@@ -265,6 +266,7 @@ impl App {
             selection: None,
             copy_toast: None,
             last_screen_grid: RefCell::new(Vec::new()),
+            clickable_rows: RefCell::new(Vec::new()),
             last_max_scroll: Cell::new(0),
             last_step_had_prompt_tokens: false,
             last_step_had_completion_tokens: false,
@@ -675,6 +677,7 @@ impl App {
 
     pub fn clear_conversation(&mut self) {
         self.messages.clear();
+        self.clickable_rows.borrow_mut().clear();
         self.scroll = 0;
         self.auto_scroll = true;
         self.last_max_scroll.set(0);
@@ -852,6 +855,51 @@ impl App {
                 thinking.collapsed = target_collapsed;
             }
         }
+    }
+
+    /// Toggles expand/collapse state across all thinking blocks in the transcript.
+    /// If any thinking block is collapsed, all are expanded; otherwise all are collapsed.
+    pub fn toggle_thinking_blocks(&mut self) {
+        let any_collapsed = self
+            .messages
+            .iter()
+            .any(|m| m.thinking.as_ref().is_some_and(|t| t.collapsed));
+
+        let target_collapsed = !any_collapsed;
+        for msg in &mut self.messages {
+            if let Some(thinking) = &mut msg.thinking {
+                thinking.collapsed = target_collapsed;
+            }
+        }
+    }
+
+    /// Toggles the collapsed state of a thinking block or tool card header at screen `row`.
+    /// Returns `true` if a matching block was toggled.
+    pub fn toggle_message_at_row(&mut self, row: u16) -> bool {
+        if self.has_open_modal() {
+            return false;
+        }
+        let msg_idx = self
+            .clickable_rows
+            .borrow()
+            .iter()
+            .find(|(r, _)| *r == row)
+            .map(|(_, idx)| *idx);
+        let Some(idx) = msg_idx else {
+            return false;
+        };
+        let Some(msg) = self.messages.get_mut(idx) else {
+            return false;
+        };
+        if let Some(thinking) = &mut msg.thinking {
+            thinking.collapsed = !thinking.collapsed;
+            return true;
+        }
+        if let Some(card) = &mut msg.tool {
+            card.collapsed = !card.collapsed;
+            return true;
+        }
+        false
     }
 
     fn finalize_active_thinking(&mut self) {
@@ -1640,11 +1688,24 @@ impl App {
 
         if self.messages.is_empty() && !self.is_streaming {
             self.last_max_scroll.set(0);
+            self.clickable_rows.borrow_mut().clear();
             self.draw_welcome(frame, area);
             return;
         }
 
+        // Borderless padded content area: 2 cols left, 2 cols right (room for scrollbar).
+        let content_area = Rect::new(
+            area.x.saturating_add(2),
+            area.y,
+            area.width.saturating_sub(4),
+            area.height,
+        );
+        let inner_width = content_area.width as usize;
+        let inner_height = content_area.height as usize;
+        let md_width = inner_width.saturating_sub(2).max(1);
+
         let mut lines: Vec<Line<'static>> = vec![Line::from("")];
+        let mut clickable_logical_lines: Vec<(usize, usize)> = Vec::new();
         let mut has_rendered_any = false;
         let mut prev_is_compact = false;
         let last_idx = self.messages.len().saturating_sub(1);
@@ -1654,7 +1715,9 @@ impl App {
                 if has_rendered_any && !prev_is_compact {
                     lines.push(Line::from(""));
                 }
+                let header_line_idx = lines.len();
                 render_thinking_block(thinking, self.spinner_frame(), &mut lines);
+                clickable_logical_lines.push((header_line_idx, idx));
                 has_rendered_any = true;
                 prev_is_compact = true;
                 continue;
@@ -1664,7 +1727,9 @@ impl App {
                 if has_rendered_any && !prev_is_compact {
                     lines.push(Line::from(""));
                 }
+                let header_line_idx = lines.len();
                 render_tool_card(card, self.spinner_frame(), &mut lines);
+                clickable_logical_lines.push((header_line_idx, idx));
                 has_rendered_any = true;
                 prev_is_compact = true;
                 continue;
@@ -1718,7 +1783,7 @@ impl App {
                                 .add_modifier(Modifier::BOLD),
                         ),
                     ]));
-                    let md_lines = markdown::render_markdown(&msg.content);
+                    let md_lines = markdown::render_markdown_with_width(&msg.content, md_width);
                     let show_cursor = idx == last_idx
                         && self.is_streaming
                         && self.agent_state == AgentState::Streaming;
@@ -1821,16 +1886,13 @@ impl App {
 
         lines.push(Line::from(""));
 
-        // Borderless padded content area: 2 cols left, 2 cols right (room for scrollbar).
-        let content_area = Rect::new(
-            area.x.saturating_add(2),
-            area.y,
-            area.width.saturating_sub(4),
-            area.height,
-        );
-        let inner_width = content_area.width as usize;
-        let inner_height = content_area.height as usize;
-        let total_visual_lines = wrapped_line_count(&lines, inner_width);
+        let mut visual_row_spans: Vec<(usize, usize)> = Vec::with_capacity(lines.len());
+        let mut total_visual_lines = 0usize;
+        for line in &lines {
+            let h = line_visual_height(line, inner_width);
+            visual_row_spans.push((total_visual_lines, h));
+            total_visual_lines += h;
+        }
         let max_scroll = total_visual_lines
             .saturating_sub(inner_height)
             .min(u16::MAX as usize) as u16;
@@ -1840,6 +1902,22 @@ impl App {
         } else {
             self.scroll.min(max_scroll)
         };
+
+        let mut screen_clickable = Vec::new();
+        for (logical_idx, msg_idx) in clickable_logical_lines {
+            if let Some(&(v_start, v_height)) = visual_row_spans.get(logical_idx) {
+                for offset in 0..v_height {
+                    let v_row = v_start + offset;
+                    if v_row >= effective_scroll as usize {
+                        let rel_y = v_row - effective_scroll as usize;
+                        if rel_y < inner_height {
+                            screen_clickable.push((content_area.y + rel_y as u16, msg_idx));
+                        }
+                    }
+                }
+            }
+        }
+        *self.clickable_rows.borrow_mut() = screen_clickable;
 
         let transcript = Paragraph::new(lines)
             .wrap(Wrap { trim: false })
@@ -2921,21 +2999,16 @@ fn wrap_input_lines(input: &str, max_width: usize) -> (Vec<String>, u16, u16) {
     (rows, cursor_row, cursor_col)
 }
 
-fn wrapped_line_count(lines: &[Line<'_>], width: usize) -> usize {
+fn line_visual_height(line: &Line<'_>, width: usize) -> usize {
     if width == 0 {
-        return lines.len();
+        return 1;
     }
-    lines
-        .iter()
-        .map(|line| {
-            let w = line.width();
-            if w == 0 {
-                1
-            } else {
-                w.div_ceil(width)
-            }
-        })
-        .sum()
+    let w = line.width();
+    if w == 0 {
+        1
+    } else {
+        w.div_ceil(width)
+    }
 }
 
 fn format_approval_arguments(tool_name: &str, arguments: &str) -> Vec<String> {
@@ -2999,10 +3072,17 @@ fn render_thinking_block(
         } else {
             ("▾", Color::Cyan)
         };
-        lines.push(Line::from(vec![
+        let mut header_spans = vec![
             Span::styled(format!("  {arrow} "), Style::default().fg(arrow_color)),
             Span::styled(format!("Thought for {elapsed}"), muted_italic),
-        ]));
+        ];
+        if thinking.collapsed {
+            header_spans.push(Span::styled(
+                "  · click or ^T",
+                Style::default().fg(DIVIDER_FG),
+            ));
+        }
+        lines.push(Line::from(header_spans));
 
         if !thinking.collapsed {
             let all_lines: Vec<&str> = thinking.content.lines().collect();
@@ -4124,5 +4204,118 @@ mod tests {
         assert_eq!(app.active_copy_toast(), None);
         assert!(app.clear_expired_copy_toast());
         assert!(app.copy_toast.is_none());
+    }
+
+    #[test]
+    fn toggle_thinking_blocks_only_toggles_thinking_messages() {
+        let mut app = App::new("deepseek/deepseek-r1".into(), false);
+        app.messages.push(ChatMessage {
+            role: Role::Thinking,
+            content: String::new(),
+            tool: None,
+            thinking: Some(ThinkingBlock {
+                content: "Step 1".into(),
+                elapsed_ms: Some(1200),
+                started_at: None,
+                collapsed: true,
+            }),
+        });
+        app.messages.push(ChatMessage {
+            role: Role::Thinking,
+            content: String::new(),
+            tool: None,
+            thinking: Some(ThinkingBlock {
+                content: "Step 2".into(),
+                elapsed_ms: Some(800),
+                started_at: None,
+                collapsed: false,
+            }),
+        });
+        app.messages.push(ChatMessage::tool_card(ToolCard {
+            id: "t1".into(),
+            name: "read_file".into(),
+            arguments: "{}".into(),
+            output: Some("ok".into()),
+            is_error: false,
+            collapsed: true,
+        }));
+
+        // One collapsed thinking block -> expands all thinking blocks; tool card stays untouched.
+        app.toggle_thinking_blocks();
+        assert!(!app.messages[0].thinking.as_ref().unwrap().collapsed);
+        assert!(!app.messages[1].thinking.as_ref().unwrap().collapsed);
+        assert!(app.messages[2].tool.as_ref().unwrap().collapsed);
+
+        // All expanded -> collapses all thinking blocks; tool card stays untouched.
+        app.toggle_thinking_blocks();
+        assert!(app.messages[0].thinking.as_ref().unwrap().collapsed);
+        assert!(app.messages[1].thinking.as_ref().unwrap().collapsed);
+        assert!(app.messages[2].tool.as_ref().unwrap().collapsed);
+    }
+
+    #[test]
+    fn toggle_message_at_row_toggles_thinking_and_tool_headers_from_draw() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut app = App::new("deepseek/deepseek-r1".into(), false);
+        app.messages.push(ChatMessage {
+            role: Role::Thinking,
+            content: String::new(),
+            tool: None,
+            thinking: Some(ThinkingBlock {
+                content: "Analyzing table layout".into(),
+                elapsed_ms: Some(1800),
+                started_at: None,
+                collapsed: true,
+            }),
+        });
+        app.messages.push(ChatMessage::tool_card(ToolCard {
+            id: "t1".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"README.md"}"#.into(),
+            output: Some("line 1\nline 2".into()),
+            is_error: false,
+            collapsed: true,
+        }));
+
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+
+        let rows = app.clickable_rows.borrow().clone();
+        assert_eq!(rows.len(), 2);
+        let (thinking_row, thinking_idx) = rows[0];
+        let (tool_row, tool_idx) = rows[1];
+        assert_eq!(thinking_idx, 0);
+        assert_eq!(tool_idx, 1);
+
+        // Collapsed thinking header shows the click / ^T hint.
+        let buf = terminal.backend().buffer();
+        let thinking_line: String = (0..80)
+            .map(|x| buf.cell((x, thinking_row)).unwrap().symbol())
+            .collect();
+        assert!(thinking_line.contains("▸ Thought for 1.8s  · click or ^T"));
+
+        // Non-header row does nothing.
+        assert!(!app.toggle_message_at_row(thinking_row + 5));
+
+        // Clicking thinking header expands it (and only it).
+        assert!(app.toggle_message_at_row(thinking_row));
+        assert!(!app.messages[0].thinking.as_ref().unwrap().collapsed);
+        assert!(app.messages[1].tool.as_ref().unwrap().collapsed);
+
+        // Clicking tool header expands it.
+        assert!(app.toggle_message_at_row(tool_row));
+        assert!(!app.messages[1].tool.as_ref().unwrap().collapsed);
+
+        // Clicking again collapses it.
+        assert!(app.toggle_message_at_row(tool_row));
+        assert!(app.messages[1].tool.as_ref().unwrap().collapsed);
+
+        // Modal open blocks click-to-toggle.
+        app.open_provider_modal();
+        assert!(!app.toggle_message_at_row(thinking_row));
+        assert!(!app.messages[0].thinking.as_ref().unwrap().collapsed);
     }
 }

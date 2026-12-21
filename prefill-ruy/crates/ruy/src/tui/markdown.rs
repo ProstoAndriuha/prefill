@@ -9,9 +9,13 @@ const INLINE_CODE_FG: Color = Color::Indexed(216);
 const INLINE_CODE_BG: Color = Color::Indexed(236);
 const QUOTE_BAR_FG: Color = Color::Indexed(141);
 const SUB_BULLET_FG: Color = Color::Indexed(37);
+const TABLE_BORDER_FG: Color = Color::Indexed(240);
 const CODE_BAR_WIDTH: usize = 36;
 const MAX_H1_UNDERLINE: usize = 48;
 const HR_WIDTH: usize = 40;
+#[allow(dead_code)]
+const DEFAULT_RENDER_WIDTH: usize = 100;
+const MIN_TABLE_COL_WIDTH: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CodeLang {
@@ -45,11 +49,20 @@ enum TableAlign {
     Right,
 }
 
-/// Renders Markdown into styled ratatui lines.
+/// Renders Markdown into styled ratatui lines using a default viewport width.
 ///
 /// Designed to be streaming-safe: unclosed code fences, backticks, `**`, `*`,
 /// `~~`, links, or partial tables never panic and always produce clean output.
+#[allow(dead_code)]
 pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
+    render_markdown_with_width(text, DEFAULT_RENDER_WIDTH)
+}
+
+/// Renders Markdown into styled ratatui lines constrained to `max_width` display columns.
+///
+/// Tables wrap cell contents cleanly inside rounded box borders so lines stay within
+/// `max_width`, and horizontal rules / code block bars scale down to fit narrow viewports.
+pub fn render_markdown_with_width(text: &str, max_width: usize) -> Vec<Line<'static>> {
     let raw_lines: Vec<&str> = text.split('\n').collect();
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut code_lang: Option<CodeLang> = None;
@@ -61,7 +74,7 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
 
         if let Some(lang) = code_lang {
             if is_closing_fence(trimmed_start) {
-                lines.push(render_code_bottom_bar());
+                lines.push(render_code_bottom_bar(max_width));
                 code_lang = None;
             } else {
                 lines.push(highlight_code_line(raw_line, lang));
@@ -77,7 +90,7 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
             } else {
                 lang_tag
             };
-            lines.push(render_code_top_bar(label));
+            lines.push(render_code_top_bar(label, max_width));
             code_lang = Some(CodeLang::from_tag(lang_tag));
             i += 1;
             continue;
@@ -96,15 +109,21 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
                     body_rows.push(split_table_row(raw_lines[j]));
                     j += 1;
                 }
-                lines.extend(render_table(&header_cells, &alignments, &body_rows));
+                lines.extend(render_table(
+                    &header_cells,
+                    &alignments,
+                    &body_rows,
+                    max_width,
+                ));
                 i = j;
                 continue;
             }
         }
 
         if is_horizontal_rule(trimmed_start) {
+            let hr_width = HR_WIDTH.min(max_width.max(1));
             lines.push(Line::from(Span::styled(
-                "─".repeat(HR_WIDTH),
+                "─".repeat(hr_width),
                 Style::default().fg(Color::DarkGray),
             )));
         } else if let Some(rest) = trimmed_start.strip_prefix("#### ") {
@@ -129,7 +148,8 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD);
             let heading_spans = parse_inline_with_base(rest, style);
-            let heading_len = spans_char_width(&heading_spans).clamp(1, MAX_H1_UNDERLINE);
+            let max_underline = MAX_H1_UNDERLINE.min(max_width.max(1));
+            let heading_len = spans_display_width(&heading_spans).clamp(1, max_underline);
             lines.push(Line::from(heading_spans));
             lines.push(Line::from(Span::styled(
                 "━".repeat(heading_len),
@@ -194,11 +214,14 @@ pub fn render_markdown(text: &str) -> Vec<Line<'static>> {
     lines
 }
 
-fn render_code_top_bar(label: &str) -> Line<'static> {
+fn render_code_top_bar(label: &str, max_width: usize) -> Line<'static> {
     let prefix = "╭─ ";
     let after_label = " ";
-    let used = prefix.chars().count() + label.chars().count() + after_label.chars().count();
-    let dashes = CODE_BAR_WIDTH.saturating_sub(used).max(4);
+    let used =
+        str_display_width(prefix) + str_display_width(label) + str_display_width(after_label);
+    let max_dashes = max_width.saturating_sub(used);
+    let bar_width = CODE_BAR_WIDTH.min(max_width.max(1));
+    let dashes = bar_width.saturating_sub(used).min(max_dashes);
     let border_style = Style::default().fg(CODE_BORDER_FG);
     Line::from(vec![
         Span::styled(prefix, border_style),
@@ -212,8 +235,9 @@ fn render_code_top_bar(label: &str) -> Line<'static> {
     ])
 }
 
-fn render_code_bottom_bar() -> Line<'static> {
-    let dashes = CODE_BAR_WIDTH.saturating_sub(1);
+fn render_code_bottom_bar(max_width: usize) -> Line<'static> {
+    let bar_width = CODE_BAR_WIDTH.min(max_width.max(1));
+    let dashes = bar_width.saturating_sub(1);
     Line::from(Span::styled(
         format!("╰{}", "─".repeat(dashes)),
         Style::default().fg(CODE_BORDER_FG),
@@ -322,6 +346,7 @@ fn render_table(
     header_cells: &[String],
     alignments: &[TableAlign],
     body_rows: &[Vec<String>],
+    max_width: usize,
 ) -> Vec<Line<'static>> {
     let col_count = header_cells
         .len()
@@ -329,7 +354,7 @@ fn render_table(
         .max(body_rows.iter().map(Vec::len).max().unwrap_or(0))
         .max(1);
 
-    let border_style = Style::default().fg(Color::DarkGray);
+    let border_style = Style::default().fg(TABLE_BORDER_FG);
     let header_style = Style::default()
         .fg(Color::Cyan)
         .add_modifier(Modifier::BOLD);
@@ -339,8 +364,8 @@ fn render_table(
 
     for (c, width) in col_widths.iter_mut().enumerate().take(col_count) {
         let cell = header_cells.get(c).map(String::as_str).unwrap_or("");
-        let spans = parse_inline_with_base(cell, header_style);
-        *width = (*width).max(spans_char_width(&spans));
+        let spans = parse_inline_with_options(cell, header_style, false);
+        *width = (*width).max(spans_display_width(&spans));
         rendered_header.push(spans);
     }
 
@@ -349,12 +374,58 @@ fn render_table(
         let mut rendered_row = Vec::with_capacity(col_count);
         for (c, width) in col_widths.iter_mut().enumerate().take(col_count) {
             let cell = row.get(c).map(String::as_str).unwrap_or("");
-            let spans = parse_inline(cell);
-            *width = (*width).max(spans_char_width(&spans));
+            let spans = parse_inline_with_options(cell, Style::default(), false);
+            *width = (*width).max(spans_display_width(&spans));
             rendered_row.push(spans);
         }
         rendered_body.push(rendered_row);
     }
+
+    // Clamp column widths so total rendered line width (overhead + sum(col_widths)) <= max_width.
+    let overhead = 3 * col_count + 1;
+    let available_content_width = max_width.saturating_sub(overhead);
+    let mut total_width: usize = col_widths.iter().sum();
+    if total_width > available_content_width {
+        let min_w = if available_content_width >= col_count {
+            MIN_TABLE_COL_WIDTH.min(available_content_width / col_count)
+        } else {
+            1
+        };
+        while total_width > available_content_width {
+            let Some((widest_idx, &widest)) = col_widths
+                .iter()
+                .enumerate()
+                .max_by_key(|&(_, w)| *w)
+            else {
+                break;
+            };
+            if widest <= min_w {
+                break;
+            }
+            col_widths[widest_idx] -= 1;
+            total_width -= 1;
+        }
+    }
+
+    let wrapped_header: Vec<Vec<Vec<Span<'static>>>> = rendered_header
+        .into_iter()
+        .enumerate()
+        .map(|(c, spans)| wrap_spans(&spans, col_widths[c]))
+        .collect();
+
+    let wrapped_body: Vec<Vec<Vec<Vec<Span<'static>>>>> = rendered_body
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .enumerate()
+                .map(|(c, spans)| wrap_spans(&spans, col_widths[c]))
+                .collect()
+        })
+        .collect();
+
+    let any_body_multiline = wrapped_body
+        .iter()
+        .any(|row| row.iter().map(Vec::len).max().unwrap_or(1) > 1);
 
     let make_border = |left: &str, mid: &str, right: &str| -> Line<'static> {
         let mut buf = String::from(left);
@@ -368,40 +439,171 @@ fn render_table(
         Line::from(Span::styled(buf, border_style))
     };
 
-    let make_row = |cells: Vec<Vec<Span<'static>>>| -> Line<'static> {
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        spans.push(Span::styled("│", border_style));
-        for (c, cell_spans) in cells.into_iter().enumerate() {
-            let w = col_widths[c];
-            let cell_w = spans_char_width(&cell_spans);
-            let pad = w.saturating_sub(cell_w);
-            let align = alignments.get(c).copied().unwrap_or(TableAlign::Left);
-            let (left_pad, right_pad) = match align {
-                TableAlign::Left => (0, pad),
-                TableAlign::Right => (pad, 0),
-                TableAlign::Center => (pad / 2, pad - pad / 2),
-            };
-            spans.push(Span::raw(" ".repeat(1 + left_pad)));
-            spans.extend(cell_spans);
-            spans.push(Span::raw(" ".repeat(right_pad + 1)));
+    let push_wrapped_row = |out: &mut Vec<Line<'static>>, row: &[Vec<Vec<Span<'static>>>]| {
+        let row_height = row.iter().map(Vec::len).max().unwrap_or(1).max(1);
+        for sub_line in 0..row_height {
+            let mut spans: Vec<Span<'static>> = Vec::new();
             spans.push(Span::styled("│", border_style));
+            for (c, cell_lines) in row.iter().enumerate() {
+                let w = col_widths[c];
+                let cell_spans = cell_lines.get(sub_line).map(Vec::as_slice).unwrap_or(&[]);
+                let cell_w = spans_display_width(cell_spans);
+                let pad = w.saturating_sub(cell_w);
+                let align = alignments.get(c).copied().unwrap_or(TableAlign::Left);
+                let (left_pad, right_pad) = match align {
+                    TableAlign::Left => (0, pad),
+                    TableAlign::Right => (pad, 0),
+                    TableAlign::Center => (pad / 2, pad - pad / 2),
+                };
+                spans.push(Span::raw(" ".repeat(1 + left_pad)));
+                spans.extend(cell_spans.iter().cloned());
+                spans.push(Span::raw(" ".repeat(right_pad + 1)));
+                spans.push(Span::styled("│", border_style));
+            }
+            out.push(Line::from(spans));
         }
-        Line::from(spans)
     };
 
-    let mut out = Vec::with_capacity(body_rows.len() + 4);
-    out.push(make_border("┌", "┬", "┐"));
-    out.push(make_row(rendered_header));
+    let mut out = Vec::with_capacity(wrapped_body.len() + 4);
+    out.push(make_border("╭", "┬", "╮"));
+    push_wrapped_row(&mut out, &wrapped_header);
     out.push(make_border("├", "┼", "┤"));
-    for row in rendered_body {
-        out.push(make_row(row));
+    for (row_idx, row) in wrapped_body.iter().enumerate() {
+        if any_body_multiline && row_idx > 0 {
+            out.push(make_border("├", "┼", "┤"));
+        }
+        push_wrapped_row(&mut out, row);
     }
-    out.push(make_border("└", "┴", "┘"));
+    out.push(make_border("╰", "┴", "╯"));
     out
 }
 
-fn spans_char_width(spans: &[Span<'_>]) -> usize {
-    spans.iter().map(|s| s.content.chars().count()).sum()
+fn str_display_width(s: &str) -> usize {
+    Span::raw(s).width()
+}
+
+fn char_display_width(ch: char) -> usize {
+    let mut buf = [0u8; 4];
+    let s: &str = ch.encode_utf8(&mut buf);
+    Span::raw(s).width()
+}
+
+fn spans_display_width(spans: &[Span<'_>]) -> usize {
+    spans.iter().map(Span::width).sum()
+}
+
+enum WrapUnit {
+    Word(Vec<(char, Style)>),
+    Space(Vec<(char, Style)>),
+}
+
+fn push_styled_char(line: &mut Vec<Span<'static>>, ch: char, style: Style) {
+    if let Some(last) = line.last_mut()
+        && last.style == style
+    {
+        last.content.to_mut().push(ch);
+        return;
+    }
+    line.push(Span::styled(ch.to_string(), style));
+}
+
+fn unit_display_width(chars: &[(char, Style)]) -> usize {
+    chars.iter().map(|&(ch, _)| char_display_width(ch)).sum()
+}
+
+fn wrap_spans(spans: &[Span<'static>], max_width: usize) -> Vec<Vec<Span<'static>>> {
+    if max_width == 0 {
+        return vec![spans.to_vec()];
+    }
+
+    let mut units: Vec<WrapUnit> = Vec::new();
+    let mut cur_word: Vec<(char, Style)> = Vec::new();
+    let mut cur_space: Vec<(char, Style)> = Vec::new();
+
+    for span in spans {
+        for ch in span.content.chars() {
+            if ch.is_whitespace() {
+                if !cur_word.is_empty() {
+                    units.push(WrapUnit::Word(std::mem::take(&mut cur_word)));
+                }
+                cur_space.push((ch, span.style));
+            } else {
+                if !cur_space.is_empty() {
+                    units.push(WrapUnit::Space(std::mem::take(&mut cur_space)));
+                }
+                cur_word.push((ch, span.style));
+            }
+        }
+    }
+    if !cur_word.is_empty() {
+        units.push(WrapUnit::Word(cur_word));
+    } else if !cur_space.is_empty() {
+        units.push(WrapUnit::Space(cur_space));
+    }
+
+    let mut lines: Vec<Vec<Span<'static>>> = Vec::new();
+    let mut current_line: Vec<Span<'static>> = Vec::new();
+    let mut current_width = 0usize;
+    let mut pending_space: Vec<(char, Style)> = Vec::new();
+
+    for unit in units {
+        match unit {
+            WrapUnit::Space(ws) => {
+                if current_width > 0 {
+                    pending_space.extend(ws);
+                }
+            }
+            WrapUnit::Word(word) => {
+                let word_w = unit_display_width(&word);
+                let space_w = unit_display_width(&pending_space);
+
+                if current_width > 0 && current_width + space_w + word_w <= max_width {
+                    for (ch, style) in pending_space.drain(..) {
+                        push_styled_char(&mut current_line, ch, style);
+                    }
+                    current_width += space_w;
+                    for (ch, style) in word {
+                        push_styled_char(&mut current_line, ch, style);
+                    }
+                    current_width += word_w;
+                } else if current_width == 0 && word_w <= max_width {
+                    pending_space.clear();
+                    for (ch, style) in word {
+                        push_styled_char(&mut current_line, ch, style);
+                    }
+                    current_width = word_w;
+                } else {
+                    if current_width > 0 {
+                        lines.push(std::mem::take(&mut current_line));
+                        current_width = 0;
+                    }
+                    pending_space.clear();
+                    if word_w <= max_width {
+                        for (ch, style) in word {
+                            push_styled_char(&mut current_line, ch, style);
+                        }
+                        current_width = word_w;
+                    } else {
+                        for (ch, style) in word {
+                            let ch_w = char_display_width(ch);
+                            if current_width > 0 && current_width + ch_w > max_width {
+                                lines.push(std::mem::take(&mut current_line));
+                                current_width = 0;
+                            }
+                            push_styled_char(&mut current_line, ch, style);
+                            current_width += ch_w;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !current_line.is_empty() || lines.is_empty() {
+        lines.push(current_line);
+    }
+
+    lines
 }
 
 fn strip_blockquote_prefix(trimmed_start: &str) -> Option<&str> {
@@ -472,6 +674,14 @@ fn parse_inline(text: &str) -> Vec<Span<'static>> {
 }
 
 fn parse_inline_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
+    parse_inline_with_options(text, base, true)
+}
+
+fn parse_inline_with_options(
+    text: &str,
+    base: Style,
+    pad_inline_code: bool,
+) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut buf = String::new();
     let mut idx = 0usize;
@@ -493,7 +703,12 @@ fn parse_inline_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
                 if !code_content.is_empty() {
                     flush(&mut buf, &mut spans);
                     let style = base.fg(INLINE_CODE_FG).bg(INLINE_CODE_BG);
-                    spans.push(Span::styled(format!(" {code_content} "), style));
+                    let content = if pad_inline_code {
+                        format!(" {code_content} ")
+                    } else {
+                        code_content.to_string()
+                    };
+                    spans.push(Span::styled(content, style));
                     idx += 1 + close_rel + 1;
                     continue;
                 }
@@ -527,7 +742,7 @@ fn parse_inline_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
                     flush(&mut buf, &mut spans);
                     let fg = base.fg.unwrap_or(Color::White);
                     let style = base.fg(fg).add_modifier(Modifier::BOLD | Modifier::ITALIC);
-                    spans.extend(parse_inline_with_base(content, style));
+                    spans.extend(parse_inline_with_options(content, style, pad_inline_code));
                     idx += 3 + close_rel + 3;
                     continue;
                 }
@@ -545,7 +760,11 @@ fn parse_inline_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
                     flush(&mut buf, &mut spans);
                     let fg = base.fg.unwrap_or(Color::White);
                     let style = base.fg(fg).add_modifier(Modifier::BOLD);
-                    spans.extend(parse_inline_with_base(bold_content, style));
+                    spans.extend(parse_inline_with_options(
+                        bold_content,
+                        style,
+                        pad_inline_code,
+                    ));
                     idx += 2 + close_rel + 2;
                     continue;
                 }
@@ -562,7 +781,7 @@ fn parse_inline_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
                 if !content.is_empty() {
                     flush(&mut buf, &mut spans);
                     let style = base.fg(Color::DarkGray).add_modifier(Modifier::CROSSED_OUT);
-                    spans.extend(parse_inline_with_base(content, style));
+                    spans.extend(parse_inline_with_options(content, style, pad_inline_code));
                     idx += 2 + close_rel + 2;
                     continue;
                 }
@@ -579,7 +798,11 @@ fn parse_inline_with_base(text: &str, base: Style) -> Vec<Span<'static>> {
                 if !italic_content.is_empty() {
                     flush(&mut buf, &mut spans);
                     let style = base.add_modifier(Modifier::ITALIC);
-                    spans.extend(parse_inline_with_base(italic_content, style));
+                    spans.extend(parse_inline_with_options(
+                        italic_content,
+                        style,
+                        pad_inline_code,
+                    ));
                     idx += 1 + close_rel + 1;
                     continue;
                 }
@@ -1074,14 +1297,16 @@ mod tests {
         let lines = render_markdown(md);
         assert_eq!(lines.len(), 6);
 
-        assert_eq!(line_text(&lines[0]), "┌───────┬───────┬────────┐");
+        assert_eq!(line_text(&lines[0]), "╭───────┬───────┬────────╮");
         assert_eq!(line_text(&lines[1]), "│ Name  │ Score │ Status │");
         assert_eq!(line_text(&lines[2]), "├───────┼───────┼────────┤");
-        // Right-aligned pill `" ok "` (4 chars) in a 6-char column leaves 2 left spaces + 1 border space.
-        assert_eq!(line_text(&lines[3]), "│ Alice │  95   │    ok  │");
+        // Inline code pills inside table cells omit extra padding spaces.
+        assert_eq!(line_text(&lines[3]), "│ Alice │  95   │     ok │");
         assert_eq!(line_text(&lines[4]), "│ Bob   │   7   │   café │");
-        assert_eq!(line_text(&lines[5]), "└───────┴───────┴────────┘");
+        assert_eq!(line_text(&lines[5]), "╰───────┴───────┴────────╯");
 
+        assert_eq!(lines[0].spans[0].style.fg, Some(TABLE_BORDER_FG));
+        assert_eq!(lines[2].spans[0].style.fg, Some(TABLE_BORDER_FG));
         // Header cells are bold cyan.
         assert!(lines[1]
             .spans
@@ -1089,6 +1314,136 @@ mod tests {
             .any(|s| s.content == "Name"
                 && s.style.fg == Some(Color::Cyan)
                 && s.style.add_modifier.contains(Modifier::BOLD)));
+        // Inline code inside table cell keeps its styling without extra spaces.
+        assert!(lines[3].spans.iter().any(|s| {
+            s.content == "ok"
+                && s.style.fg == Some(INLINE_CODE_FG)
+                && s.style.bg == Some(INLINE_CODE_BG)
+        }));
+    }
+
+    #[test]
+    fn wraps_wide_table_strictly_within_max_width_and_aligns_borders() {
+        let md = "\
+| Component | Description | Notes |
+| --- | --- | --- |
+| Parser | Handles streaming tokens and markdown tables cleanly across frames | Uses zero-copy slicing where possible |
+| Renderer | Formats styled ratatui lines strictly inside viewport width | SuperLongUnbrokenIdentifierNameForHardWrapCheck |";
+        let max_width = 50;
+        let lines = render_markdown_with_width(md, max_width);
+        assert!(lines.len() > 6, "expected wrapped multi-line rows");
+
+        let border_positions = |text: &str| -> Vec<usize> {
+            let mut pos = Vec::new();
+            let mut col = 0usize;
+            for ch in text.chars() {
+                if matches!(ch, '│' | '╭' | '┬' | '╮' | '├' | '┼' | '┤' | '╰' | '┴' | '╯') {
+                    pos.push(col);
+                }
+                col += char_display_width(ch);
+            }
+            pos
+        };
+
+        let expected_borders = border_positions(&line_text(&lines[0]));
+        assert_eq!(expected_borders.len(), 4);
+
+        for line in &lines {
+            let text = line_text(line);
+            let width = line.width();
+            assert!(
+                width <= max_width,
+                "line exceeded max_width ({width} > {max_width}): {text:?}"
+            );
+            assert_eq!(
+                border_positions(&text),
+                expected_borders,
+                "misaligned borders on line: {text:?}"
+            );
+        }
+
+        // First and last lines use rounded corners.
+        assert!(line_text(&lines[0]).starts_with('╭'));
+        assert!(line_text(&lines[0]).ends_with('╮'));
+        assert!(line_text(lines.last().unwrap()).starts_with('╰'));
+        assert!(line_text(lines.last().unwrap()).ends_with('╯'));
+
+        // Divider separates wrapped body rows.
+        assert!(lines.iter().skip(3).take(lines.len() - 4).any(|l| {
+            let t = line_text(l);
+            t.starts_with('├') && t.ends_with('┤')
+        }));
+
+        // All text from the long unbroken token is preserved across wrapped lines in column 3.
+        let col3_reconstructed: String = lines
+            .iter()
+            .filter_map(|l| {
+                let t = line_text(l);
+                t.split('│').nth(3).map(|cell| cell.trim().to_string())
+            })
+            .collect();
+        assert!(col3_reconstructed.contains("SuperLongUnbrokenIdentifierNameForHardWrapCheck"));
+    }
+
+    #[test]
+    fn wrapped_table_cells_preserve_inline_styles_and_exact_widths() {
+        let md = "\
+| Key | Detail |
+| --- | --- |
+| `cfg` | Contains **bold phrase**, *italic words*, `inline_code`, and [docs](https://example.com) |";
+        let max_width = 40;
+        let lines = render_markdown_with_width(md, max_width);
+
+        for line in &lines {
+            assert!(
+                line.width() <= max_width,
+                "line width {} exceeded {}: {:?}",
+                line.width(),
+                max_width,
+                line_text(line)
+            );
+        }
+
+        let all_spans: Vec<&Span<'_>> = lines.iter().flat_map(|l| l.spans.iter()).collect();
+        assert!(all_spans.iter().any(|s| {
+            s.content.contains("bold")
+                && s.style.fg == Some(Color::White)
+                && s.style.add_modifier.contains(Modifier::BOLD)
+        }));
+        assert!(all_spans.iter().any(|s| {
+            s.content.contains("italic") && s.style.add_modifier.contains(Modifier::ITALIC)
+        }));
+        assert!(all_spans.iter().any(|s| {
+            s.content == "inline_code"
+                && s.style.fg == Some(INLINE_CODE_FG)
+                && s.style.bg == Some(INLINE_CODE_BG)
+        }));
+        assert!(all_spans.iter().any(|s| {
+            s.content == "cfg"
+                && s.style.fg == Some(INLINE_CODE_FG)
+                && s.style.bg == Some(INLINE_CODE_BG)
+        }));
+        assert!(all_spans.iter().any(|s| {
+            s.content == "docs"
+                && s.style.fg == Some(Color::Cyan)
+                && s.style.add_modifier.contains(Modifier::UNDERLINED)
+        }));
+    }
+
+    #[test]
+    fn scales_horizontal_rules_and_code_bars_to_max_width() {
+        let md = "---\n```rust\nlet x = 1;\n```\n```super_long_language_identifier_name\nx\n```";
+        let max_width = 24;
+        let lines = render_markdown_with_width(md, max_width);
+
+        assert_eq!(line_text(&lines[0]).chars().count(), 24);
+        assert_eq!(lines[1].width(), 24);
+        assert!(line_text(&lines[1]).starts_with("╭─ rust "));
+        assert_eq!(lines[3].width(), 24);
+        assert!(line_text(&lines[3]).starts_with("╰─"));
+        // Overlong language label does not append extra trailing dashes.
+        assert!(line_text(&lines[4]).ends_with("super_long_language_identifier_name "));
+        assert_eq!(lines[6].width(), 24);
     }
 
     #[test]
