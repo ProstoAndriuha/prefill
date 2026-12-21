@@ -14,7 +14,9 @@ use crossterm::event::{
 use futures::StreamExt;
 use tokio::sync::mpsc;
 
-use crate::ai::{gateway, LlmProvider, MockProvider, VercelGatewayProvider};
+use crate::ai::{
+    build_provider_for_kind, gateway, LlmProvider, MockProvider, ProviderKind, ReasoningEffort,
+};
 use crate::config;
 use crate::core::{
     spawn_agent_with_options, AgentBudget, AgentOptions, PermissionDecision, RiskLevel,
@@ -28,7 +30,9 @@ use crate::tui::terminal::TerminalGuard;
 const HELP_TEXT: &str = "\
 Slash commands:
   /model [id]    Open model picker or switch directly to <id>
-  /key           Configure API key
+  /provider [id] Switch AI provider (Anthropic, OpenAI, Gemini, Mistral, ...)
+  /reasoning [l] Set reasoning effort (off, low, medium, high)
+  /key           Configure API key for the active or chosen provider
   /clear         Clear conversation history (preserves system prompt)
   /cost          Show session model, turns, token usage, TTFT, and cost
   /compact       Compact older conversation history to save context
@@ -58,7 +62,12 @@ pub async fn run(
     options: AgentOptions,
 ) -> Result<()> {
     let mut guard = TerminalGuard::enter()?;
-    let mut app = App::new(provider.model().to_string(), provider.is_mock());
+    let mut app = App::with_provider(
+        provider.model().to_string(),
+        provider.is_mock(),
+        provider.provider_kind(),
+        provider.reasoning_effort(),
+    );
     if let Some(name) = sandbox.root().file_name().and_then(|n| n.to_str()) {
         app.set_workspace_name(name);
     }
@@ -149,6 +158,10 @@ fn handle_mouse_event(kind: MouseEventKind, app: &mut App) -> bool {
         MouseEventKind::ScrollUp => {
             if app.model_modal_open {
                 app.model_select_prev();
+            } else if app.provider_modal_open {
+                app.provider_select_prev();
+            } else if app.reasoning_modal_open {
+                app.reasoning_select_prev();
             } else if app.sessions_modal_open {
                 app.session_select_prev();
             } else if !app.has_open_modal() {
@@ -161,6 +174,10 @@ fn handle_mouse_event(kind: MouseEventKind, app: &mut App) -> bool {
         MouseEventKind::ScrollDown => {
             if app.model_modal_open {
                 app.model_select_next();
+            } else if app.provider_modal_open {
+                app.provider_select_next();
+            } else if app.reasoning_modal_open {
+                app.reasoning_select_next();
             } else if app.sessions_modal_open {
                 app.session_select_next();
             } else if !app.has_open_modal() {
@@ -194,6 +211,14 @@ async fn handle_key_event(
 
     if app.api_key_modal_open {
         return handle_api_key_modal_key(key, app, active_provider, cmd_tx).await;
+    }
+
+    if app.provider_modal_open {
+        return handle_provider_modal_key(key, app, active_provider, cmd_tx).await;
+    }
+
+    if app.reasoning_modal_open {
+        return handle_reasoning_modal_key(key, app, active_provider, cmd_tx).await;
     }
 
     if app.model_modal_open {
@@ -257,6 +282,42 @@ async fn handle_key_event(
                     app.input.clear();
                     app.on_input_changed();
                     app.open_api_key_modal();
+                } else if trimmed == "/provider" {
+                    app.input.clear();
+                    app.on_input_changed();
+                    app.open_provider_modal();
+                } else if let Some(rest) = trimmed.strip_prefix("/provider ") {
+                    app.input.clear();
+                    app.on_input_changed();
+                    let name = rest.trim();
+                    if name.is_empty() {
+                        app.open_provider_modal();
+                    } else if let Some(kind) = ProviderKind::from_id(name) {
+                        select_provider(kind, app, active_provider, cmd_tx).await?;
+                    } else {
+                        app.auto_scroll = true;
+                        app.push_system_message(format!(
+                            "Unknown provider '{name}'. Valid: anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, ollama."
+                        ));
+                    }
+                } else if trimmed == "/reasoning" {
+                    app.input.clear();
+                    app.on_input_changed();
+                    app.open_reasoning_modal();
+                } else if let Some(rest) = trimmed.strip_prefix("/reasoning ") {
+                    app.input.clear();
+                    app.on_input_changed();
+                    let val = rest.trim();
+                    if val.is_empty() {
+                        app.open_reasoning_modal();
+                    } else if let Some(effort) = ReasoningEffort::from_str_lossy(val) {
+                        switch_reasoning(effort, app, active_provider, cmd_tx).await?;
+                    } else {
+                        app.auto_scroll = true;
+                        app.push_system_message(
+                            "Usage: /reasoning [off|low|medium|high]".to_string(),
+                        );
+                    }
                 } else if trimmed == "/model" {
                     app.input.clear();
                     app.on_input_changed();
@@ -414,8 +475,8 @@ async fn switch_model(
 
     let chosen = model_id.trim().to_string();
     let new_provider: Arc<dyn LlmProvider> = if !app.is_mock {
-        match VercelGatewayProvider::from_env() {
-            Ok(provider) => Arc::new(provider),
+        match build_provider_for_kind(app.provider_kind, Some(&chosen), app.reasoning_effort) {
+            Ok(provider) => provider,
             Err(err) => {
                 if app.model_modal_open {
                     app.model_error = Some(err.to_string());
@@ -499,6 +560,142 @@ async fn handle_approval_modal_key(
     Ok(())
 }
 
+async fn select_provider(
+    kind: ProviderKind,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<()> {
+    if kind != ProviderKind::Ollama && !kind.is_configured() {
+        app.close_provider_modal();
+        app.open_api_key_modal_for(kind);
+        return Ok(());
+    }
+
+    let model = kind.default_model().to_string();
+    if let Err(err) = config::save_provider(kind.id()) {
+        app.close_provider_modal();
+        app.push_system_message(format!("Failed to save provider: {err}"));
+        return Ok(());
+    }
+    let _ = config::save_model(&model);
+
+    match build_provider_for_kind(kind, Some(&model), app.reasoning_effort) {
+        Ok(provider) => {
+            *active_provider = Arc::clone(&provider);
+            cmd_tx.send(UserCommand::SetProvider(provider)).await?;
+            app.provider_kind = kind;
+            app.model = model;
+            app.is_mock = false;
+            app.close_provider_modal();
+        }
+        Err(err) => {
+            app.close_provider_modal();
+            app.push_system_message(format!("Failed to connect to {}: {err}", kind.display_name()));
+        }
+    }
+
+    Ok(())
+}
+
+async fn switch_reasoning(
+    effort: ReasoningEffort,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<()> {
+    let saved_path = match config::save_reasoning_effort(effort.as_str()) {
+        Ok(path) => path,
+        Err(err) => {
+            app.push_system_message(format!("Failed to save reasoning effort: {err}"));
+            return Ok(());
+        }
+    };
+
+    app.reasoning_effort = effort;
+    if !app.is_mock {
+        match build_provider_for_kind(app.provider_kind, Some(&app.model), effort) {
+            Ok(provider) => {
+                *active_provider = Arc::clone(&provider);
+                cmd_tx.send(UserCommand::SetProvider(provider)).await?;
+            }
+            Err(err) => {
+                app.push_system_message(format!("Failed to reload provider: {err}"));
+                return Ok(());
+            }
+        }
+    }
+
+    app.auto_scroll = true;
+    app.push_system_message(format!(
+        "Reasoning effort set to '{}' (saved {}={} to {}).",
+        effort.as_str(),
+        config::REASONING_ENV,
+        effort.as_str(),
+        saved_path.display()
+    ));
+    Ok(())
+}
+
+async fn handle_provider_modal_key(
+    key: KeyEvent,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<()> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.should_quit = true;
+        }
+        (KeyCode::Esc, _) => {
+            app.close_provider_modal();
+        }
+        (KeyCode::Up, _) => {
+            app.provider_select_prev();
+        }
+        (KeyCode::Down, _) => {
+            app.provider_select_next();
+        }
+        (KeyCode::Enter, _) => {
+            let kind = app.chosen_provider_on_enter();
+            select_provider(kind, app, active_provider, cmd_tx).await?;
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
+
+async fn handle_reasoning_modal_key(
+    key: KeyEvent,
+    app: &mut App,
+    active_provider: &mut Arc<dyn LlmProvider>,
+    cmd_tx: &mpsc::Sender<UserCommand>,
+) -> Result<()> {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.should_quit = true;
+        }
+        (KeyCode::Esc, _) => {
+            app.close_reasoning_modal();
+        }
+        (KeyCode::Up, _) => {
+            app.reasoning_select_prev();
+        }
+        (KeyCode::Down, _) => {
+            app.reasoning_select_next();
+        }
+        (KeyCode::Enter, _) => {
+            let effort = app.chosen_reasoning_on_enter();
+            app.close_reasoning_modal();
+            switch_reasoning(effort, app, active_provider, cmd_tx).await?;
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
+
 async fn handle_api_key_modal_key(
     key: KeyEvent,
     app: &mut App,
@@ -512,6 +709,9 @@ async fn handle_api_key_modal_key(
         (KeyCode::Esc, _) => {
             app.close_api_key_modal();
         }
+        (KeyCode::Tab, _) => {
+            app.cycle_api_key_provider();
+        }
         (KeyCode::Enter, _) => {
             let trimmed = app.api_key_input.trim().to_string();
             if trimmed.is_empty() {
@@ -519,22 +719,41 @@ async fn handle_api_key_modal_key(
                 return Ok(());
             }
 
-            match config::save_api_key(&trimmed) {
-                Ok(path) => match VercelGatewayProvider::from_env() {
-                    Ok(provider) => {
-                        let provider: Arc<dyn LlmProvider> = Arc::new(provider);
-                        *active_provider = Arc::clone(&provider);
-                        cmd_tx.send(UserCommand::SetProvider(provider)).await?;
-                        app.close_api_key_modal();
-                        app.push_system_message(format!(
-                            "Saved API key to {}.",
-                            path.display()
-                        ));
+            let kind = app.api_key_provider;
+            let Some(env_var) = kind.api_key_env() else {
+                app.api_key_error = Some("Selected provider does not use an API key.".into());
+                return Ok(());
+            };
+
+            let target_model = if app.is_mock || app.provider_kind != kind {
+                kind.default_model().to_string()
+            } else {
+                app.model.clone()
+            };
+
+            match config::save_provider_api_key(env_var, &trimmed) {
+                Ok(path) => {
+                    let _ = config::save_provider(kind.id());
+                    let _ = config::save_model(&target_model);
+                    match build_provider_for_kind(kind, Some(&target_model), app.reasoning_effort) {
+                        Ok(provider) => {
+                            *active_provider = Arc::clone(&provider);
+                            cmd_tx.send(UserCommand::SetProvider(provider)).await?;
+                            app.provider_kind = kind;
+                            app.model = target_model;
+                            app.is_mock = false;
+                            app.close_api_key_modal();
+                            app.push_system_message(format!(
+                                "Saved {} ({env_var}) to {}.",
+                                kind.display_name(),
+                                path.display()
+                            ));
+                        }
+                        Err(err) => {
+                            app.api_key_error = Some(err.to_string());
+                        }
                     }
-                    Err(err) => {
-                        app.api_key_error = Some(err.to_string());
-                    }
-                },
+                }
                 Err(err) => {
                     app.api_key_error = Some(err.to_string());
                 }

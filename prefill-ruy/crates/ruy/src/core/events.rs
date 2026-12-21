@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::ai::{LlmProvider, Message};
+use crate::ai::{LlmProvider, Message, ProviderKind, ReasoningEffort};
 use crate::core::permissions::{PermissionDecision, RiskLevel};
 use crate::session::ReplayStep;
 
@@ -120,7 +120,12 @@ pub enum AgentEvent {
     /// Agent stopped because a tool-call loop was detected.
     LoopDetected(String),
     /// The active LLM provider was swapped live.
-    ProviderChanged { model: String, is_mock: bool },
+    ProviderChanged {
+        model: String,
+        is_mock: bool,
+        provider_kind: ProviderKind,
+        reasoning_effort: ReasoningEffort,
+    },
     /// Estimated context window usage emitted on startup, after turns, compaction, clear, and provider swaps.
     ContextUsage {
         estimated_tokens: u64,

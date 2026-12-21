@@ -2,7 +2,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use ruy::ai::{LlmProvider, MockProvider, VercelGatewayProvider};
+use ruy::ai::{
+    build_provider_for_kind, build_provider_from_env, reasoning_effort_from_env, LlmProvider,
+    MockProvider, ProviderKind, ReasoningEffort,
+};
 use ruy::core::{run_headless_prompt, AgentOptions, PermissionPolicy, ToolExecutor};
 use ruy::extensions::{
     default_skill_dirs, format_skills_for_system_prompt, load_hooks_from_config, load_mcp_configs,
@@ -15,6 +18,8 @@ use ruy::tools::{LocalSandbox, LocalToolExecutor};
 struct CliArgs {
     prompt: Option<String>,
     model: Option<String>,
+    provider: Option<String>,
+    reasoning: Option<ReasoningEffort>,
     json: bool,
     auto_approve: bool,
     help: bool,
@@ -38,6 +43,23 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliArgs> {
                     .ok_or_else(|| anyhow!("missing value for --model"))?;
                 parsed.model = Some(value);
             }
+            "--provider" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| anyhow!("missing value for --provider"))?;
+                parsed.provider = Some(value);
+            }
+            "--reasoning" => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| anyhow!("missing value for --reasoning"))?;
+                let effort = ReasoningEffort::from_str_lossy(&value).ok_or_else(|| {
+                    anyhow!(
+                        "invalid --reasoning value '{value}' (expected off, low, medium, or high)"
+                    )
+                })?;
+                parsed.reasoning = Some(effort);
+            }
             "--json" => parsed.json = true,
             "--auto-approve" | "--yolo" => parsed.auto_approve = true,
             "-h" | "--help" => parsed.help = true,
@@ -57,11 +79,13 @@ Usage:
   ruy [OPTIONS]
 
 Options:
-  -p, --prompt <TEXT>   Run a single prompt headlessly and exit
-      --model <ID>      Override the model ID for this run
-      --json            Emit JSON result in --prompt mode
-      --auto-approve    Auto-approve all tool calls (--yolo alias)
-  -h, --help            Print help and exit"
+  -p, --prompt <TEXT>      Run a single prompt headlessly and exit
+      --provider <ID>      Override LLM provider (anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, ollama)
+      --model <ID>         Override the model ID for this run
+      --reasoning <LEVEL>  Set reasoning effort (off, low, medium, high)
+      --json               Emit JSON result in --prompt mode
+      --auto-approve       Auto-approve all tool calls (--yolo alias)
+  -h, --help               Print help and exit"
     );
 }
 
@@ -75,18 +99,22 @@ async fn main() -> Result<()> {
 
     ruy::config::load_dotenv();
 
-    let provider: Arc<dyn LlmProvider> = match VercelGatewayProvider::from_env() {
-        Ok(gateway) => {
-            let gateway = match args.model {
-                Some(model) => gateway.with_model(model),
-                None => gateway,
-            };
-            Arc::new(gateway)
+    let provider: Arc<dyn LlmProvider> = if let Some(ref raw_provider) = args.provider {
+        let kind = ProviderKind::from_id(raw_provider).ok_or_else(|| {
+            anyhow!(
+                "unknown --provider '{raw_provider}' (expected anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, or ollama)"
+            )
+        })?;
+        let reasoning = args.reasoning.unwrap_or_else(reasoning_effort_from_env);
+        build_provider_for_kind(kind, args.model.as_deref(), reasoning)?
+    } else {
+        match build_provider_from_env(args.model.as_deref(), args.reasoning) {
+            Ok(provider) => provider,
+            Err(_) => match args.model {
+                Some(model) => Arc::new(MockProvider::with_model(model)),
+                None => Arc::new(MockProvider::default()),
+            },
         }
-        Err(_) => match args.model {
-            Some(model) => Arc::new(MockProvider::with_model(model)),
-            None => Arc::new(MockProvider::default()),
-        },
     };
 
     let cwd = std::env::current_dir()?;

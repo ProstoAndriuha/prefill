@@ -14,7 +14,17 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "/key",
         usage: "/key",
-        description: "Set or update your API key",
+        description: "Set API key for the active or chosen provider",
+    },
+    SlashCommandSpec {
+        name: "/provider",
+        usage: "/provider [name]",
+        description: "Switch AI provider (Anthropic, OpenAI, Gemini, Mistral, ...)",
+    },
+    SlashCommandSpec {
+        name: "/reasoning",
+        usage: "/reasoning [off|low|medium|high]",
+        description: "Set reasoning effort for reasoning models",
     },
     SlashCommandSpec {
         name: "/sessions",

@@ -6,6 +6,8 @@ use anyhow::{anyhow, Context, Result};
 
 pub const API_KEY_ENV: &str = "AI_GATEWAY_API_KEY";
 pub const MODEL_ENV: &str = "RUY_MODEL";
+pub const PROVIDER_ENV: &str = "RUY_PROVIDER";
+pub const REASONING_ENV: &str = "RUY_REASONING";
 
 /// Loads environment variables from `./.env` first, then `~/.config/ruy/.env`.
 ///
@@ -31,15 +33,54 @@ pub fn config_env_path() -> Result<PathBuf> {
 /// Saves `AI_GATEWAY_API_KEY` to `~/.config/ruy/.env` with `0o600` permissions
 /// on Unix and updates the current process environment.
 pub fn save_api_key(api_key: &str) -> Result<PathBuf> {
+    save_provider_api_key(API_KEY_ENV, api_key)
+}
+
+/// Saves a provider API key env var to `~/.config/ruy/.env` with `0o600` permissions
+/// on Unix and updates the current process environment.
+pub fn save_provider_api_key(env_var: &str, api_key: &str) -> Result<PathBuf> {
+    let trimmed_key = validate_env_value(env_var, "API key environment variable")?;
     let trimmed = validate_env_value(api_key, "API key")?;
 
     let path = config_env_path()?;
-    save_env_var_to_path(&path, API_KEY_ENV, trimmed)?;
+    save_env_var_to_path(&path, trimmed_key, trimmed)?;
 
     // SAFETY: called interactively from the TUI event handler (single writer)
-    // to immediately expose the newly saved key to `VercelGatewayProvider::from_env()`.
+    // to immediately expose the newly saved key to provider builders.
     unsafe {
-        std::env::set_var(API_KEY_ENV, trimmed);
+        std::env::set_var(trimmed_key, trimmed);
+    }
+
+    Ok(path)
+}
+
+/// Saves `RUY_PROVIDER` to `~/.config/ruy/.env` with `0o600` permissions
+/// on Unix and updates the current process environment.
+pub fn save_provider(provider_id: &str) -> Result<PathBuf> {
+    let trimmed = validate_env_value(provider_id, "Provider ID")?;
+
+    let path = config_env_path()?;
+    save_env_var_to_path(&path, PROVIDER_ENV, trimmed)?;
+
+    // SAFETY: called interactively from the TUI event handler (single writer).
+    unsafe {
+        std::env::set_var(PROVIDER_ENV, trimmed);
+    }
+
+    Ok(path)
+}
+
+/// Saves `RUY_REASONING` to `~/.config/ruy/.env` with `0o600` permissions
+/// on Unix and updates the current process environment.
+pub fn save_reasoning_effort(effort: &str) -> Result<PathBuf> {
+    let trimmed = validate_env_value(effort, "Reasoning effort")?;
+
+    let path = config_env_path()?;
+    save_env_var_to_path(&path, REASONING_ENV, trimmed)?;
+
+    // SAFETY: called interactively from the TUI event handler (single writer).
+    unsafe {
+        std::env::set_var(REASONING_ENV, trimmed);
     }
 
     Ok(path)
@@ -350,6 +391,29 @@ not_a_pair
             let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_provider_and_reasoning_vars_preserve_existing_entries() {
+        let dir = unique_temp_dir("provider-reasoning");
+        let path = dir.join(".env");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "ANTHROPIC_API_KEY=sk-ant-123\n").unwrap();
+
+        save_env_var_to_path(&path, PROVIDER_ENV, "anthropic").unwrap();
+        save_env_var_to_path(&path, REASONING_ENV, "high").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "ANTHROPIC_API_KEY=sk-ant-123\nRUY_PROVIDER=anthropic\nRUY_REASONING=high\n"
+        );
+
+        save_env_var_to_path(&path, REASONING_ENV, "off").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "ANTHROPIC_API_KEY=sk-ant-123\nRUY_PROVIDER=anthropic\nRUY_REASONING=off\n"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

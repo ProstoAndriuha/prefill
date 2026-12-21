@@ -5,8 +5,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::{stream, Stream};
 
+use crate::ai::providers::ProviderKind;
 use crate::ai::types::{
-    ChatRole, GenerationStats, Message, StreamEvent, TokenUsage, ToolDefinition,
+    ChatRole, GenerationStats, Message, ReasoningEffort, StreamEvent, TokenUsage, ToolDefinition,
 };
 
 pub type EventStream = Pin<Box<dyn Stream<Item = Result<StreamEvent>> + Send>>;
@@ -14,6 +15,14 @@ pub type EventStream = Pin<Box<dyn Stream<Item = Result<StreamEvent>> + Send>>;
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
     fn model(&self) -> &str;
+
+    fn provider_kind(&self) -> ProviderKind {
+        ProviderKind::AiGateway
+    }
+
+    fn reasoning_effort(&self) -> ReasoningEffort {
+        ReasoningEffort::default()
+    }
 
     fn is_mock(&self) -> bool {
         false
@@ -26,7 +35,9 @@ pub trait LlmProvider: Send + Sync {
     ) -> Result<EventStream>;
 
     async fn list_models(&self) -> Result<Vec<String>> {
-        Ok(crate::ai::gateway::DEFAULT_MODELS
+        Ok(self
+            .provider_kind()
+            .default_models()
             .iter()
             .map(|m| (*m).to_string())
             .collect())

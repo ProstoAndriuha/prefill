@@ -1,5 +1,96 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReasoningEffort {
+    Off,
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    pub const ALL: &'static [ReasoningEffort] = &[Self::Off, Self::Low, Self::Medium, Self::High];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "med",
+            Self::High => "high",
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "0" => Some(Self::Off),
+            "low" => Some(Self::Low),
+            "medium" | "med" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    pub fn anthropic_budget_tokens(&self) -> Option<u32> {
+        match self {
+            Self::Off => None,
+            Self::Low => Some(2048),
+            Self::Medium => Some(8192),
+            Self::High => Some(16384),
+        }
+    }
+}
+
+/// Heuristic detection for known reasoning-capable LLM models.
+pub fn model_supports_reasoning(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "o1",
+        "o3",
+        "o4",
+        "gpt-5",
+        "claude-3.7",
+        "claude-3-7",
+        "claude-sonnet-4",
+        "claude-opus-4",
+        "claude-4",
+        "gemini-2.5",
+        "gemini-3",
+        "deepseek-r1",
+        "deepseek-reasoner",
+        "magistral",
+        "qwq",
+        "grok-3-mini",
+        "thinking",
+        "reasoner",
+    ];
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub supports_reasoning: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatRole {

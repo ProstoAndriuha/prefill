@@ -9,8 +9,10 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 use crate::ai::provider::{EventStream, LlmProvider};
+use crate::ai::providers::ProviderKind;
 use crate::ai::types::{
-    FinishReason, GenerationStats, Message, StreamEvent, TokenUsage, ToolCallDelta, ToolDefinition,
+    model_supports_reasoning, FinishReason, GenerationStats, Message, ModelInfo, ReasoningEffort,
+    StreamEvent, TokenUsage, ToolCallDelta, ToolDefinition,
 };
 use crate::config::{API_KEY_ENV, MODEL_ENV};
 
@@ -37,20 +39,42 @@ pub const DEFAULT_MODELS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone)]
-pub struct VercelGatewayProvider {
+pub struct OpenAiCompatProvider {
     client: Client,
     api_key: String,
     model: String,
     base_url: String,
+    provider_kind: ProviderKind,
+    reasoning_effort: ReasoningEffort,
 }
 
-impl VercelGatewayProvider {
+pub type VercelGatewayProvider = OpenAiCompatProvider;
+
+impl OpenAiCompatProvider {
     pub fn new(api_key: String, model: String, base_url: String) -> Self {
+        Self::with_config(
+            api_key,
+            model,
+            base_url,
+            ProviderKind::AiGateway,
+            ReasoningEffort::default(),
+        )
+    }
+
+    pub fn with_config(
+        api_key: String,
+        model: String,
+        base_url: String,
+        provider_kind: ProviderKind,
+        reasoning_effort: ReasoningEffort,
+    ) -> Self {
         Self {
             client: Client::new(),
             api_key,
             model,
             base_url: base_url.trim_end_matches('/').to_string(),
+            provider_kind,
+            reasoning_effort,
         }
     }
 
@@ -78,6 +102,11 @@ impl VercelGatewayProvider {
         self.model = model;
         self
     }
+
+    pub fn with_reasoning_effort(mut self, effort: ReasoningEffort) -> Self {
+        self.reasoning_effort = effort;
+        self
+    }
 }
 
 #[derive(Serialize)]
@@ -86,6 +115,8 @@ struct ChatCompletionRequest<'a> {
     messages: &'a [Message],
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<WireToolDefinition<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
     stream: bool,
     stream_options: StreamOptions,
 }
@@ -189,22 +220,54 @@ struct ModelsResponse {
 #[derive(Deserialize)]
 struct ModelEntry {
     id: String,
+    #[serde(default)]
+    reasoning: Option<serde_json::Value>,
+}
+
+fn entry_supports_reasoning(entry: &ModelEntry, id: &str) -> bool {
+    if let Some(reasoning) = &entry.reasoning {
+        if let Some(flag) = reasoning.as_bool() {
+            return flag;
+        }
+        if let Some(flag) = reasoning.get("supported").and_then(serde_json::Value::as_bool) {
+            return flag;
+        }
+    }
+    model_supports_reasoning(id)
+}
+
+/// Parses an OpenAI-compatible `/v1/models` JSON response into sorted, deduplicated `ModelInfo` entries,
+/// inspecting `reasoning` / `reasoning.supported` when provided.
+pub fn parse_models_info_response(body: &str) -> Result<Vec<ModelInfo>> {
+    let parsed: ModelsResponse = serde_json::from_str(body)
+        .context("failed to parse models list response JSON")?;
+
+    let mut entries: Vec<ModelInfo> = parsed
+        .data
+        .into_iter()
+        .filter_map(|entry| {
+            let id = entry.id.trim().to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let supports_reasoning = entry_supports_reasoning(&entry, &id);
+            Some(ModelInfo {
+                id,
+                supports_reasoning,
+            })
+        })
+        .collect();
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    entries.dedup_by(|a, b| a.id == b.id);
+    Ok(entries)
 }
 
 /// Parses an OpenAI-compatible `/v1/models` JSON response into a sorted, deduplicated list of IDs.
 pub fn parse_models_response(body: &str) -> Result<Vec<String>> {
-    let parsed: ModelsResponse = serde_json::from_str(body)
-        .context("failed to parse models list response JSON")?;
-
-    let mut ids: Vec<String> = parsed
-        .data
+    Ok(parse_models_info_response(body)?
         .into_iter()
-        .map(|entry| entry.id.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .collect();
-    ids.sort();
-    ids.dedup();
-    Ok(ids)
+        .map(|m| m.id)
+        .collect())
 }
 
 fn truncate_error_body(body: &str) -> String {
@@ -336,9 +399,17 @@ pub fn parse_sse_data(data: &str, emitted_gen_id: &mut bool) -> Result<Vec<Strea
 }
 
 #[async_trait]
-impl LlmProvider for VercelGatewayProvider {
+impl LlmProvider for OpenAiCompatProvider {
     fn model(&self) -> &str {
         &self.model
+    }
+
+    fn provider_kind(&self) -> ProviderKind {
+        self.provider_kind
+    }
+
+    fn reasoning_effort(&self) -> ReasoningEffort {
+        self.reasoning_effort
     }
 
     async fn stream_chat(
@@ -347,21 +418,26 @@ impl LlmProvider for VercelGatewayProvider {
         tools: &[ToolDefinition],
     ) -> Result<EventStream> {
         let url = format!("{}/chat/completions", self.base_url);
+        let reasoning_effort = (self.reasoning_effort != ReasoningEffort::Off
+            && model_supports_reasoning(&self.model))
+        .then(|| self.reasoning_effort.as_str());
         let body = ChatCompletionRequest {
             model: &self.model,
             messages: &messages,
             tools: WireToolDefinition::from_tools(tools),
+            reasoning_effort,
             stream: true,
             stream_options: StreamOptions {
                 include_usage: true,
             },
         };
 
-        let response = self
-            .client
-            .post(&url)
-            .bearer_auth(&self.api_key)
-            .json(&body)
+        let mut request = self.client.post(&url).json(&body);
+        if !self.api_key.trim().is_empty() {
+            request = request.bearer_auth(&self.api_key);
+        }
+
+        let response = request
             .send()
             .await
             .with_context(|| format!("failed to connect to {url}"))?;
@@ -370,7 +446,8 @@ impl LlmProvider for VercelGatewayProvider {
         if !status.is_success() {
             let error_body = response.text().await.unwrap_or_default();
             return Err(anyhow!(
-                "AI Gateway request failed with HTTP {status}: {error_body}"
+                "{} request failed with HTTP {status}: {error_body}",
+                self.provider_kind.display_name()
             ));
         }
 
@@ -419,18 +496,20 @@ impl LlmProvider for VercelGatewayProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<String>> {
-        fetch_gateway_models(&self.base_url, Some(&self.api_key)).await
+        let key = (!self.api_key.trim().is_empty()).then_some(self.api_key.as_str());
+        fetch_gateway_models(&self.base_url, key).await
     }
 
     async fn fetch_generation_stats(&self, generation_id: &str) -> Result<Option<GenerationStats>> {
+        if !self.provider_kind.supports_generation_stats() {
+            return Ok(None);
+        }
         let url = format!("{}/generation", self.base_url);
-        let response = self
-            .client
-            .get(&url)
-            .query(&[("id", generation_id)])
-            .bearer_auth(&self.api_key)
-            .send()
-            .await;
+        let mut request = self.client.get(&url).query(&[("id", generation_id)]);
+        if !self.api_key.trim().is_empty() {
+            request = request.bearer_auth(&self.api_key);
+        }
+        let response = request.send().await;
 
         let Ok(response) = response else {
             return Ok(None);
@@ -607,6 +686,7 @@ mod tests {
             model: "test",
             messages: &[],
             tools: WireToolDefinition::from_tools(&[]),
+            reasoning_effort: None,
             stream: true,
             stream_options: StreamOptions {
                 include_usage: true,
@@ -614,6 +694,7 @@ mod tests {
         };
         let without_json = serde_json::to_value(&req_without_tools).unwrap();
         assert!(without_json.get("tools").is_none());
+        assert!(without_json.get("reasoning_effort").is_none());
 
         let defs = vec![ToolDefinition {
             name: "ping".into(),
@@ -624,6 +705,7 @@ mod tests {
             model: "test",
             messages: &[],
             tools: WireToolDefinition::from_tools(&defs),
+            reasoning_effort: Some("high"),
             stream: true,
             stream_options: StreamOptions {
                 include_usage: true,
@@ -632,6 +714,7 @@ mod tests {
         let with_json = serde_json::to_value(&req_with_tools).unwrap();
         assert_eq!(with_json["tools"][0]["type"], "function");
         assert_eq!(with_json["tools"][0]["function"]["name"], "ping");
+        assert_eq!(with_json["reasoning_effort"], "high");
     }
 
     #[test]
@@ -694,6 +777,25 @@ mod tests {
                 "mistral/mistral-large-latest".to_string(),
             ]
         );
+
+        let info = parse_models_info_response(payload).unwrap();
+        assert_eq!(
+            info,
+            vec![
+                ModelInfo {
+                    id: "anthropic/claude-sonnet-4".into(),
+                    supports_reasoning: true,
+                },
+                ModelInfo {
+                    id: "mistral/mistral-large-latest".into(),
+                    supports_reasoning: false,
+                },
+            ]
+        );
+
+        let nested = r#"{"data":[{"id":"custom/model-x","reasoning":{"supported":true}}]}"#;
+        let nested_info = parse_models_info_response(nested).unwrap();
+        assert!(nested_info[0].supports_reasoning);
     }
 
     #[test]

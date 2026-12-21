@@ -10,8 +10,7 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
-use crate::ai::gateway::DEFAULT_MODELS;
-use crate::ai::ChatRole;
+use crate::ai::{model_supports_reasoning, ChatRole, ProviderKind, ReasoningEffort};
 use crate::core::{
     context_window_for_model, AgentEvent, AgentState, PermissionDecision, RiskLevel,
 };
@@ -135,6 +134,8 @@ pub struct App {
     pub status: String,
     pub model: String,
     pub is_mock: bool,
+    pub provider_kind: ProviderKind,
+    pub reasoning_effort: ReasoningEffort,
     pub workspace_name: String,
     pub spinner_tick: usize,
     pub turn_started_at: Option<Instant>,
@@ -159,8 +160,13 @@ pub struct App {
     last_step_had_completion_tokens: bool,
     pub should_quit: bool,
     pub api_key_modal_open: bool,
+    pub api_key_provider: ProviderKind,
     pub api_key_input: String,
     pub api_key_error: Option<String>,
+    pub provider_modal_open: bool,
+    pub provider_selected: usize,
+    pub reasoning_modal_open: bool,
+    pub reasoning_selected: usize,
     pub model_modal_open: bool,
     pub model_filter: String,
     pub model_list: Vec<String>,
@@ -174,8 +180,36 @@ pub struct App {
 }
 
 impl App {
+    #[cfg(test)]
     pub fn new(model: String, is_mock: bool) -> Self {
+        Self::with_provider(
+            model,
+            is_mock,
+            ProviderKind::AiGateway,
+            ReasoningEffort::default(),
+        )
+    }
+
+    pub fn with_provider(
+        model: String,
+        is_mock: bool,
+        provider_kind: ProviderKind,
+        reasoning_effort: ReasoningEffort,
+    ) -> Self {
         let context_window = context_window_for_model(&model);
+        let api_key_provider = if !is_mock && provider_kind.api_key_env().is_some() {
+            provider_kind
+        } else {
+            ProviderKind::Anthropic
+        };
+        let provider_selected = ProviderKind::ALL
+            .iter()
+            .position(|p| *p == provider_kind)
+            .unwrap_or(0);
+        let reasoning_selected = ReasoningEffort::ALL
+            .iter()
+            .position(|r| *r == reasoning_effort)
+            .unwrap_or(2);
         Self {
             messages: Vec::new(),
             input: String::new(),
@@ -184,6 +218,8 @@ impl App {
             status: "Idle".into(),
             model,
             is_mock,
+            provider_kind,
+            reasoning_effort,
             workspace_name: String::new(),
             spinner_tick: 0,
             turn_started_at: None,
@@ -208,8 +244,13 @@ impl App {
             last_step_had_completion_tokens: false,
             should_quit: false,
             api_key_modal_open: is_mock,
+            api_key_provider,
             api_key_input: String::new(),
             api_key_error: None,
+            provider_modal_open: false,
+            provider_selected,
+            reasoning_modal_open: false,
+            reasoning_selected,
             model_modal_open: false,
             model_filter: String::new(),
             model_list: Vec::new(),
@@ -238,6 +279,8 @@ impl App {
     pub fn has_open_modal(&self) -> bool {
         self.pending_approval.is_some()
             || self.api_key_modal_open
+            || self.provider_modal_open
+            || self.reasoning_modal_open
             || self.model_modal_open
             || self.sessions_modal_open
     }
@@ -333,10 +376,36 @@ impl App {
     }
 
     pub fn open_api_key_modal(&mut self) {
+        let target = if !self.is_mock && self.provider_kind.api_key_env().is_some() {
+            self.provider_kind
+        } else {
+            ProviderKind::Anthropic
+        };
+        self.open_api_key_modal_for(target);
+    }
+
+    pub fn open_api_key_modal_for(&mut self, kind: ProviderKind) {
         self.model_modal_open = false;
+        self.provider_modal_open = false;
+        self.reasoning_modal_open = false;
         self.sessions_modal_open = false;
         self.api_key_modal_open = true;
+        self.api_key_provider = if kind.api_key_env().is_some() {
+            kind
+        } else {
+            ProviderKind::Anthropic
+        };
         self.api_key_input.clear();
+        self.api_key_error = None;
+    }
+
+    pub fn cycle_api_key_provider(&mut self) {
+        let list = ProviderKind::KEY_PROVIDERS;
+        let idx = list
+            .iter()
+            .position(|p| *p == self.api_key_provider)
+            .unwrap_or(0);
+        self.api_key_provider = list[(idx + 1) % list.len()];
         self.api_key_error = None;
     }
 
@@ -346,15 +415,86 @@ impl App {
         self.api_key_error = None;
     }
 
+    pub fn open_provider_modal(&mut self) {
+        self.api_key_modal_open = false;
+        self.model_modal_open = false;
+        self.reasoning_modal_open = false;
+        self.sessions_modal_open = false;
+        self.provider_modal_open = true;
+        self.provider_selected = ProviderKind::ALL
+            .iter()
+            .position(|p| *p == self.provider_kind)
+            .unwrap_or(0);
+    }
+
+    pub fn close_provider_modal(&mut self) {
+        self.provider_modal_open = false;
+    }
+
+    pub fn provider_select_prev(&mut self) {
+        self.provider_selected = self.provider_selected.saturating_sub(1);
+    }
+
+    pub fn provider_select_next(&mut self) {
+        let max = ProviderKind::ALL.len().saturating_sub(1);
+        self.provider_selected = (self.provider_selected + 1).min(max);
+    }
+
+    pub fn chosen_provider_on_enter(&self) -> ProviderKind {
+        let idx = self
+            .provider_selected
+            .min(ProviderKind::ALL.len().saturating_sub(1));
+        ProviderKind::ALL[idx]
+    }
+
+    pub fn open_reasoning_modal(&mut self) {
+        self.api_key_modal_open = false;
+        self.model_modal_open = false;
+        self.provider_modal_open = false;
+        self.sessions_modal_open = false;
+        self.reasoning_modal_open = true;
+        self.reasoning_selected = ReasoningEffort::ALL
+            .iter()
+            .position(|r| *r == self.reasoning_effort)
+            .unwrap_or(2);
+    }
+
+    pub fn close_reasoning_modal(&mut self) {
+        self.reasoning_modal_open = false;
+    }
+
+    pub fn reasoning_select_prev(&mut self) {
+        self.reasoning_selected = self.reasoning_selected.saturating_sub(1);
+    }
+
+    pub fn reasoning_select_next(&mut self) {
+        let max = ReasoningEffort::ALL.len().saturating_sub(1);
+        self.reasoning_selected = (self.reasoning_selected + 1).min(max);
+    }
+
+    pub fn chosen_reasoning_on_enter(&self) -> ReasoningEffort {
+        let idx = self
+            .reasoning_selected
+            .min(ReasoningEffort::ALL.len().saturating_sub(1));
+        ReasoningEffort::ALL[idx]
+    }
+
     pub fn open_model_modal(&mut self) {
         self.api_key_modal_open = false;
+        self.provider_modal_open = false;
+        self.reasoning_modal_open = false;
         self.sessions_modal_open = false;
         self.model_modal_open = true;
         self.model_filter.clear();
         self.model_error = None;
         self.model_loading = true;
 
-        let mut models: Vec<String> = DEFAULT_MODELS.iter().map(|m| (*m).to_string()).collect();
+        let mut models: Vec<String> = self
+            .provider_kind
+            .default_models()
+            .iter()
+            .map(|m| (*m).to_string())
+            .collect();
         if !self.model.is_empty() && !models.iter().any(|m| m == &self.model) {
             models.insert(0, self.model.clone());
         }
@@ -373,6 +513,8 @@ impl App {
     pub fn open_sessions_modal(&mut self, sessions: Vec<SessionSummary>) {
         self.api_key_modal_open = false;
         self.model_modal_open = false;
+        self.provider_modal_open = false;
+        self.reasoning_modal_open = false;
         self.sessions_modal_open = true;
         self.session_list = sessions;
         self.session_selected = 0;
@@ -866,14 +1008,27 @@ impl App {
             AgentEvent::LoopDetected(reason) => {
                 self.push_system_message(format!("Loop detected: {reason}"));
             }
-            AgentEvent::ProviderChanged { model, is_mock } => {
+            AgentEvent::ProviderChanged {
+                model,
+                is_mock,
+                provider_kind,
+                reasoning_effort,
+            } => {
                 self.model = model.clone();
                 self.is_mock = is_mock;
+                self.provider_kind = provider_kind;
+                self.reasoning_effort = reasoning_effort;
                 self.context_window = context_window_for_model(&model);
                 let msg = if is_mock {
                     format!("Switched to mock provider ({model}).")
+                } else if model_supports_reasoning(&model) {
+                    format!(
+                        "Connected to {} · {model} (thinking: {}).",
+                        provider_kind.display_name(),
+                        reasoning_effort.as_str()
+                    )
                 } else {
-                    format!("Connected to {model}.")
+                    format!("Connected to {} · {model}.", provider_kind.display_name())
                 };
                 self.push_system_message(msg);
             }
@@ -1131,6 +1286,10 @@ impl App {
             self.draw_approval_modal(frame, approval);
         } else if self.api_key_modal_open {
             self.draw_api_key_modal(frame);
+        } else if self.provider_modal_open {
+            self.draw_provider_modal(frame);
+        } else if self.reasoning_modal_open {
+            self.draw_reasoning_modal(frame);
         } else if self.model_modal_open {
             self.draw_model_modal(frame);
         } else if self.sessions_modal_open {
@@ -1206,13 +1365,29 @@ impl App {
                 bg.fg(Color::Cyan).add_modifier(Modifier::BOLD),
             ),
             Span::styled("│ ", div_style),
-            Span::styled(
-                self.model.clone(),
-                bg.fg(Color::White).add_modifier(Modifier::BOLD),
-            ),
         ];
+        if !self.is_mock {
+            left_spans.push(Span::styled(
+                self.provider_kind.display_name(),
+                bg.fg(MUTED_FG),
+            ));
+            left_spans.push(Span::styled(" · ", div_style));
+        }
+        left_spans.push(Span::styled(
+            self.model.clone(),
+            bg.fg(Color::White).add_modifier(Modifier::BOLD),
+        ));
         if self.is_mock {
             left_spans.push(Span::styled(" [mock]", bg.fg(Color::Yellow)));
+        } else if model_supports_reasoning(&self.model) {
+            if self.reasoning_effort == ReasoningEffort::Off {
+                left_spans.push(Span::styled("  ✦ think:off", bg.fg(MUTED_FG)));
+            } else {
+                left_spans.push(Span::styled(
+                    format!("  ✦ think:{}", self.reasoning_effort.short_label()),
+                    bg.fg(Color::Cyan),
+                ));
+            }
         }
 
         let base_left_width: usize = left_spans.iter().map(Span::width).sum();
@@ -1487,12 +1662,29 @@ impl App {
     }
 
     fn draw_welcome(&self, frame: &mut Frame, area: Rect) {
-        let mut model_spans = vec![Span::styled(
+        let mut model_spans = Vec::new();
+        if !self.is_mock {
+            model_spans.push(Span::styled(
+                format!("{} · ", self.provider_kind.display_name()),
+                Style::default().fg(MUTED_FG),
+            ));
+        }
+        model_spans.push(Span::styled(
             self.model.clone(),
             Style::default().fg(Color::White),
-        )];
+        ));
         if self.is_mock {
             model_spans.push(Span::styled(" [mock]", Style::default().fg(Color::Yellow)));
+        } else if model_supports_reasoning(&self.model) {
+            let color = if self.reasoning_effort == ReasoningEffort::Off {
+                MUTED_FG
+            } else {
+                Color::Cyan
+            };
+            model_spans.push(Span::styled(
+                format!("  ✦ {}", self.reasoning_effort.short_label()),
+                Style::default().fg(color),
+            ));
         }
 
         let mut lines = vec![
@@ -1747,11 +1939,13 @@ impl App {
     }
 
     fn draw_api_key_modal(&self, frame: &mut Frame) {
-        let popup_height = if self.api_key_error.is_some() { 10 } else { 9 };
+        let popup_height = if self.api_key_error.is_some() { 11 } else { 10 };
         let popup_area = centered_rect(72, popup_height, frame.area());
 
         frame.render_widget(Clear, popup_area);
 
+        let provider_name = self.api_key_provider.display_name();
+        let env_var = self.api_key_provider.api_key_env().unwrap_or("API_KEY");
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -1759,7 +1953,7 @@ impl App {
             .style(Style::default().bg(POPUP_BG))
             .padding(Padding::horizontal(1))
             .title(Span::styled(
-                " API Key Setup ",
+                format!(" API Key — {provider_name} "),
                 Style::default()
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
@@ -1771,8 +1965,12 @@ impl App {
         let mut lines = vec![
             Line::from(""),
             Line::from(Span::styled(
-                "Enter your API key:",
+                format!("Enter your {provider_name} API key:"),
                 Style::default().fg(Color::White),
+            )),
+            Line::from(Span::styled(
+                format!("Env: {env_var} · Tab: cycle provider"),
+                Style::default().fg(MUTED_FG),
             )),
             Line::from(""),
             Line::from(vec![
@@ -1795,7 +1993,7 @@ impl App {
         }
 
         lines.push(Line::from(Span::styled(
-            "Enter: save to ~/.config/ruy/.env & connect · Esc: cancel",
+            "Tab: switch provider · Enter: save & connect · Esc: cancel",
             Style::default().fg(MUTED_FG),
         )));
 
@@ -1805,9 +2003,209 @@ impl App {
         if inner.width > 0 && inner.height > 0 {
             let input_len = self.api_key_input.chars().count() as u16;
             let cursor_x = (inner.x + 2 + input_len).min(inner.right().saturating_sub(1));
-            let cursor_y = (inner.y + 3).min(inner.bottom().saturating_sub(1));
+            let cursor_y = (inner.y + 4).min(inner.bottom().saturating_sub(1));
             frame.set_cursor_position(Position::new(cursor_x, cursor_y));
         }
+    }
+
+    fn draw_provider_modal(&self, frame: &mut Frame) {
+        let popup_height = (ProviderKind::ALL.len() as u16 + 5)
+            .min(frame.area().height.saturating_sub(2).max(10));
+        let popup_area = centered_rect(76, popup_height, frame.area());
+
+        frame.render_widget(Clear, popup_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(Color::Cyan))
+            .style(Style::default().bg(POPUP_BG))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(
+                " Select Provider ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        let inner = block.inner(popup_area);
+        frame.render_widget(block, popup_area);
+
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+
+        let inner_w = inner.width as usize;
+        let selected = self
+            .provider_selected
+            .min(ProviderKind::ALL.len().saturating_sub(1));
+        let mut lines = vec![Line::from(Span::styled(
+            "Choose an LLM provider (unconfigured providers prompt for API key):",
+            Style::default().fg(MUTED_FG),
+        ))];
+
+        for (idx, kind) in ProviderKind::ALL.iter().enumerate() {
+            let is_selected = idx == selected;
+            let is_active = !self.is_mock && *kind == self.provider_kind;
+            let configured = kind.is_configured();
+            let row_bg = if is_selected { SELECTED_BG } else { POPUP_BG };
+            let row_style = Style::default().bg(row_bg);
+
+            let prefix = if is_selected { "▸ " } else { "  " };
+            let name_col = format!("{:<16}", kind.display_name());
+            let (status_text, status_color) = if *kind == ProviderKind::Ollama {
+                if configured || is_active {
+                    ("● local", Color::Green)
+                } else {
+                    ("○ local (no key)", Color::Cyan)
+                }
+            } else if configured {
+                ("● configured", Color::Green)
+            } else {
+                ("○ key needed", MUTED_FG)
+            };
+            let active_tag = if is_active { "  (active)" } else { "" };
+
+            let used = 2
+                + Span::raw(name_col.as_str()).width()
+                + Span::raw(status_text).width()
+                + Span::raw(active_tag).width();
+            let fill = inner_w.saturating_sub(used);
+
+            let mut spans = vec![
+                Span::styled(
+                    prefix,
+                    if is_selected {
+                        row_style.fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                    } else {
+                        row_style
+                    },
+                ),
+                Span::styled(
+                    name_col,
+                    if is_selected {
+                        row_style.fg(Color::White).add_modifier(Modifier::BOLD)
+                    } else {
+                        row_style.fg(Color::Indexed(250))
+                    },
+                ),
+                Span::styled(status_text, row_style.fg(status_color)),
+            ];
+            if is_active {
+                spans.push(Span::styled(active_tag, row_style.fg(Color::White)));
+            }
+            if fill > 0 {
+                spans.push(Span::styled(" ".repeat(fill), row_style));
+            }
+            lines.push(Line::from(spans));
+        }
+
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Up/Down: navigate · Enter: select · Esc: cancel",
+            Style::default().fg(MUTED_FG),
+        )));
+
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    fn draw_reasoning_modal(&self, frame: &mut Frame) {
+        let popup_height = (ReasoningEffort::ALL.len() as u16 + 7)
+            .min(frame.area().height.saturating_sub(2).max(9));
+        let popup_area = centered_rect(68, popup_height, frame.area());
+
+        frame.render_widget(Clear, popup_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(Color::Cyan))
+            .style(Style::default().bg(POPUP_BG))
+            .padding(Padding::horizontal(1))
+            .title(Span::styled(
+                " Reasoning Effort ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        let inner = block.inner(popup_area);
+        frame.render_widget(block, popup_area);
+
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+
+        let inner_w = inner.width as usize;
+        let supported = model_supports_reasoning(&self.model);
+        let subtitle = if supported {
+            format!("✦ {} supports extended reasoning", self.model)
+        } else {
+            format!("{} is not detected as a reasoning model (saved for future models)", self.model)
+        };
+        let mut lines = vec![
+            Line::from(Span::styled(
+                truncate_chars(&subtitle, inner_w),
+                Style::default().fg(if supported { Color::Cyan } else { Color::Yellow }),
+            )),
+            Line::from(""),
+        ];
+
+        let selected = self
+            .reasoning_selected
+            .min(ReasoningEffort::ALL.len().saturating_sub(1));
+        for (idx, effort) in ReasoningEffort::ALL.iter().enumerate() {
+            let is_selected = idx == selected;
+            let is_active = *effort == self.reasoning_effort;
+            let row_bg = if is_selected { SELECTED_BG } else { POPUP_BG };
+            let row_style = Style::default().bg(row_bg);
+
+            let prefix = if is_selected { "▸ " } else { "  " };
+            let label = format!("{:<8}", effort.display_name());
+            let detail = match effort.anthropic_budget_tokens() {
+                Some(budget) => format!("budget {budget} tokens (Anthropic) / {}", effort.as_str()),
+                None => "disable extended thinking".to_string(),
+            };
+            let active_tag = if is_active { "  ● active" } else { "" };
+            let used = 2
+                + Span::raw(label.as_str()).width()
+                + Span::raw(detail.as_str()).width()
+                + Span::raw(active_tag).width();
+            let fill = inner_w.saturating_sub(used);
+
+            let mut spans = vec![
+                Span::styled(
+                    prefix,
+                    if is_selected {
+                        row_style.fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                    } else {
+                        row_style
+                    },
+                ),
+                Span::styled(
+                    label,
+                    if is_selected {
+                        row_style.fg(Color::White).add_modifier(Modifier::BOLD)
+                    } else {
+                        row_style.fg(Color::Indexed(250))
+                    },
+                ),
+                Span::styled(detail, row_style.fg(MUTED_FG)),
+            ];
+            if is_active {
+                spans.push(Span::styled(active_tag, row_style.fg(Color::Green)));
+            }
+            if fill > 0 {
+                spans.push(Span::styled(" ".repeat(fill), row_style));
+            }
+            lines.push(Line::from(spans));
+        }
+
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Up/Down: navigate · Enter: apply · Esc: cancel",
+            Style::default().fg(MUTED_FG),
+        )));
+
+        frame.render_widget(Paragraph::new(lines), inner);
     }
 
     fn draw_model_modal(&self, frame: &mut Frame) {
@@ -1914,17 +2312,22 @@ impl App {
             {
                 let is_selected = idx == selected;
                 let is_active = *model == self.model;
+                let is_reasoning = model_supports_reasoning(model);
                 let row_bg = if is_selected { SELECTED_BG } else { POPUP_BG };
                 let row_style = Style::default().bg(row_bg);
 
                 let prefix = if is_selected { "▸ " } else { "  " };
+                let reasoning_badge = if is_reasoning { " ✦" } else { "" };
                 let active_tag = if is_active { "  ● active" } else { "" };
                 let model_text = truncate_chars(
                     model,
-                    inner_w.saturating_sub(2 + Span::raw(active_tag).width() + 1),
+                    inner_w.saturating_sub(
+                        2 + Span::raw(reasoning_badge).width() + Span::raw(active_tag).width() + 1,
+                    ),
                 );
                 let used = 2
                     + Span::raw(model_text.as_str()).width()
+                    + Span::raw(reasoning_badge).width()
                     + Span::raw(active_tag).width();
                 let fill = inner_w.saturating_sub(used);
 
@@ -1943,6 +2346,9 @@ impl App {
                     Span::styled(prefix, prefix_style),
                     Span::styled(model_text, model_style),
                 ];
+                if is_reasoning {
+                    spans.push(Span::styled(reasoning_badge, row_style.fg(Color::Cyan)));
+                }
                 if is_active {
                     spans.push(Span::styled(active_tag, row_style.fg(Color::Green)));
                 }
@@ -1967,7 +2373,7 @@ impl App {
         }
 
         lines.push(Line::from(Span::styled(
-            "Up/Down or scroll: navigate · Enter: select · Esc: cancel",
+            "Up/Down: navigate · Enter: select · Esc: cancel · ✦ = reasoning model",
             Style::default().fg(MUTED_FG),
         )));
 
@@ -2725,7 +3131,7 @@ mod tests {
         app.on_models_loaded(Err("HTTP 503 from https://ai-gateway.vercel.sh/v1/models".into()));
 
         assert!(!app.model_loading);
-        assert_eq!(app.model_list.len(), DEFAULT_MODELS.len());
+        assert_eq!(app.model_list.len(), ProviderKind::AiGateway.default_models().len());
         assert_eq!(
             app.model_error.as_deref(),
             Some("Live catalog unavailable (showing defaults): HTTP 503 from https://ai-gateway.vercel.sh/v1/models")
@@ -3127,9 +3533,9 @@ mod tests {
         app.input = "/re".into();
         app.on_input_changed();
         let filtered: Vec<&str> = app.slash_suggestions().iter().map(|s| s.name).collect();
-        assert_eq!(filtered, vec!["/rewind", "/replay"]);
+        assert_eq!(filtered, vec!["/reasoning", "/rewind", "/replay"]);
         assert_eq!(app.slash_selected, 1);
-        assert_eq!(app.slash_selected_command(), Some("/replay"));
+        assert_eq!(app.slash_selected_command(), Some("/rewind"));
 
         // Fallback to substring match (case-insensitive) when no prefix matches.
         app.input = "COMP".into();

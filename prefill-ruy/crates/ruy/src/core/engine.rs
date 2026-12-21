@@ -516,9 +516,16 @@ async fn run_loop(
             UserCommand::SetProvider(new_provider) => {
                 let model = new_provider.model().to_string();
                 let is_mock = new_provider.is_mock();
+                let provider_kind = new_provider.provider_kind();
+                let reasoning_effort = new_provider.reasoning_effort();
                 provider = new_provider;
                 let _ = event_tx
-                    .send(AgentEvent::ProviderChanged { model, is_mock })
+                    .send(AgentEvent::ProviderChanged {
+                        model,
+                        is_mock,
+                        provider_kind,
+                        reasoning_effort,
+                    })
                     .await;
                 emit_context_usage(&event_tx, &history, &compaction_config, &provider).await;
             }
@@ -1530,6 +1537,8 @@ mod tests {
             Some(AgentEvent::ProviderChanged {
                 model: "live/swapped".into(),
                 is_mock: false,
+                provider_kind: crate::ai::ProviderKind::AiGateway,
+                reasoning_effort: crate::ai::ReasoningEffort::Medium,
             })
         );
         assert!(matches!(
