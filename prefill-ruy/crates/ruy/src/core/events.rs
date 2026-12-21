@@ -79,6 +79,8 @@ pub enum AgentEvent {
     TurnStarted,
     /// Explicit state-machine transition notification.
     StateChanged(AgentState),
+    /// An incremental chunk of assistant reasoning/thinking text.
+    ReasoningDelta(String),
     /// An incremental chunk of assistant text.
     TextDelta(String),
     /// Approval is required before executing a tool call.

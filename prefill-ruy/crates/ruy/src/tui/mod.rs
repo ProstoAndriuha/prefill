@@ -28,7 +28,7 @@ use crate::tui::terminal::TerminalGuard;
 const HELP_TEXT: &str = "\
 Slash commands:
   /model [id]    Open model picker or switch directly to <id>
-  /key           Configure AI_GATEWAY_API_KEY
+  /key           Configure API key
   /clear         Clear conversation history (preserves system prompt)
   /cost          Show session model, turns, token usage, TTFT, and cost
   /compact       Compact older conversation history to save context
@@ -527,7 +527,7 @@ async fn handle_api_key_modal_key(
                         cmd_tx.send(UserCommand::SetProvider(provider)).await?;
                         app.close_api_key_modal();
                         app.push_system_message(format!(
-                            "Saved AI_GATEWAY_API_KEY to {}.",
+                            "Saved API key to {}.",
                             path.display()
                         ));
                     }

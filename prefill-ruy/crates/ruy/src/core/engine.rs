@@ -761,6 +761,18 @@ async fn run_turn(
                                 generation_id = Some(id);
                             }
                         }
+                        Some(Ok(StreamEvent::ReasoningDelta(chunk))) => {
+                            if ttft_ms.is_none() && !chunk.is_empty() {
+                                ttft_ms = Some(started.elapsed().as_millis() as u64);
+                            }
+                            if event_tx
+                                .send(AgentEvent::ReasoningDelta(chunk))
+                                .await
+                                .is_err()
+                            {
+                                return true;
+                            }
+                        }
                         Some(Ok(StreamEvent::TextDelta(chunk))) => {
                             if ttft_ms.is_none() && !chunk.is_empty() {
                                 ttft_ms = Some(started.elapsed().as_millis() as u64);

@@ -147,6 +147,8 @@ struct StreamChoice {
 #[derive(Deserialize)]
 struct StreamDelta {
     content: Option<String>,
+    reasoning: Option<String>,
+    reasoning_content: Option<String>,
     #[serde(default)]
     tool_calls: Vec<StreamToolCallDelta>,
 }
@@ -291,6 +293,18 @@ pub fn parse_sse_data(data: &str, emitted_gen_id: &mut bool) -> Result<Vec<Strea
 
     if let Some(choice) = chunk.choices.first() {
         if let Some(delta) = choice.delta.as_ref() {
+            let reasoning = delta.reasoning.as_deref().filter(|text| !text.is_empty());
+            if let Some(text) = reasoning {
+                events.push(StreamEvent::ReasoningDelta(text.to_string()));
+            }
+            if let Some(text) = delta
+                .reasoning_content
+                .as_deref()
+                .filter(|text| !text.is_empty() && Some(*text) != reasoning)
+            {
+                events.push(StreamEvent::ReasoningDelta(text.to_string()));
+            }
+
             if let Some(content) = delta.content.as_deref().filter(|text| !text.is_empty()) {
                 events.push(StreamEvent::TextDelta(content.to_string()));
             }
@@ -689,5 +703,35 @@ mod tests {
         let truncated = truncate_error_body(&long);
         assert!(truncated.ends_with("..."));
         assert_eq!(truncated.chars().count(), MAX_ERROR_BODY_CHARS + 3);
+    }
+
+    #[test]
+    fn parses_reasoning_and_reasoning_content_deltas() {
+        let mut emitted_id = false;
+        let chunk_reasoning =
+            r#"{"id":"gen_r","choices":[{"delta":{"reasoning":"Let me think..."}}]}"#;
+        let chunk_reasoning_content =
+            r#"{"id":"gen_r","choices":[{"delta":{"reasoning_content":" Step 2."}}]}"#;
+        let chunk_duplicate = r#"{"id":"gen_r","choices":[{"delta":{"reasoning":"dup","reasoning_content":"dup"}}]}"#;
+        let chunk_empty =
+            r#"{"id":"gen_r","choices":[{"delta":{"reasoning":"","reasoning_content":""}}]}"#;
+
+        let ev1 = parse_sse_data(chunk_reasoning, &mut emitted_id).unwrap();
+        assert_eq!(
+            ev1,
+            vec![
+                StreamEvent::GenerationId("gen_r".into()),
+                StreamEvent::ReasoningDelta("Let me think...".into()),
+            ]
+        );
+
+        let ev2 = parse_sse_data(chunk_reasoning_content, &mut emitted_id).unwrap();
+        assert_eq!(ev2, vec![StreamEvent::ReasoningDelta(" Step 2.".into())]);
+
+        let ev3 = parse_sse_data(chunk_duplicate, &mut emitted_id).unwrap();
+        assert_eq!(ev3, vec![StreamEvent::ReasoningDelta("dup".into())]);
+
+        let ev4 = parse_sse_data(chunk_empty, &mut emitted_id).unwrap();
+        assert!(ev4.is_empty());
     }
 }

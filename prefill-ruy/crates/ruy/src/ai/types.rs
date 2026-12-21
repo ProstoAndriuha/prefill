@@ -184,6 +184,7 @@ pub struct GenerationStats {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamEvent {
     GenerationId(String),
+    ReasoningDelta(String),
     TextDelta(String),
     ToolCallDelta(ToolCallDelta),
     FinishReason(FinishReason),

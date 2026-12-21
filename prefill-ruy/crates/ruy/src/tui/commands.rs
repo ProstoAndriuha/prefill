@@ -9,12 +9,12 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         name: "/model",
         usage: "/model [id]",
-        description: "Browse or switch Vercel AI Gateway models",
+        description: "Browse or switch models",
     },
     SlashCommandSpec {
         name: "/key",
         usage: "/key",
-        description: "Set or update AI_GATEWAY_API_KEY",
+        description: "Set or update your API key",
     },
     SlashCommandSpec {
         name: "/sessions",

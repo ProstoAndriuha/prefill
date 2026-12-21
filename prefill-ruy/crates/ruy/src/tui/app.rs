@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::time::Instant;
 
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -27,6 +28,10 @@ const BORDER_MUTED: Color = Color::Indexed(240);
 const MUTED_FG: Color = Color::Indexed(245);
 const SYS_FG: Color = Color::Indexed(246);
 const DIVIDER_FG: Color = Color::Indexed(241);
+const DIFF_ADD_BG: Color = Color::Indexed(22);
+const DIFF_DEL_BG: Color = Color::Indexed(52);
+const MAX_EXPANDED_TOOL_LINES: usize = 40;
+const MAX_LIVE_THINKING_LINES: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -56,8 +61,17 @@ impl PendingApproval {
 pub enum Role {
     User,
     Assistant,
+    Thinking,
     System,
     Tool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThinkingBlock {
+    pub content: String,
+    pub elapsed_ms: Option<u64>,
+    pub started_at: Option<Instant>,
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +89,7 @@ pub struct ChatMessage {
     pub role: Role,
     pub content: String,
     pub tool: Option<ToolCard>,
+    pub thinking: Option<ThinkingBlock>,
 }
 
 impl ChatMessage {
@@ -83,6 +98,7 @@ impl ChatMessage {
             role,
             content: content.into(),
             tool: None,
+            thinking: None,
         }
     }
 
@@ -91,6 +107,21 @@ impl ChatMessage {
             role: Role::Tool,
             content: String::new(),
             tool: Some(card),
+            thinking: None,
+        }
+    }
+
+    pub fn thinking_block() -> Self {
+        Self {
+            role: Role::Thinking,
+            content: String::new(),
+            tool: None,
+            thinking: Some(ThinkingBlock {
+                content: String::new(),
+                elapsed_ms: None,
+                started_at: Some(Instant::now()),
+                collapsed: false,
+            }),
         }
     }
 }
@@ -106,6 +137,7 @@ pub struct App {
     pub is_mock: bool,
     pub workspace_name: String,
     pub spinner_tick: usize,
+    pub turn_started_at: Option<Instant>,
     pub slash_selected: usize,
     pub slash_dismissed: bool,
     pub ttft_ms: Option<u64>,
@@ -154,6 +186,7 @@ impl App {
             is_mock,
             workspace_name: String::new(),
             spinner_tick: 0,
+            turn_started_at: None,
             slash_selected: 0,
             slash_dismissed: false,
             ttft_ms: None,
@@ -582,19 +615,36 @@ impl App {
         self.on_input_changed();
     }
 
-    /// Toggles expand/collapse state across all tool cards in the transcript.
-    /// If any tool card is collapsed, all are expanded; otherwise all are collapsed.
+    /// Toggles expand/collapse state across all tool cards and thinking blocks in the transcript.
+    /// If any card or thinking block is collapsed, all are expanded; otherwise all are collapsed.
     pub fn toggle_tool_cards(&mut self) {
-        let any_collapsed = self
-            .messages
-            .iter()
-            .filter_map(|m| m.tool.as_ref())
-            .any(|card| card.collapsed);
+        let any_collapsed = self.messages.iter().any(|m| {
+            m.tool.as_ref().is_some_and(|card| card.collapsed)
+                || m.thinking.as_ref().is_some_and(|t| t.collapsed)
+        });
 
         let target_collapsed = !any_collapsed;
         for msg in &mut self.messages {
             if let Some(card) = &mut msg.tool {
                 card.collapsed = target_collapsed;
+            }
+            if let Some(thinking) = &mut msg.thinking {
+                thinking.collapsed = target_collapsed;
+            }
+        }
+    }
+
+    fn finalize_active_thinking(&mut self) {
+        for msg in &mut self.messages {
+            if let Some(thinking) = &mut msg.thinking
+                && thinking.elapsed_ms.is_none()
+            {
+                thinking.elapsed_ms = thinking
+                    .started_at
+                    .take()
+                    .map(|t| t.elapsed().as_millis() as u64)
+                    .or(Some(0));
+                thinking.collapsed = true;
             }
         }
     }
@@ -624,7 +674,7 @@ impl App {
                 self.is_streaming = true;
                 self.agent_state = AgentState::Streaming;
                 self.status = "Streaming...".into();
-                self.messages.push(ChatMessage::new(Role::Assistant, ""));
+                self.turn_started_at = Some(Instant::now());
             }
             AgentEvent::StateChanged(state) => {
                 self.agent_state = state;
@@ -633,6 +683,8 @@ impl App {
                         self.is_streaming = false;
                         self.status = "Idle".into();
                         self.pending_approval = None;
+                        self.turn_started_at = None;
+                        self.finalize_active_thinking();
                     }
                     AgentState::Streaming => {
                         self.is_streaming = true;
@@ -650,11 +702,15 @@ impl App {
                         self.is_streaming = false;
                         self.status = "Cancelled".into();
                         self.pending_approval = None;
+                        self.turn_started_at = None;
+                        self.finalize_active_thinking();
                     }
                     AgentState::Error => {
                         self.is_streaming = false;
                         self.status = "Error".into();
                         self.pending_approval = None;
+                        self.turn_started_at = None;
+                        self.finalize_active_thinking();
                     }
                 }
             }
@@ -675,7 +731,26 @@ impl App {
                     selected: 0,
                 });
             }
+            AgentEvent::ReasoningDelta(chunk) => {
+                if chunk.is_empty() {
+                    return;
+                }
+                if !matches!(
+                    self.messages.last(),
+                    Some(m) if m.role == Role::Thinking
+                        && m.thinking.as_ref().is_some_and(|t| t.elapsed_ms.is_none())
+                ) {
+                    self.messages.push(ChatMessage::thinking_block());
+                }
+                if let Some(thinking) = self.messages.last_mut().and_then(|m| m.thinking.as_mut()) {
+                    thinking.content.push_str(&chunk);
+                }
+            }
             AgentEvent::TextDelta(chunk) => {
+                if chunk.is_empty() {
+                    return;
+                }
+                self.finalize_active_thinking();
                 if !matches!(self.messages.last(), Some(m) if m.role == Role::Assistant) {
                     self.messages.push(ChatMessage::new(Role::Assistant, ""));
                 }
@@ -688,6 +763,7 @@ impl App {
                 name,
                 arguments,
             } => {
+                self.finalize_active_thinking();
                 if matches!(
                     self.messages.last(),
                     Some(msg) if msg.role == Role::Assistant && msg.content.is_empty()
@@ -923,6 +999,8 @@ impl App {
                 self.agent_state = AgentState::Idle;
                 self.status = "Idle".into();
                 self.pending_approval = None;
+                self.turn_started_at = None;
+                self.finalize_active_thinking();
                 self.turns_completed += 1;
                 if matches!(
                     self.messages.last(),
@@ -936,8 +1014,11 @@ impl App {
                 self.agent_state = AgentState::Cancelled;
                 self.status = "Cancelled".into();
                 self.pending_approval = None;
+                self.turn_started_at = None;
+                self.finalize_active_thinking();
                 if let Some(last) = self.messages.last_mut()
                     && last.role == Role::Assistant
+                    && !last.content.is_empty()
                 {
                     last.content.push_str(" [cancelled]");
                 }
@@ -948,6 +1029,8 @@ impl App {
                     self.is_streaming = false;
                     self.agent_state = AgentState::Error;
                     self.status = "Error".into();
+                    self.turn_started_at = None;
+                    self.finalize_active_thinking();
                     if matches!(
                         self.messages.last(),
                         Some(msg) if msg.role == Role::Assistant && msg.content.is_empty()
@@ -1162,22 +1245,43 @@ impl App {
             return;
         }
 
-        if self.messages.is_empty() {
+        if self.messages.is_empty() && !self.is_streaming {
             self.last_max_scroll.set(0);
             self.draw_welcome(frame, area);
             return;
         }
 
         let mut lines: Vec<Line<'static>> = vec![Line::from("")];
-        for msg in &self.messages {
+        let mut has_rendered_any = false;
+        let mut prev_is_compact = false;
+        let last_idx = self.messages.len().saturating_sub(1);
+
+        for (idx, msg) in self.messages.iter().enumerate() {
+            if let Some(thinking) = &msg.thinking {
+                if has_rendered_any && !prev_is_compact {
+                    lines.push(Line::from(""));
+                }
+                render_thinking_block(thinking, self.spinner_frame(), &mut lines);
+                has_rendered_any = true;
+                prev_is_compact = true;
+                continue;
+            }
+
             if let Some(card) = &msg.tool {
+                if has_rendered_any && !prev_is_compact {
+                    lines.push(Line::from(""));
+                }
                 render_tool_card(card, self.spinner_frame(), &mut lines);
-                lines.push(Line::from(""));
+                has_rendered_any = true;
+                prev_is_compact = true;
                 continue;
             }
 
             match msg.role {
                 Role::User => {
+                    if has_rendered_any {
+                        lines.push(Line::from(""));
+                    }
                     let bar = Span::styled("▎ ", Style::default().fg(Color::Cyan));
                     lines.push(Line::from(vec![
                         bar.clone(),
@@ -1197,8 +1301,16 @@ impl App {
                             ),
                         ]));
                     }
+                    has_rendered_any = true;
+                    prev_is_compact = false;
                 }
                 Role::Assistant => {
+                    if msg.content.is_empty() {
+                        continue;
+                    }
+                    if has_rendered_any {
+                        lines.push(Line::from(""));
+                    }
                     lines.push(Line::from(vec![
                         Span::styled(
                             "◆ ",
@@ -1209,19 +1321,32 @@ impl App {
                         Span::styled(
                             "ruy",
                             Style::default()
-                                .fg(Color::Green)
+                                .fg(Color::White)
                                 .add_modifier(Modifier::BOLD),
                         ),
                     ]));
                     let md_lines = markdown::render_markdown(&msg.content);
-                    for md_line in md_lines {
-                        let mut spans = Vec::with_capacity(md_line.spans.len() + 1);
+                    let show_cursor = idx == last_idx
+                        && self.is_streaming
+                        && self.agent_state == AgentState::Streaming;
+                    let md_count = md_lines.len();
+                    for (md_idx, md_line) in md_lines.into_iter().enumerate() {
+                        let mut spans = Vec::with_capacity(md_line.spans.len() + 2);
                         spans.push(Span::raw("  "));
                         spans.extend(md_line.spans);
+                        if show_cursor && md_idx + 1 == md_count {
+                            spans.push(Span::styled("▍", Style::default().fg(Color::Cyan)));
+                        }
                         lines.push(Line::from(spans));
                     }
+                    has_rendered_any = true;
+                    prev_is_compact = false;
                 }
+                Role::Thinking => {}
                 Role::System => {
+                    if has_rendered_any {
+                        lines.push(Line::from(""));
+                    }
                     let is_err = msg.content.starts_with("Error:")
                         || msg.content.starts_with("Failed")
                         || msg.content.starts_with("Budget exceeded:")
@@ -1239,8 +1364,13 @@ impl App {
                             sys_style,
                         )));
                     }
+                    has_rendered_any = true;
+                    prev_is_compact = false;
                 }
                 Role::Tool => {
+                    if has_rendered_any {
+                        lines.push(Line::from(""));
+                    }
                     let mut msg_lines = msg.content.split('\n');
                     let first = msg_lines.next().unwrap_or("");
                     lines.push(Line::from(vec![
@@ -1255,10 +1385,48 @@ impl App {
                     for continuation in msg_lines {
                         lines.push(Line::from(format!("    {continuation}")));
                     }
+                    has_rendered_any = true;
+                    prev_is_compact = false;
                 }
             }
-            lines.push(Line::from(""));
         }
+
+        let showing_live_content = self.messages.last().is_some_and(|m| {
+            (m.role == Role::Assistant && !m.content.is_empty())
+                || m.thinking
+                    .as_ref()
+                    .is_some_and(|t| t.elapsed_ms.is_none())
+        });
+        if self.is_streaming
+            && self.agent_state == AgentState::Streaming
+            && !showing_live_content
+        {
+            if has_rendered_any && !prev_is_compact {
+                lines.push(Line::from(""));
+            }
+            let mut spans = vec![
+                Span::styled(
+                    format!("  {} ", self.spinner_frame()),
+                    Style::default().fg(Color::Cyan),
+                ),
+                Span::styled(
+                    "Thinking…",
+                    Style::default()
+                        .fg(MUTED_FG)
+                        .add_modifier(Modifier::ITALIC),
+                ),
+            ];
+            if let Some(started) = self.turn_started_at {
+                let elapsed = format_elapsed_ms(started.elapsed().as_millis() as u64);
+                spans.push(Span::styled(
+                    format!("  {elapsed}"),
+                    Style::default().fg(DIVIDER_FG),
+                ));
+            }
+            lines.push(Line::from(spans));
+        }
+
+        lines.push(Line::from(""));
 
         // Borderless padded content area: 2 cols left, 2 cols right (room for scrollbar).
         let content_area = Rect::new(
@@ -1603,7 +1771,7 @@ impl App {
         let mut lines = vec![
             Line::from(""),
             Line::from(Span::styled(
-                "Enter your AI_GATEWAY_API_KEY:",
+                "Enter your API key:",
                 Style::default().fg(Color::White),
             )),
             Line::from(""),
@@ -1693,7 +1861,7 @@ impl App {
         if self.model_loading {
             lines.push(Line::from(Span::styled(
                 format!(
-                    "{} Loading live models from Vercel AI Gateway…",
+                    "{} Loading available models…",
                     self.spinner_frame()
                 ),
                 Style::default().fg(Color::Cyan),
@@ -2174,18 +2342,90 @@ fn centered_rect(max_width: u16, height: u16, area: Rect) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-fn render_tool_card(card: &ToolCard, spinner: &str, lines: &mut Vec<Line<'static>>) {
-    let (icon, icon_color) = if card.output.is_none() {
-        (spinner, Color::Cyan)
-    } else if card.collapsed {
-        ("▸", Color::Indexed(245))
+fn format_elapsed_ms(ms: u64) -> String {
+    format!("{:.1}s", ms as f64 / 1000.0)
+}
+
+fn render_thinking_block(
+    thinking: &ThinkingBlock,
+    spinner: &str,
+    lines: &mut Vec<Line<'static>>,
+) {
+    let muted_italic = Style::default()
+        .fg(MUTED_FG)
+        .add_modifier(Modifier::ITALIC);
+    let rail = Span::styled("  │ ", Style::default().fg(DIVIDER_FG));
+
+    if let Some(elapsed_ms) = thinking.elapsed_ms {
+        let elapsed = format_elapsed_ms(elapsed_ms);
+        let (arrow, arrow_color) = if thinking.collapsed {
+            ("▸", MUTED_FG)
+        } else {
+            ("▾", Color::Cyan)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {arrow} "), Style::default().fg(arrow_color)),
+            Span::styled(format!("Thought for {elapsed}"), muted_italic),
+        ]));
+
+        if !thinking.collapsed {
+            let all_lines: Vec<&str> = thinking.content.lines().collect();
+            for line in all_lines.iter().take(MAX_EXPANDED_TOOL_LINES) {
+                lines.push(Line::from(vec![
+                    rail.clone(),
+                    Span::styled((*line).to_string(), muted_italic),
+                ]));
+            }
+            if all_lines.len() > MAX_EXPANDED_TOOL_LINES {
+                let remaining = all_lines.len() - MAX_EXPANDED_TOOL_LINES;
+                lines.push(Line::from(vec![
+                    rail,
+                    Span::styled(format!("… {remaining} more lines"), muted_italic),
+                ]));
+            }
+        }
     } else {
-        ("▾", Color::Cyan)
+        let mut header_spans = vec![
+            Span::styled(format!("  {spinner} "), Style::default().fg(Color::Cyan)),
+            Span::styled("Thinking…", muted_italic),
+        ];
+        if let Some(started) = thinking.started_at {
+            let elapsed = format_elapsed_ms(started.elapsed().as_millis() as u64);
+            header_spans.push(Span::styled(
+                format!("  {elapsed}"),
+                Style::default().fg(DIVIDER_FG),
+            ));
+        }
+        lines.push(Line::from(header_spans));
+
+        if !thinking.collapsed {
+            let all_lines: Vec<&str> = thinking.content.lines().collect();
+            let start = all_lines.len().saturating_sub(MAX_LIVE_THINKING_LINES);
+            for line in &all_lines[start..] {
+                lines.push(Line::from(vec![
+                    rail.clone(),
+                    Span::styled((*line).to_string(), muted_italic),
+                ]));
+            }
+        }
+    }
+}
+
+fn render_tool_card(card: &ToolCard, spinner: &str, lines: &mut Vec<Line<'static>>) {
+    let (status_icon, status_color) = if card.output.is_none() {
+        (spinner, Color::Cyan)
+    } else if card.is_error {
+        ("✕", Color::Red)
+    } else {
+        ("●", Color::Green)
     };
 
     let target = format_tool_target(&card.name, &card.arguments);
     let mut header_spans = vec![
-        Span::styled(format!("  {icon} "), Style::default().fg(icon_color)),
+        Span::styled(
+            format!("  {status_icon} "),
+            Style::default().fg(status_color),
+        ),
         Span::styled(
             card.name.clone(),
             Style::default()
@@ -2201,30 +2441,52 @@ fn render_tool_card(card: &ToolCard, spinner: &str, lines: &mut Vec<Line<'static
         ));
     }
 
-    let (status_label, status_color) = if card.output.is_none() {
-        ("  running…", Color::Yellow)
-    } else if card.is_error {
-        ("  ✕", Color::Red)
-    } else {
-        ("  ✓", Color::Green)
-    };
-    header_spans.push(Span::styled(
-        status_label,
-        Style::default()
-            .fg(status_color)
-            .add_modifier(Modifier::BOLD),
-    ));
+    let is_diff = card.name == "edit_file"
+        && !card.is_error
+        && card.output.as_deref().is_some_and(|o| o.contains("@@ "));
 
-    if card.collapsed
-        && let Some(output) = &card.output
-    {
-        let line_count = output.lines().count();
-        let summary = if line_count == 1 {
-            format!("  · {}", truncate_chars(output.trim(), 48))
+    if let Some(output) = &card.output {
+        if is_diff {
+            let (added, removed) = diff_stats(output);
+            header_spans.push(Span::raw("  "));
+            header_spans.push(Span::styled(
+                format!("+{added}"),
+                Style::default().fg(Color::Green),
+            ));
+            header_spans.push(Span::raw(" "));
+            header_spans.push(Span::styled(
+                format!("-{removed}"),
+                Style::default().fg(Color::Red),
+            ));
+        } else if card.name == "bash" && card.is_error
+            && let Some(code) = parse_exit_code(output)
+        {
+            header_spans.push(Span::styled(
+                format!("  · exit {code}"),
+                Style::default().fg(Color::Red),
+            ));
         } else {
-            format!("  · {line_count} lines")
+            let line_count = output.lines().count();
+            let unit = if line_count == 1 { "line" } else { "lines" };
+            header_spans.push(Span::styled(
+                format!("  · {line_count} {unit}"),
+                Style::default().fg(MUTED_FG),
+            ));
+        }
+
+        let (chevron, chevron_color) = if card.collapsed {
+            ("  ▸", MUTED_FG)
+        } else {
+            ("  ▾", Color::Cyan)
         };
-        header_spans.push(Span::styled(summary, Style::default().fg(MUTED_FG)));
+        header_spans.push(Span::styled(chevron, Style::default().fg(chevron_color)));
+    } else {
+        header_spans.push(Span::styled(
+            "  running…",
+            Style::default()
+                .fg(MUTED_FG)
+                .add_modifier(Modifier::ITALIC),
+        ));
     }
 
     lines.push(Line::from(header_spans));
@@ -2234,17 +2496,30 @@ fn render_tool_card(card: &ToolCard, spinner: &str, lines: &mut Vec<Line<'static
     }
 
     let rail = Span::styled("  │ ", Style::default().fg(DIVIDER_FG));
-    let arg_summary = format_tool_args_summary(&card.name, &card.arguments);
-    if !arg_summary.is_empty() {
+
+    if card.name == "bash"
+        && let Some(cmd) = extract_bash_command(&card.arguments)
+    {
         lines.push(Line::from(vec![
             rail.clone(),
-            Span::styled(format!("args: {arg_summary}"), Style::default().fg(MUTED_FG)),
+            Span::styled(
+                "$ ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                cmd.replace('\n', " "),
+                Style::default()
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD),
+            ),
         ]));
     }
 
     if let Some(output) = &card.output {
-        let is_diff = card.name == "edit_file" && !card.is_error && output.contains("@@ ");
-        for line in output.split('\n') {
+        let all_lines: Vec<&str> = output.lines().collect();
+        for line in all_lines.iter().take(MAX_EXPANDED_TOOL_LINES) {
             let style = if is_diff {
                 diff_line_style(line)
             } else if card.is_error {
@@ -2254,23 +2529,63 @@ fn render_tool_card(card: &ToolCard, spinner: &str, lines: &mut Vec<Line<'static
             };
             lines.push(Line::from(vec![
                 rail.clone(),
-                Span::styled(line.to_string(), style),
+                Span::styled((*line).to_string(), style),
+            ]));
+        }
+        if all_lines.len() > MAX_EXPANDED_TOOL_LINES {
+            let remaining = all_lines.len() - MAX_EXPANDED_TOOL_LINES;
+            lines.push(Line::from(vec![
+                rail,
+                Span::styled(
+                    format!("… {remaining} more lines"),
+                    Style::default()
+                        .fg(MUTED_FG)
+                        .add_modifier(Modifier::ITALIC),
+                ),
             ]));
         }
     }
 }
 
+fn diff_stats(output: &str) -> (usize, usize) {
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for line in output.lines() {
+        if line.starts_with('+') && !line.starts_with("+++") {
+            added += 1;
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            removed += 1;
+        }
+    }
+    (added, removed)
+}
+
+fn parse_exit_code(output: &str) -> Option<i32> {
+    for line in output.lines().take(3) {
+        if let Some(rest) = line.strip_prefix("exit_code:") {
+            return rest.trim().parse::<i32>().ok();
+        }
+    }
+    None
+}
+
+fn extract_bash_command(arguments: &str) -> Option<String> {
+    let value = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+    value
+        .get("command")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string)
+}
+
 fn diff_line_style(line: &str) -> Style {
     if line.starts_with("--- ") || line.starts_with("+++ ") {
-        Style::default()
-            .fg(Color::Yellow)
-            .add_modifier(Modifier::BOLD)
+        Style::default().fg(MUTED_FG)
     } else if line.starts_with("@@ ") {
         Style::default().fg(Color::Cyan)
     } else if line.starts_with('+') {
-        Style::default().fg(Color::Green)
+        Style::default().fg(Color::Green).bg(DIFF_ADD_BG)
     } else if line.starts_with('-') {
-        Style::default().fg(Color::Red)
+        Style::default().fg(Color::Red).bg(DIFF_DEL_BG)
     } else {
         Style::default().fg(Color::Gray)
     }
@@ -2279,65 +2594,49 @@ fn diff_line_style(line: &str) -> Style {
 fn format_tool_target(name: &str, arguments: &str) -> String {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments) {
         match name {
-            "read_file" | "edit_file" | "list_dir" => {
+            "read_file" => {
                 if let Some(path) = value.get("path").and_then(|v| v.as_str()) {
-                    return truncate_chars(path, 50);
+                    let start = value.get("start_line").and_then(|v| v.as_u64());
+                    let end = value.get("end_line").and_then(|v| v.as_u64());
+                    let formatted = match (start, end) {
+                        (Some(s), Some(e)) => format!("{path}:{s}-{e}"),
+                        (Some(s), None) => format!("{path}:{s}-"),
+                        (None, Some(e)) => format!("{path}:1-{e}"),
+                        (None, None) => path.to_string(),
+                    };
+                    return truncate_chars(&formatted, 60);
                 }
-                if name == "list_dir" {
-                    return ".".into();
+            }
+            "edit_file" => {
+                if let Some(path) = value.get("path").and_then(|v| v.as_str()) {
+                    return truncate_chars(path, 60);
                 }
+            }
+            "list_dir" => {
+                let path = value
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(".");
+                return truncate_chars(path, 60);
             }
             "search" => {
                 let pat = value.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
-                if let Some(path) = value.get("path").and_then(|v| v.as_str()) {
-                    return truncate_chars(&format!("{pat} in {path}"), 50);
+                if let Some(path) = value.get("path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    return truncate_chars(&format!("/\"{pat}\" in {path}"), 60);
                 }
-                return truncate_chars(pat, 50);
+                return truncate_chars(&format!("/\"{pat}\""), 60);
             }
             "bash" => {
                 if let Some(cmd) = value.get("command").and_then(|v| v.as_str()) {
                     let single_line = cmd.replace('\n', " ");
-                    return truncate_chars(&single_line, 50);
+                    return truncate_chars(&format!("$ {single_line}"), 60);
                 }
             }
             _ => {}
         }
     }
-    truncate_chars(&arguments.replace('\n', " "), 50)
-}
-
-fn format_tool_args_summary(name: &str, arguments: &str) -> String {
-    if arguments.trim().is_empty() {
-        return String::new();
-    }
-    if name == "edit_file"
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(arguments)
-    {
-        let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
-        let old_len = value
-            .get("old_text")
-            .and_then(|v| v.as_str())
-            .map(str::len)
-            .unwrap_or(0);
-        let new_len = value
-            .get("new_text")
-            .and_then(|v| v.as_str())
-            .map(str::len)
-            .unwrap_or(0);
-        let mode = if old_len == 0 {
-            "create"
-        } else if value
-            .get("replace_all")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-        {
-            "replace_all"
-        } else {
-            "replace"
-        };
-        return format!("path={path:?} ({mode} {old_len}B -> {new_len}B)");
-    }
-    truncate_chars(&arguments.replace('\n', " "), 120)
+    truncate_chars(&arguments.replace('\n', " "), 60)
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -2940,5 +3239,105 @@ mod tests {
         let (wrapped, wrow, wcol) = wrap_input_lines("abcdefgh", 5);
         assert_eq!(wrapped, vec!["abcde", "fgh"]);
         assert_eq!((wrow, wcol), (1, 3));
+    }
+
+    #[test]
+    fn turn_started_does_not_push_empty_assistant_message() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        app.on_agent_event(AgentEvent::TurnStarted);
+
+        assert!(app.is_streaming);
+        assert_eq!(app.agent_state, AgentState::Streaming);
+        assert!(app.turn_started_at.is_some());
+        assert!(app.messages.is_empty());
+
+        // Empty text delta should still not push a placeholder message.
+        app.on_agent_event(AgentEvent::TextDelta(String::new()));
+        assert!(app.messages.is_empty());
+
+        // First non-empty text delta creates the assistant message.
+        app.on_agent_event(AgentEvent::TextDelta("Hello".into()));
+        assert_eq!(app.messages.len(), 1);
+        assert_eq!(app.messages[0].role, Role::Assistant);
+        assert_eq!(app.messages[0].content, "Hello");
+
+        app.on_agent_event(AgentEvent::TurnFinished);
+        assert!(!app.is_streaming);
+        assert!(app.turn_started_at.is_none());
+    }
+
+    #[test]
+    fn reasoning_delta_creates_thinking_block_and_auto_collapses_on_text_delta() {
+        let mut app = App::new("deepseek/deepseek-r1".into(), false);
+        app.on_agent_event(AgentEvent::TurnStarted);
+        app.on_agent_event(AgentEvent::ReasoningDelta("Analyzing ".into()));
+        app.on_agent_event(AgentEvent::ReasoningDelta("the file.".into()));
+
+        assert_eq!(app.messages.len(), 1);
+        assert_eq!(app.messages[0].role, Role::Thinking);
+        let thinking = app.messages[0].thinking.as_ref().unwrap();
+        assert_eq!(thinking.content, "Analyzing the file.");
+        assert!(thinking.elapsed_ms.is_none());
+        assert!(!thinking.collapsed);
+
+        // TextDelta finalizes and auto-collapses the active thinking block.
+        app.on_agent_event(AgentEvent::TextDelta("Here is the answer.".into()));
+        assert_eq!(app.messages.len(), 2);
+        let thinking = app.messages[0].thinking.as_ref().unwrap();
+        assert!(thinking.elapsed_ms.is_some());
+        assert!(thinking.collapsed);
+        assert_eq!(app.messages[1].role, Role::Assistant);
+        assert_eq!(app.messages[1].content, "Here is the answer.");
+
+        // Ctrl+O toggles thinking blocks alongside tool cards.
+        app.toggle_tool_cards();
+        assert!(!app.messages[0].thinking.as_ref().unwrap().collapsed);
+        app.toggle_tool_cards();
+        assert!(app.messages[0].thinking.as_ref().unwrap().collapsed);
+    }
+
+    #[test]
+    fn diff_stats_and_tool_target_formatting() {
+        let diff = "\
+--- a/crates/ruy/src/main.rs
++++ b/crates/ruy/src/main.rs
+@@ -1,4 +1,5 @@
+ fn main() {
+-    println!(\"old\");
++    println!(\"new 1\");
++    println!(\"new 2\");
+ }";
+        assert_eq!(diff_stats(diff), (2, 1));
+        assert_eq!(parse_exit_code("exit_code: 7\nstderr: boom"), Some(7));
+        assert_eq!(parse_exit_code("exit_code: 0\nok"), Some(0));
+
+        assert_eq!(
+            format_tool_target(
+                "read_file",
+                r#"{"path":"crates/ruy/src/main.rs","start_line":10,"end_line":40}"#
+            ),
+            "crates/ruy/src/main.rs:10-40"
+        );
+        assert_eq!(
+            format_tool_target("read_file", r#"{"path":"src/lib.rs"}"#),
+            "src/lib.rs"
+        );
+        assert_eq!(
+            format_tool_target("edit_file", r#"{"path":"src/lib.rs"}"#),
+            "src/lib.rs"
+        );
+        assert_eq!(
+            format_tool_target("bash", r#"{"command":"cargo test --workspace"}"#),
+            "$ cargo test --workspace"
+        );
+        assert_eq!(
+            format_tool_target("search", r#"{"pattern":"StreamEvent","path":"crates/ruy"}"#),
+            r#"/"StreamEvent" in crates/ruy"#
+        );
+        assert_eq!(
+            format_tool_target("search", r#"{"pattern":"TODO"}"#),
+            r#"/"TODO""#
+        );
+        assert_eq!(format_tool_target("list_dir", r#"{}"#), ".");
     }
 }
