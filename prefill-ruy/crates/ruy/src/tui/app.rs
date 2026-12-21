@@ -155,6 +155,7 @@ pub struct App {
     pub draft_input: String,
     pub scroll: u16,
     pub auto_scroll: bool,
+    pub mouse_capture_enabled: bool,
     last_max_scroll: Cell<u16>,
     last_step_had_prompt_tokens: bool,
     last_step_had_completion_tokens: bool,
@@ -239,6 +240,7 @@ impl App {
             draft_input: String::new(),
             scroll: 0,
             auto_scroll: true,
+            mouse_capture_enabled: true,
             last_max_scroll: Cell::new(0),
             last_step_had_prompt_tokens: false,
             last_step_had_completion_tokens: false,
@@ -653,6 +655,58 @@ impl App {
         self.auto_scroll = true;
         self.last_max_scroll.set(0);
         self.push_system_message("Conversation cleared.");
+    }
+
+    pub fn last_assistant_text(&self) -> Option<&str> {
+        self.messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Assistant && !m.content.trim().is_empty())
+            .map(|m| m.content.as_str())
+    }
+
+    pub fn full_transcript_text(&self) -> String {
+        let mut sections = Vec::new();
+        for msg in &self.messages {
+            if let Some(thinking) = &msg.thinking {
+                if !thinking.content.is_empty() {
+                    sections.push(format!("[Thinking]\n{}", thinking.content));
+                }
+                continue;
+            }
+            if let Some(card) = &msg.tool {
+                let mut entry = format!("[Tool: {}]", card.name);
+                if !card.arguments.is_empty() {
+                    entry.push_str(&format!("\nargs: {}", card.arguments));
+                }
+                if let Some(output) = &card.output {
+                    let label = if card.is_error { "error" } else { "output" };
+                    entry.push_str(&format!("\n{label}: {output}"));
+                }
+                sections.push(entry);
+                continue;
+            }
+            match msg.role {
+                Role::User => sections.push(format!("You:\n{}", msg.content)),
+                Role::Assistant => {
+                    if !msg.content.is_empty() {
+                        sections.push(format!("ruy:\n{}", msg.content));
+                    }
+                }
+                Role::System => {
+                    if !msg.content.is_empty() {
+                        sections.push(format!("[System]\n{}", msg.content));
+                    }
+                }
+                Role::Tool => {
+                    if !msg.content.is_empty() {
+                        sections.push(format!("[Tool]\n{}", msg.content));
+                    }
+                }
+                Role::Thinking => {}
+            }
+        }
+        sections.join("\n\n")
     }
 
     pub fn context_usage_percent(&self) -> u8 {
@@ -1351,12 +1405,18 @@ impl App {
         let (ctx_raw, ctx_color) = self.format_context_bar();
         let ctx_display = ctx_raw.replace("ctx:", "ctx ");
 
-        let right_spans = vec![
-            Span::styled(state_text, state_style),
-            Span::styled("  │  ", div_style),
-            Span::styled(ctx_display, bg.fg(ctx_color)),
-            Span::styled(" ", bg),
-        ];
+        let mut right_spans = Vec::new();
+        if !self.mouse_capture_enabled {
+            right_spans.push(Span::styled(
+                "[SELECT]",
+                bg.fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            ));
+            right_spans.push(Span::styled("  │  ", div_style));
+        }
+        right_spans.push(Span::styled(state_text, state_style));
+        right_spans.push(Span::styled("  │  ", div_style));
+        right_spans.push(Span::styled(ctx_display, bg.fg(ctx_color)));
+        right_spans.push(Span::styled(" ", bg));
         let right_width: usize = right_spans.iter().map(Span::width).sum();
 
         let mut left_spans = vec![
@@ -1818,7 +1878,11 @@ impl App {
         } else {
             format!(" {}", left_parts.join(" · "))
         };
-        let right_text = "/ commands · @ files · ^O tools · ^C cancel/quit ";
+        let right_text = if self.mouse_capture_enabled {
+            "/ commands · @ files · ^Y copy · F2 select · ^O tools · ^C cancel/quit "
+        } else {
+            "[SELECT] Drag to copy · F2 scroll · ^Y copy · ^C cancel/quit "
+        };
 
         let left_w = Span::raw(left_text.as_str()).width();
         let right_w = Span::raw(right_text).width();
@@ -3745,5 +3809,48 @@ mod tests {
             r#"/"TODO""#
         );
         assert_eq!(format_tool_target("list_dir", r#"{}"#), ".");
+    }
+
+    #[test]
+    fn last_assistant_text_and_full_transcript_text() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+        assert_eq!(app.last_assistant_text(), None);
+        assert_eq!(app.full_transcript_text(), "");
+
+        app.messages.push(ChatMessage::new(Role::User, "Hello"));
+        assert_eq!(app.last_assistant_text(), None);
+
+        app.messages
+            .push(ChatMessage::new(Role::Assistant, "First answer"));
+        app.messages.push(ChatMessage::thinking_block());
+        app.messages
+            .last_mut()
+            .unwrap()
+            .thinking
+            .as_mut()
+            .unwrap()
+            .content = "Checking files".into();
+        app.messages.push(ChatMessage::tool_card(ToolCard {
+            id: "call_1".into(),
+            name: "read_file".into(),
+            arguments: r#"{"path":"README.md"}"#.into(),
+            output: Some("# ruy".into()),
+            is_error: false,
+            collapsed: true,
+        }));
+        app.messages
+            .push(ChatMessage::new(Role::Assistant, "Second answer"));
+        app.messages.push(ChatMessage::new(Role::Assistant, "   "));
+        app.push_system_message("Copied.");
+
+        assert_eq!(app.last_assistant_text(), Some("Second answer"));
+
+        let transcript = app.full_transcript_text();
+        assert!(transcript.contains("You:\nHello"));
+        assert!(transcript.contains("ruy:\nFirst answer"));
+        assert!(transcript.contains("[Thinking]\nChecking files"));
+        assert!(transcript.contains("[Tool: read_file]\nargs: {\"path\":\"README.md\"}\noutput: # ruy"));
+        assert!(transcript.contains("ruy:\nSecond answer"));
+        assert!(transcript.contains("[System]\nCopied."));
     }
 }

@@ -1,5 +1,6 @@
 use std::env;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -20,6 +21,26 @@ const DEFAULT_MODEL: &str = "anthropic/claude-sonnet-4";
 pub const DEFAULT_BASE_URL: &str = "https://ai-gateway.vercel.sh/v1";
 const LIST_MODELS_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ERROR_BODY_CHARS: usize = 200;
+const OPENCODE_SESSION_HEADER: &str = "x-opencode-session";
+static SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn generate_session_id() -> String {
+    let unix_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let pid = std::process::id();
+    let counter = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("ruy-{unix_ms}-{pid}-{counter}")
+}
+
+fn is_opencode_url(base_url: &str) -> bool {
+    base_url.to_ascii_lowercase().contains("opencode.ai")
+}
+
+fn needs_opencode_session_header(kind: ProviderKind, base_url: &str) -> bool {
+    matches!(kind, ProviderKind::OpenCodeGo | ProviderKind::OpenCode) || is_opencode_url(base_url)
+}
 
 pub const DEFAULT_MODELS: &[&str] = &[
     "anthropic/claude-sonnet-4",
@@ -46,6 +67,7 @@ pub struct OpenAiCompatProvider {
     base_url: String,
     provider_kind: ProviderKind,
     reasoning_effort: ReasoningEffort,
+    session_id: String,
 }
 
 pub type VercelGatewayProvider = OpenAiCompatProvider;
@@ -75,6 +97,7 @@ impl OpenAiCompatProvider {
             base_url: base_url.trim_end_matches('/').to_string(),
             provider_kind,
             reasoning_effort,
+            session_id: generate_session_id(),
         }
     }
 
@@ -294,6 +317,10 @@ pub async fn fetch_gateway_models(base_url: &str, api_key: Option<&str>) -> Resu
     if let Some(key) = trimmed_key {
         request = request.bearer_auth(key);
     }
+    let opencode_session = is_opencode_url(base_url).then(generate_session_id);
+    if let Some(session_id) = &opencode_session {
+        request = request.header(OPENCODE_SESSION_HEADER, session_id);
+    }
 
     let mut response = request
         .send()
@@ -301,9 +328,11 @@ pub async fn fetch_gateway_models(base_url: &str, api_key: Option<&str>) -> Resu
         .with_context(|| format!("failed to connect to {url}"))?;
 
     if trimmed_key.is_some() && response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        response = client
-            .get(&url)
-            .timeout(LIST_MODELS_TIMEOUT)
+        let mut retry = client.get(&url).timeout(LIST_MODELS_TIMEOUT);
+        if let Some(session_id) = &opencode_session {
+            retry = retry.header(OPENCODE_SESSION_HEADER, session_id);
+        }
+        response = retry
             .send()
             .await
             .with_context(|| format!("failed to connect to {url}"))?;
@@ -435,6 +464,9 @@ impl LlmProvider for OpenAiCompatProvider {
         let mut request = self.client.post(&url).json(&body);
         if !self.api_key.trim().is_empty() {
             request = request.bearer_auth(&self.api_key);
+        }
+        if needs_opencode_session_header(self.provider_kind, &self.base_url) {
+            request = request.header(OPENCODE_SESSION_HEADER, &self.session_id);
         }
 
         let response = request
@@ -835,5 +867,53 @@ mod tests {
 
         let ev4 = parse_sse_data(chunk_empty, &mut emitted_id).unwrap();
         assert!(ev4.is_empty());
+    }
+
+    #[test]
+    fn generate_session_id_is_non_empty_and_unique() {
+        let first = generate_session_id();
+        let second = generate_session_id();
+        assert!(!first.is_empty());
+        assert!(!second.is_empty());
+        assert!(first.starts_with("ruy-"));
+        assert!(second.starts_with("ruy-"));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn opencode_session_header_detection() {
+        assert!(needs_opencode_session_header(
+            ProviderKind::OpenCodeGo,
+            "https://custom.example.com/v1"
+        ));
+        assert!(needs_opencode_session_header(
+            ProviderKind::OpenCode,
+            "https://custom.example.com/v1"
+        ));
+        assert!(needs_opencode_session_header(
+            ProviderKind::OpenAi,
+            "https://opencode.ai/zen/go/v1"
+        ));
+        assert!(needs_opencode_session_header(
+            ProviderKind::AiGateway,
+            "https://OPENCODE.AI/zen/v1"
+        ));
+
+        assert!(!needs_opencode_session_header(
+            ProviderKind::OpenAi,
+            "https://api.openai.com/v1"
+        ));
+        assert!(!needs_opencode_session_header(
+            ProviderKind::Mistral,
+            "https://api.mistral.ai/v1"
+        ));
+        assert!(!needs_opencode_session_header(
+            ProviderKind::AiGateway,
+            "https://ai-gateway.vercel.sh/v1"
+        ));
+        assert!(!needs_opencode_session_header(
+            ProviderKind::Ollama,
+            "http://localhost:11434/v1"
+        ));
     }
 }

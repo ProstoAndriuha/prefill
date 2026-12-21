@@ -35,6 +35,8 @@ Slash commands:
   /key           Configure API key for the active or chosen provider
   /clear         Clear conversation history (preserves system prompt)
   /cost          Show session model, turns, token usage, TTFT, and cost
+  /copy [all]    Copy last assistant response (or full transcript) to clipboard
+  /select        Toggle mouse capture to drag-select text natively (F2)
   /compact       Compact older conversation history to save context
   /sessions      Browse and resume saved sessions
   /rewind [n]    Rewind conversation by n user turns (default 1)
@@ -47,9 +49,11 @@ Keybindings:
   Alt+Enter      Insert newline (Shift+Enter where supported)
   Up / Down      Navigate slash suggestions or cycle input history
   Shift+Up/Down  Scroll transcript up/down 1 line
-  Mouse wheel    Scroll transcript or modal list
+  Mouse wheel    Scroll transcript or modal list (Option+drag selects on macOS)
   PgUp / PgDn    Scroll transcript up/down 5 lines (or Ctrl+U / Ctrl+D)
   Home / End     Jump to top / bottom of transcript (auto-follows at bottom)
+  Ctrl+Y         Copy last assistant response to clipboard
+  F2             Toggle mouse capture to drag-select text natively
   Ctrl+O         Toggle expand/collapse all tool cards
   Ctrl+C / Esc   Dismiss suggestions, cancel active turn, or quit when idle
   @path/to/file  Attach workspace file content to prompt";
@@ -89,7 +93,7 @@ pub async fn run(
             maybe_term_event = terminal_events.next() => {
                 match maybe_term_event {
                     Some(Ok(Event::Key(key))) => {
-                        handle_key_event(
+                        if let Some(KeyAction::ToggleMouseCapture) = handle_key_event(
                             key,
                             &mut app,
                             &mut active_provider,
@@ -98,7 +102,10 @@ pub async fn run(
                             &handle.cmd_tx,
                             &models_tx,
                         )
-                        .await?;
+                        .await?
+                        {
+                            toggle_mouse_selection(&mut app, &mut guard);
+                        }
                     }
                     Some(Ok(Event::Mouse(mouse))) => {
                         should_redraw = handle_mouse_event(mouse.kind, &mut app);
@@ -191,6 +198,10 @@ fn handle_mouse_event(kind: MouseEventKind, app: &mut App) -> bool {
     }
 }
 
+enum KeyAction {
+    ToggleMouseCapture,
+}
+
 async fn handle_key_event(
     key: KeyEvent,
     app: &mut App,
@@ -199,34 +210,40 @@ async fn handle_key_event(
     session_store: Option<&SessionStore>,
     cmd_tx: &mpsc::Sender<UserCommand>,
     models_tx: &mpsc::Sender<Result<Vec<String>, String>>,
-) -> Result<()> {
+) -> Result<Option<KeyAction>> {
     // Ignore key-release events so terminals that emit them don't double-type.
     if key.kind != KeyEventKind::Press {
-        return Ok(());
+        return Ok(None);
     }
 
     if app.pending_approval.is_some() {
-        return handle_approval_modal_key(key, app, cmd_tx).await;
+        handle_approval_modal_key(key, app, cmd_tx).await?;
+        return Ok(None);
     }
 
     if app.api_key_modal_open {
-        return handle_api_key_modal_key(key, app, active_provider, cmd_tx).await;
+        handle_api_key_modal_key(key, app, active_provider, cmd_tx).await?;
+        return Ok(None);
     }
 
     if app.provider_modal_open {
-        return handle_provider_modal_key(key, app, active_provider, cmd_tx).await;
+        handle_provider_modal_key(key, app, active_provider, cmd_tx).await?;
+        return Ok(None);
     }
 
     if app.reasoning_modal_open {
-        return handle_reasoning_modal_key(key, app, active_provider, cmd_tx).await;
+        handle_reasoning_modal_key(key, app, active_provider, cmd_tx).await?;
+        return Ok(None);
     }
 
     if app.model_modal_open {
-        return handle_model_modal_key(key, app, active_provider, cmd_tx).await;
+        handle_model_modal_key(key, app, active_provider, cmd_tx).await?;
+        return Ok(None);
     }
 
     if app.sessions_modal_open {
-        return handle_sessions_modal_key(key, app, cmd_tx).await;
+        handle_sessions_modal_key(key, app, cmd_tx).await?;
+        return Ok(None);
     }
 
     let slash_open = !app.slash_suggestions().is_empty();
@@ -241,6 +258,12 @@ async fn handle_key_event(
         }
         (KeyCode::Char('o'), m) if m.contains(KeyModifiers::CONTROL) => {
             app.toggle_tool_cards();
+        }
+        (KeyCode::Char('y'), m) if m.contains(KeyModifiers::CONTROL) => {
+            copy_last_assistant_response(app);
+        }
+        (KeyCode::F(2), _) => {
+            return Ok(Some(KeyAction::ToggleMouseCapture));
         }
         (KeyCode::Char('u'), m) if m.contains(KeyModifiers::CONTROL) => {
             app.scroll_by(-5);
@@ -346,6 +369,26 @@ async fn handle_key_event(
                     app.on_input_changed();
                     app.auto_scroll = true;
                     app.push_system_message(app.format_cost_summary());
+                } else if trimmed == "/copy" {
+                    app.input.clear();
+                    app.on_input_changed();
+                    copy_last_assistant_response(app);
+                } else if let Some(rest) = trimmed.strip_prefix("/copy ") {
+                    app.input.clear();
+                    app.on_input_changed();
+                    let arg = rest.trim();
+                    if arg.is_empty() {
+                        copy_last_assistant_response(app);
+                    } else if arg.eq_ignore_ascii_case("all") {
+                        copy_full_transcript(app);
+                    } else {
+                        app.auto_scroll = true;
+                        app.push_system_message("Usage: /copy [all]");
+                    }
+                } else if trimmed == "/select" {
+                    app.input.clear();
+                    app.on_input_changed();
+                    return Ok(Some(KeyAction::ToggleMouseCapture));
                 } else if trimmed == "/compact" {
                     app.input.clear();
                     app.on_input_changed();
@@ -429,7 +472,64 @@ async fn handle_key_event(
         _ => {}
     }
 
-    Ok(())
+    Ok(None)
+}
+
+fn copy_last_assistant_response(app: &mut App) {
+    app.auto_scroll = true;
+    let Some(text) = app.last_assistant_text().map(ToOwned::to_owned) else {
+        app.push_system_message("No assistant response to copy yet.");
+        return;
+    };
+    let char_count = text.chars().count();
+    match terminal::copy_to_clipboard(&text) {
+        Ok(()) => {
+            app.push_system_message(format!(
+                "Copied last response to clipboard ({char_count} chars)."
+            ));
+        }
+        Err(err) => {
+            app.push_system_message(format!("Failed to copy to clipboard: {err}"));
+        }
+    }
+}
+
+fn copy_full_transcript(app: &mut App) {
+    app.auto_scroll = true;
+    let text = app.full_transcript_text();
+    if text.is_empty() {
+        app.push_system_message("Transcript is empty; nothing to copy.");
+        return;
+    }
+    match terminal::copy_to_clipboard(&text) {
+        Ok(()) => {
+            app.push_system_message("Copied full transcript to clipboard.");
+        }
+        Err(err) => {
+            app.push_system_message(format!("Failed to copy to clipboard: {err}"));
+        }
+    }
+}
+
+fn toggle_mouse_selection(app: &mut App, guard: &mut TerminalGuard) {
+    let next = !app.mouse_capture_enabled;
+    match guard.set_mouse_capture(next) {
+        Ok(()) => {
+            app.mouse_capture_enabled = next;
+            app.auto_scroll = true;
+            if next {
+                app.push_system_message("Mouse wheel scrolling re-enabled.");
+            } else {
+                app.push_system_message(
+                    "Text selection mode ON — drag with mouse to copy (press F2 to re-enable wheel scroll).",
+                );
+            }
+        }
+        Err(err) => {
+            app.auto_scroll = true;
+            app.push_system_message(format!("Failed to toggle mouse capture: {err}"));
+        }
+    }
 }
 
 fn open_model_picker(

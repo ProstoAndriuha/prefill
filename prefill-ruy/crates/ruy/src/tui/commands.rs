@@ -52,6 +52,16 @@ pub const SLASH_COMMANDS: &[SlashCommandSpec] = &[
         description: "Show token usage and cost breakdown",
     },
     SlashCommandSpec {
+        name: "/copy",
+        usage: "/copy [all]",
+        description: "Copy last assistant response (or full transcript) to clipboard",
+    },
+    SlashCommandSpec {
+        name: "/select",
+        usage: "/select",
+        description: "Toggle mouse capture to drag-select text natively (F2)",
+    },
+    SlashCommandSpec {
         name: "/clear",
         usage: "/clear",
         description: "Clear conversation history",
