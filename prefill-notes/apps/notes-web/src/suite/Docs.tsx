@@ -16,6 +16,7 @@ import { base64ToBytes, type SharedAttachment } from "./share";
 import { download, isFile, type Data, type Item } from "./storage";
 import { docxBlob } from "./docx";
 import { docDate } from "./docs-date";
+import { CodeBlockCopy } from "./code-block-copy";
 import { AttachmentErrorNotice, useAttachmentImage, useSheetPreview } from "./bits";
 import { Modal } from "./Modal";
 
@@ -386,6 +387,7 @@ function docSlash(sheets: () => { id: string; name: string }[]) {
 function makeExtensions(sheets: () => { id: string; name: string }[]) {
   return [
     StarterKit.configure({ link: { openOnClick: false } }),
+    CodeBlockCopy,
     TableKit,
     Markdown,
     AttachmentBlock,
