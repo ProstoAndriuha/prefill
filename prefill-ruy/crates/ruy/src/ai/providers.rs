@@ -61,6 +61,26 @@ const OLLAMA_MODELS: &[&str] = &[
     "mistral:latest",
 ];
 
+const OPENCODE_MODELS: &[&str] = &[
+    "gpt-5",
+    "claude-sonnet-4-5",
+    "gemini-2.5-pro",
+    "big-pickle",
+    "grok-code",
+    "qwen3-coder",
+];
+
+const OPENCODE_GO_MODELS: &[&str] = &[
+    "glm-5",
+    "kimi-k2.5",
+    "minimax-m2.5",
+    "deepseek-v3.2",
+    "qwen3-coder",
+];
+
+const OPENCODE_ZEN_API_KEY_ENV: &str = "OPENCODE_ZEN_API_KEY";
+const OPENCODE_GO_API_KEY_ENV: &str = "OPENCODE_GO_API_KEY";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderKind {
     Anthropic,
@@ -71,6 +91,8 @@ pub enum ProviderKind {
     DeepSeek,
     Xai,
     AiGateway,
+    OpenCode,
+    OpenCodeGo,
     Ollama,
 }
 
@@ -84,6 +106,8 @@ impl ProviderKind {
         Self::DeepSeek,
         Self::Xai,
         Self::AiGateway,
+        Self::OpenCode,
+        Self::OpenCodeGo,
         Self::Ollama,
     ];
 
@@ -97,6 +121,8 @@ impl ProviderKind {
         Self::DeepSeek,
         Self::Xai,
         Self::AiGateway,
+        Self::OpenCode,
+        Self::OpenCodeGo,
     ];
 
     const AUTO_DETECT_ORDER: &'static [ProviderKind] = &[
@@ -108,6 +134,8 @@ impl ProviderKind {
         Self::DeepSeek,
         Self::Xai,
         Self::AiGateway,
+        Self::OpenCode,
+        Self::OpenCodeGo,
     ];
 
     pub fn id(&self) -> &'static str {
@@ -120,6 +148,8 @@ impl ProviderKind {
             Self::DeepSeek => "deepseek",
             Self::Xai => "xai",
             Self::AiGateway => "gateway",
+            Self::OpenCode => "opencode",
+            Self::OpenCodeGo => "opencode-go",
             Self::Ollama => "ollama",
         }
     }
@@ -134,6 +164,8 @@ impl ProviderKind {
             Self::DeepSeek => "DeepSeek",
             Self::Xai => "xAI",
             Self::AiGateway => "AI Gateway",
+            Self::OpenCode => "OpenCode Zen",
+            Self::OpenCodeGo => "OpenCode Go",
             Self::Ollama => "Ollama (Local)",
         }
     }
@@ -148,7 +180,16 @@ impl ProviderKind {
             Self::DeepSeek => Some("DEEPSEEK_API_KEY"),
             Self::Xai => Some("XAI_API_KEY"),
             Self::AiGateway => Some("AI_GATEWAY_API_KEY"),
+            Self::OpenCode | Self::OpenCodeGo => Some("OPENCODE_API_KEY"),
             Self::Ollama => None,
+        }
+    }
+
+    fn fallback_api_key_env(&self) -> Option<&'static str> {
+        match self {
+            Self::OpenCode => Some(OPENCODE_ZEN_API_KEY_ENV),
+            Self::OpenCodeGo => Some(OPENCODE_GO_API_KEY_ENV),
+            _ => None,
         }
     }
 
@@ -162,6 +203,8 @@ impl ProviderKind {
             Self::DeepSeek => "https://api.deepseek.com/v1",
             Self::Xai => "https://api.x.ai/v1",
             Self::AiGateway => "https://ai-gateway.vercel.sh/v1",
+            Self::OpenCode => "https://opencode.ai/zen/v1",
+            Self::OpenCodeGo => "https://opencode.ai/zen/go/v1",
             Self::Ollama => "http://localhost:11434/v1",
         }
     }
@@ -176,6 +219,8 @@ impl ProviderKind {
             Self::DeepSeek => "deepseek-reasoner",
             Self::Xai => "grok-3",
             Self::AiGateway => "anthropic/claude-sonnet-4",
+            Self::OpenCode => "gpt-5",
+            Self::OpenCodeGo => "glm-5",
             Self::Ollama => "qwen2.5-coder:latest",
         }
     }
@@ -190,6 +235,8 @@ impl ProviderKind {
             Self::DeepSeek => DEEPSEEK_MODELS,
             Self::Xai => XAI_MODELS,
             Self::AiGateway => GATEWAY_DEFAULT_MODELS,
+            Self::OpenCode => OPENCODE_MODELS,
+            Self::OpenCodeGo => OPENCODE_GO_MODELS,
             Self::Ollama => OLLAMA_MODELS,
         }
     }
@@ -204,6 +251,8 @@ impl ProviderKind {
             "deepseek" => Some(Self::DeepSeek),
             "xai" | "grok" => Some(Self::Xai),
             "gateway" | "ai-gateway" | "ai_gateway" | "vercel" => Some(Self::AiGateway),
+            "opencode" | "opencode-zen" | "zen" => Some(Self::OpenCode),
+            "opencode-go" | "opencode_go" | "go" => Some(Self::OpenCodeGo),
             "ollama" | "local" => Some(Self::Ollama),
             _ => None,
         }
@@ -215,7 +264,15 @@ impl ProviderKind {
 
     pub fn is_configured(&self) -> bool {
         match self.api_key_env() {
-            Some(env_var) => env::var(env_var).is_ok_and(|v| !v.trim().is_empty()),
+            Some(env_var) => {
+                if env::var(env_var).is_ok_and(|v| !v.trim().is_empty()) {
+                    return true;
+                }
+                if let Some(fallback_env) = self.fallback_api_key_env() {
+                    return env::var(fallback_env).is_ok_and(|v| !v.trim().is_empty());
+                }
+                false
+            }
             None => env::var(PROVIDER_ENV)
                 .ok()
                 .and_then(|v| Self::from_id(&v))
@@ -240,6 +297,20 @@ fn resolve_base_url(kind: ProviderKind) -> String {
 
     if kind == ProviderKind::AiGateway
         && let Ok(url) = env::var("AI_GATEWAY_BASE_URL")
+        && !url.trim().is_empty()
+    {
+        return url.trim().trim_end_matches('/').to_string();
+    }
+
+    if kind == ProviderKind::OpenCode
+        && let Ok(url) = env::var("OPENCODE_BASE_URL")
+        && !url.trim().is_empty()
+    {
+        return url.trim().trim_end_matches('/').to_string();
+    }
+
+    if kind == ProviderKind::OpenCodeGo
+        && let Ok(url) = env::var("OPENCODE_GO_BASE_URL")
         && !url.trim().is_empty()
     {
         return url.trim().trim_end_matches('/').to_string();
@@ -270,7 +341,7 @@ pub fn build_provider_from_env(
     {
         ProviderKind::from_id(&raw).ok_or_else(|| {
             anyhow!(
-                "Unknown {PROVIDER_ENV} value '{raw}'. Expected one of: anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, ollama."
+                "Unknown {PROVIDER_ENV} value '{raw}'. Expected one of: anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, opencode, opencode-go, ollama."
             )
         })?
     } else {
@@ -305,12 +376,26 @@ pub fn build_provider_for_kind(
 
     let api_key = match kind.api_key_env() {
         Some(env_var) => {
-            let key = env::var(env_var)
-                .with_context(|| format!("{env_var} is not set"))?;
-            if key.trim().is_empty() {
+            let primary = env::var(env_var).ok();
+            if let Some(key) = primary.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+                key.to_string()
+            } else if let Some(fallback_env) = kind.fallback_api_key_env() {
+                if let Ok(fallback) = env::var(fallback_env)
+                    && !fallback.trim().is_empty()
+                {
+                    fallback.trim().to_string()
+                } else if primary.is_some() {
+                    return Err(anyhow!("{env_var} is empty"));
+                } else {
+                    return Err(anyhow!("{env_var} (or {fallback_env}) is not set"));
+                }
+            } else if primary.is_some() {
                 return Err(anyhow!("{env_var} is empty"));
+            } else {
+                let key = env::var(env_var)
+                    .with_context(|| format!("{env_var} is not set"))?;
+                key.trim().to_string()
             }
-            key.trim().to_string()
         }
         None => String::new(),
     };
@@ -342,8 +427,40 @@ mod tests {
         assert_eq!(ProviderKind::from_id("grok"), Some(ProviderKind::Xai));
         assert_eq!(ProviderKind::from_id("vercel"), Some(ProviderKind::AiGateway));
         assert_eq!(ProviderKind::from_id("ai-gateway"), Some(ProviderKind::AiGateway));
+        assert_eq!(ProviderKind::from_id("opencode"), Some(ProviderKind::OpenCode));
+        assert_eq!(ProviderKind::from_id("opencode-zen"), Some(ProviderKind::OpenCode));
+        assert_eq!(ProviderKind::from_id("zen"), Some(ProviderKind::OpenCode));
+        assert_eq!(ProviderKind::from_id("opencode-go"), Some(ProviderKind::OpenCodeGo));
+        assert_eq!(ProviderKind::from_id("opencode_go"), Some(ProviderKind::OpenCodeGo));
+        assert_eq!(ProviderKind::from_id("go"), Some(ProviderKind::OpenCodeGo));
         assert_eq!(ProviderKind::from_id("ollama"), Some(ProviderKind::Ollama));
         assert_eq!(ProviderKind::from_id("unknown"), None);
+    }
+
+    #[test]
+    fn opencode_zen_and_go_metadata() {
+        let zen = ProviderKind::OpenCode;
+        assert_eq!(ProviderKind::from_id("opencode"), Some(zen));
+        assert_eq!(ProviderKind::from_id("zen"), Some(zen));
+        assert_eq!(zen.id(), "opencode");
+        assert_eq!(zen.display_name(), "OpenCode Zen");
+        assert_eq!(zen.api_key_env(), Some("OPENCODE_API_KEY"));
+        assert_eq!(zen.fallback_api_key_env(), Some("OPENCODE_ZEN_API_KEY"));
+        assert_eq!(zen.default_base_url(), "https://opencode.ai/zen/v1");
+        assert!(ProviderKind::ALL.contains(&zen));
+        assert!(ProviderKind::KEY_PROVIDERS.contains(&zen));
+
+        let go = ProviderKind::OpenCodeGo;
+        assert_eq!(ProviderKind::from_id("opencode-go"), Some(go));
+        assert_eq!(ProviderKind::from_id("opencode_go"), Some(go));
+        assert_eq!(ProviderKind::from_id("go"), Some(go));
+        assert_eq!(go.id(), "opencode-go");
+        assert_eq!(go.display_name(), "OpenCode Go");
+        assert_eq!(go.api_key_env(), Some("OPENCODE_API_KEY"));
+        assert_eq!(go.fallback_api_key_env(), Some("OPENCODE_GO_API_KEY"));
+        assert_eq!(go.default_base_url(), "https://opencode.ai/zen/go/v1");
+        assert!(ProviderKind::ALL.contains(&go));
+        assert!(ProviderKind::KEY_PROVIDERS.contains(&go));
     }
 
     #[test]

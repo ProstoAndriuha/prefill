@@ -80,7 +80,7 @@ Usage:
 
 Options:
   -p, --prompt <TEXT>      Run a single prompt headlessly and exit
-      --provider <ID>      Override LLM provider (anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, ollama)
+      --provider <ID>      Override LLM provider (anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, opencode, opencode-go, ollama)
       --model <ID>         Override the model ID for this run
       --reasoning <LEVEL>  Set reasoning effort (off, low, medium, high)
       --json               Emit JSON result in --prompt mode
@@ -102,7 +102,7 @@ async fn main() -> Result<()> {
     let provider: Arc<dyn LlmProvider> = if let Some(ref raw_provider) = args.provider {
         let kind = ProviderKind::from_id(raw_provider).ok_or_else(|| {
             anyhow!(
-                "unknown --provider '{raw_provider}' (expected anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, or ollama)"
+                "unknown --provider '{raw_provider}' (expected anthropic, openai, gemini, mistral, openrouter, deepseek, xai, gateway, opencode, opencode-go, or ollama)"
             )
         })?;
         let reasoning = args.reasoning.unwrap_or_else(reasoning_effort_from_env);
