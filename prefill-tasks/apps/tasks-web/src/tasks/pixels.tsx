@@ -45,6 +45,7 @@ export const Gear = (p: P) => <Px view={14} d="M6 0h2v2h2v1h1v1h2v2h-1v2h1v2h-2v
 export const Search = (p: P) => <Px view={8} d="M2 0h3v1H2zM1 1h1v1H1zM5 1h1v1H5zM0 2h1v3H0zM6 2h1v3H6zM1 5h1v1H1zM5 5h1v1H5zM2 6h3v1H2zM6 6h1v1H6zM7 7h1v1H7z" size={18} {...p} />;
 export const Back = (p: P) => <Px view={5} d="M3 0h1v1H3zM2 1h1v1H2zM1 2h1v1H1zM2 3h1v1H2zM3 4h1v1H3z" size={10} {...p} />;
 export const Chevron = (p: P) => <Px view={10} d="M3 1h1v8H3zM4 2h1v6H4zM5 3h1v4H5zM6 4h1v2H6z" size={10} {...p} />;
+export const Up = (p: P) => <Px view={10} d="M4 3h2v1H4zM3 4h4v1H3zM2 5h6v1H2zM1 6h8v1H1z" size={10} {...p} />;
 export const Down = (p: P) => <Px view={10} d="M1 3h8v1H1zM2 4h6v1H2zM3 5h4v1H3zM4 6h2v1H4z" size={10} {...p} />;
 export const Clock = (p: P) => <Px view={12} d="M5 0h2v1H5zM3 1h1v1H3zM8 1h1v1H8zM2 2h1v1H2zM9 2h1v1H9zM1 3h1v2H1zM10 3h1v2h-1zM0 5h1v2H0zM11 5h1v2h-1zM1 8h1v1H1zM10 8h1v1h-1zM2 9h1v1H2zM9 9h1v1H9zM3 10h1v1H3zM8 10h1v1H8zM5 11h2v1H5zM5 3h1v3h3v1H5z" size={11} {...p} />;
 export const Repeat = (p: P) => <Px view={12} d="M2 2h7v1H2zM2 3h1v3H2zM8 0h1v1h1v1h1v1h-1v1H9v1H8zM3 9h7v1H3zM9 6h1v3H9zM3 7h1v4H3V10H2V9H1V8h1V7z" size={12} {...p} />;
