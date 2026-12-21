@@ -3,6 +3,11 @@ name = "ruy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "A modular terminal coding agent harness in Rust"
+readme = "README.md"
+repository = "https://github.com/sahil0x01/prefill"
+keywords = ["ai", "agent", "coding-agent", "tui", "cli"]
+categories = ["command-line-utilities", "development-tools"]
 
 [features]
 default = ["tui"]
