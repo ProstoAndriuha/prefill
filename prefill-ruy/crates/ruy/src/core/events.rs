@@ -25,6 +25,8 @@ pub enum UserCommand {
     },
     /// Cancel the currently running turn.
     Cancel,
+    /// Clear conversation history while preserving the initial system prompt.
+    ClearHistory,
     /// Hot-swap the active LLM provider.
     SetProvider(Arc<dyn LlmProvider>),
     /// Shut down the agent loop cleanly.
@@ -41,6 +43,7 @@ impl fmt::Debug for UserCommand {
                 .field("decision", decision)
                 .finish(),
             Self::Cancel => f.write_str("Cancel"),
+            Self::ClearHistory => f.write_str("ClearHistory"),
             Self::SetProvider(provider) => f
                 .debug_struct("SetProvider")
                 .field("model", &provider.model())
@@ -97,6 +100,8 @@ pub enum AgentEvent {
     LoopDetected(String),
     /// The active LLM provider was swapped live.
     ProviderChanged { model: String, is_mock: bool },
+    /// Conversation history was cleared.
+    HistoryCleared,
     /// The current turn completed normally.
     TurnFinished,
     /// The current turn was cancelled by the user.

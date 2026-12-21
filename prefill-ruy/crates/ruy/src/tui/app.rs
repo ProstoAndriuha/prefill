@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use ratatui::layout::{Constraint, Direction, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -6,6 +8,7 @@ use ratatui::Frame;
 
 use crate::ai::gateway::DEFAULT_MODELS;
 use crate::core::{AgentEvent, AgentState, PermissionDecision, RiskLevel};
+use crate::tui::markdown;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApproval {
@@ -86,8 +89,18 @@ pub struct App {
     pub ttft_ms: Option<u64>,
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
+    pub turns_completed: usize,
+    pub total_prompt_tokens: u64,
+    pub total_completion_tokens: u64,
     pub total_cost_usd: Option<f64>,
+    pub input_history: Vec<String>,
+    pub history_cursor: Option<usize>,
+    pub draft_input: String,
     pub scroll: u16,
+    pub auto_scroll: bool,
+    last_max_scroll: Cell<u16>,
+    last_step_had_prompt_tokens: bool,
+    last_step_had_completion_tokens: bool,
     pub should_quit: bool,
     pub api_key_modal_open: bool,
     pub api_key_input: String,
@@ -104,9 +117,9 @@ pub struct App {
 impl App {
     pub fn new(model: String, is_mock: bool) -> Self {
         let welcome = if is_mock {
-            "Welcome to ruy (mock mode). Enter an API key or run /key or /model anytime."
+            "Welcome to ruy (mock mode). Enter an API key or run /help, /key, or /model anytime."
         } else {
-            "Welcome to ruy. Type a prompt and press Enter (/model to switch model, /key to update API key)."
+            "Welcome to ruy. Type a prompt and press Enter (/help for commands & shortcuts, @file to attach files)."
         };
 
         Self {
@@ -120,8 +133,18 @@ impl App {
             ttft_ms: None,
             prompt_tokens: None,
             completion_tokens: None,
+            turns_completed: 0,
+            total_prompt_tokens: 0,
+            total_completion_tokens: 0,
             total_cost_usd: None,
+            input_history: Vec::new(),
+            history_cursor: None,
+            draft_input: String::new(),
             scroll: 0,
+            auto_scroll: true,
+            last_max_scroll: Cell::new(0),
+            last_step_had_prompt_tokens: false,
+            last_step_had_completion_tokens: false,
             should_quit: false,
             api_key_modal_open: is_mock,
             api_key_input: String::new(),
@@ -293,6 +316,90 @@ impl App {
         self.messages.push(ChatMessage::new(Role::System, content));
     }
 
+    pub fn clear_conversation(&mut self) {
+        self.messages.clear();
+        self.scroll = 0;
+        self.auto_scroll = true;
+        self.last_max_scroll.set(0);
+        self.push_system_message("Conversation cleared.");
+    }
+
+    pub fn format_cost_summary(&self) -> String {
+        let total_tokens = self
+            .total_prompt_tokens
+            .saturating_add(self.total_completion_tokens);
+        let ttft = self
+            .ttft_ms
+            .map(|ms| format!("{ms}ms"))
+            .unwrap_or_else(|| "n/a".into());
+        let cost = self
+            .total_cost_usd
+            .map(|usd| format!("${usd:.6}"))
+            .unwrap_or_else(|| "n/a".into());
+        format!(
+            "Session summary:\n\
+             - Model: {model}{mock}\n\
+             - Turns completed: {turns}\n\
+             - Tokens: {prompt} prompt / {completion} completion / {total} total\n\
+             - Last TTFT: {ttft}\n\
+             - Total cost: {cost}",
+            model = self.model,
+            mock = if self.is_mock { " [mock]" } else { "" },
+            turns = self.turns_completed,
+            prompt = self.total_prompt_tokens,
+            completion = self.total_completion_tokens,
+            total = total_tokens,
+            ttft = ttft,
+            cost = cost,
+        )
+    }
+
+    pub fn record_history(&mut self, entry: &str) {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.input_history.last().map(String::as_str) != Some(trimmed) {
+            self.input_history.push(trimmed.to_string());
+        }
+        self.history_cursor = None;
+        self.draft_input.clear();
+    }
+
+    pub fn history_prev(&mut self) {
+        if self.input_history.is_empty() {
+            return;
+        }
+        match self.history_cursor {
+            None => {
+                self.draft_input = self.input.clone();
+                let idx = self.input_history.len() - 1;
+                self.history_cursor = Some(idx);
+                self.input = self.input_history[idx].clone();
+            }
+            Some(0) => {}
+            Some(idx) => {
+                let prev = idx - 1;
+                self.history_cursor = Some(prev);
+                self.input = self.input_history[prev].clone();
+            }
+        }
+    }
+
+    pub fn history_next(&mut self) {
+        let Some(idx) = self.history_cursor else {
+            return;
+        };
+        if idx + 1 < self.input_history.len() {
+            let next = idx + 1;
+            self.history_cursor = Some(next);
+            self.input = self.input_history[next].clone();
+        } else {
+            self.history_cursor = None;
+            self.input = std::mem::take(&mut self.draft_input);
+        }
+    }
+
     /// Toggles expand/collapse state across all tool cards in the transcript.
     /// If any tool card is collapsed, all are expanded; otherwise all are collapsed.
     pub fn toggle_tool_cards(&mut self) {
@@ -311,7 +418,7 @@ impl App {
     }
 
     /// Takes the current input text (if non-empty), appends it to the transcript
-    /// as a User message, clears the input box, and returns the prompt to send.
+    /// as a User message, clears the input box, records history, and returns the prompt to send.
     pub fn take_input(&mut self) -> Option<String> {
         let trimmed = self.input.trim();
         if trimmed.is_empty() {
@@ -320,6 +427,8 @@ impl App {
 
         let prompt = trimmed.to_string();
         self.input.clear();
+        self.record_history(&prompt);
+        self.auto_scroll = true;
         self.messages.push(ChatMessage::new(Role::User, prompt.clone()));
         Some(prompt)
     }
@@ -456,11 +565,15 @@ impl App {
                 if ttft_ms.is_some() {
                     self.ttft_ms = ttft_ms;
                 }
-                if prompt_tokens.is_some() {
-                    self.prompt_tokens = prompt_tokens;
+                self.last_step_had_prompt_tokens = prompt_tokens.is_some();
+                self.last_step_had_completion_tokens = completion_tokens.is_some();
+                if let Some(p) = prompt_tokens {
+                    self.prompt_tokens = Some(p);
+                    self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(p);
                 }
-                if completion_tokens.is_some() {
-                    self.completion_tokens = completion_tokens;
+                if let Some(c) = completion_tokens {
+                    self.completion_tokens = Some(c);
+                    self.total_completion_tokens = self.total_completion_tokens.saturating_add(c);
                 }
             }
             AgentEvent::CostUpdated {
@@ -471,11 +584,20 @@ impl App {
                 if let Some(cost) = cost_usd {
                     self.total_cost_usd = Some(self.total_cost_usd.unwrap_or(0.0) + cost);
                 }
-                if prompt_tokens.is_some() {
-                    self.prompt_tokens = prompt_tokens;
+                if let Some(p) = prompt_tokens {
+                    if !self.last_step_had_prompt_tokens {
+                        self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(p);
+                        self.last_step_had_prompt_tokens = true;
+                    }
+                    self.prompt_tokens = Some(p);
                 }
-                if completion_tokens.is_some() {
-                    self.completion_tokens = completion_tokens;
+                if let Some(c) = completion_tokens {
+                    if !self.last_step_had_completion_tokens {
+                        self.total_completion_tokens =
+                            self.total_completion_tokens.saturating_add(c);
+                        self.last_step_had_completion_tokens = true;
+                    }
+                    self.completion_tokens = Some(c);
                 }
             }
             AgentEvent::BudgetExceeded(reason) => {
@@ -494,11 +616,15 @@ impl App {
                 };
                 self.push_system_message(msg);
             }
+            AgentEvent::HistoryCleared => {
+                self.status = "Idle".into();
+            }
             AgentEvent::TurnFinished => {
                 self.is_streaming = false;
                 self.agent_state = AgentState::Idle;
                 self.status = "Idle".into();
                 self.pending_approval = None;
+                self.turns_completed += 1;
                 if matches!(
                     self.messages.last(),
                     Some(msg) if msg.role == Role::Assistant && msg.content.is_empty()
@@ -535,12 +661,33 @@ impl App {
         }
     }
 
-    pub fn scroll_up(&mut self) {
-        self.scroll = self.scroll.saturating_sub(1);
+    pub fn scroll_up_by(&mut self, lines: u16) {
+        if self.auto_scroll {
+            self.scroll = self.last_max_scroll.get();
+            self.auto_scroll = false;
+        }
+        self.scroll = self.scroll.saturating_sub(lines);
     }
 
-    pub fn scroll_down(&mut self) {
-        self.scroll = self.scroll.saturating_add(1);
+    pub fn scroll_down_by(&mut self, lines: u16) {
+        let max = self.last_max_scroll.get();
+        let next = self.scroll.saturating_add(lines);
+        if next >= max {
+            self.scroll = max;
+            self.auto_scroll = true;
+        } else {
+            self.scroll = next;
+        }
+    }
+
+    pub fn scroll_to_top(&mut self) {
+        self.scroll = 0;
+        self.auto_scroll = false;
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.scroll = self.last_max_scroll.get();
+        self.auto_scroll = true;
     }
 
     /// Draws the entire TUI frame from current state (Transcript + Status Bar + Input + optional modal).
@@ -579,20 +726,65 @@ impl App {
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             );
 
-            let mut msg_lines = msg.content.split('\n');
-            let first = msg_lines.next().unwrap_or("");
-            lines.push(Line::from(vec![prefix, Span::raw(first)]));
-
-            for continuation in msg_lines {
-                lines.push(Line::from(format!("     {continuation}")));
+            match msg.role {
+                Role::Assistant => {
+                    let md_lines = markdown::render_markdown(&msg.content);
+                    if md_lines.is_empty() {
+                        lines.push(Line::from(prefix));
+                    } else {
+                        for (i, md_line) in md_lines.into_iter().enumerate() {
+                            let mut spans = Vec::with_capacity(md_line.spans.len() + 1);
+                            if i == 0 {
+                                spans.push(prefix.clone());
+                            } else {
+                                spans.push(Span::raw("     "));
+                            }
+                            spans.extend(md_line.spans);
+                            lines.push(Line::from(spans));
+                        }
+                    }
+                }
+                Role::System => {
+                    let sys_style = Style::default().fg(Color::Yellow);
+                    let mut msg_lines = msg.content.split('\n');
+                    let first = msg_lines.next().unwrap_or("");
+                    lines.push(Line::from(vec![prefix, Span::styled(first, sys_style)]));
+                    for continuation in msg_lines {
+                        lines.push(Line::from(Span::styled(
+                            format!("     {continuation}"),
+                            sys_style,
+                        )));
+                    }
+                }
+                Role::User | Role::Tool => {
+                    let mut msg_lines = msg.content.split('\n');
+                    let first = msg_lines.next().unwrap_or("");
+                    lines.push(Line::from(vec![prefix, Span::raw(first)]));
+                    for continuation in msg_lines {
+                        lines.push(Line::from(format!("     {continuation}")));
+                    }
+                }
             }
             lines.push(Line::from(""));
         }
 
+        let inner_width = transcript_area.width.saturating_sub(2) as usize;
+        let inner_height = transcript_area.height.saturating_sub(2) as usize;
+        let total_visual_lines = wrapped_line_count(&lines, inner_width);
+        let max_scroll = total_visual_lines
+            .saturating_sub(inner_height)
+            .min(u16::MAX as usize) as u16;
+        self.last_max_scroll.set(max_scroll);
+        let effective_scroll = if self.auto_scroll {
+            max_scroll
+        } else {
+            self.scroll.min(max_scroll)
+        };
+
         let transcript = Paragraph::new(lines)
             .block(Block::default().borders(Borders::ALL).title(" ruy "))
             .wrap(Wrap { trim: false })
-            .scroll((self.scroll, 0));
+            .scroll((effective_scroll, 0));
         frame.render_widget(transcript, transcript_area);
 
         // 2. Status bar
@@ -614,7 +806,7 @@ impl App {
             parts.push(format!("${cost:.4}"));
         }
         parts.push(
-            "Ctrl+O: toggle tools | /model: model | /key: API key | Enter: send | Ctrl+C: cancel/quit"
+            "Ctrl+O: tools | Up/Down: history | PgUp/PgDn: scroll | /help: commands | Ctrl+C: cancel/quit"
                 .into(),
         );
         let status_text = format!(" {}", parts.join(" | "));
@@ -909,6 +1101,23 @@ impl App {
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
         frame.render_widget(body, inner);
     }
+}
+
+fn wrapped_line_count(lines: &[Line<'_>], width: usize) -> usize {
+    if width == 0 {
+        return lines.len();
+    }
+    lines
+        .iter()
+        .map(|line| {
+            let w = line.width();
+            if w == 0 {
+                1
+            } else {
+                w.div_ceil(width)
+            }
+        })
+        .sum()
 }
 
 fn format_approval_arguments(tool_name: &str, arguments: &str) -> Vec<String> {
@@ -1372,5 +1581,73 @@ mod tests {
             app.pending_approval.as_ref().and_then(PendingApproval::decision_for_selected),
             Some(PermissionDecision::AllowOnce)
         );
+    }
+
+    #[test]
+    fn history_prev_and_next_preserve_draft_and_dedupe_consecutive() {
+        let mut app = App::new("anthropic/claude-sonnet-4".into(), false);
+
+        app.input = "first prompt".into();
+        assert_eq!(app.take_input().as_deref(), Some("first prompt"));
+
+        // Consecutive duplicate should not be stored twice.
+        app.input = "first prompt".into();
+        assert_eq!(app.take_input().as_deref(), Some("first prompt"));
+
+        app.input = "second prompt".into();
+        assert_eq!(app.take_input().as_deref(), Some("second prompt"));
+        assert_eq!(app.input_history, vec!["first prompt", "second prompt"]);
+
+        // Start typing a draft, then step back and forward through history.
+        app.input = "unsent draft".into();
+        app.history_prev();
+        assert_eq!(app.input, "second prompt");
+        assert_eq!(app.history_cursor, Some(1));
+
+        app.history_prev();
+        assert_eq!(app.input, "first prompt");
+        assert_eq!(app.history_cursor, Some(0));
+
+        // Clamps at oldest entry.
+        app.history_prev();
+        assert_eq!(app.input, "first prompt");
+        assert_eq!(app.history_cursor, Some(0));
+
+        app.history_next();
+        assert_eq!(app.input, "second prompt");
+        assert_eq!(app.history_cursor, Some(1));
+
+        // Moving past newest restores the saved draft.
+        app.history_next();
+        assert_eq!(app.input, "unsent draft");
+        assert_eq!(app.history_cursor, None);
+    }
+
+    #[test]
+    fn session_metrics_and_cost_summary_avoid_double_counting() {
+        let mut app = App::new("openai/gpt-4o".into(), false);
+
+        app.on_agent_event(AgentEvent::TurnMetrics {
+            ttft_ms: Some(120),
+            prompt_tokens: Some(100),
+            completion_tokens: Some(25),
+        });
+        app.on_agent_event(AgentEvent::CostUpdated {
+            cost_usd: Some(0.0025),
+            prompt_tokens: Some(100),
+            completion_tokens: Some(25),
+        });
+        app.on_agent_event(AgentEvent::TurnFinished);
+
+        assert_eq!(app.turns_completed, 1);
+        assert_eq!(app.total_prompt_tokens, 100);
+        assert_eq!(app.total_completion_tokens, 25);
+
+        let summary = app.format_cost_summary();
+        assert!(summary.contains("openai/gpt-4o"));
+        assert!(summary.contains("Turns completed: 1"));
+        assert!(summary.contains("100 prompt / 25 completion / 125 total"));
+        assert!(summary.contains("120ms"));
+        assert!(summary.contains("$0.002500"));
     }
 }

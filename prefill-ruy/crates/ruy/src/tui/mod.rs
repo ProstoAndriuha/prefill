@@ -1,4 +1,6 @@
 mod app;
+mod markdown;
+mod mentions;
 mod terminal;
 
 use std::sync::Arc;
@@ -11,12 +13,33 @@ use tokio::sync::mpsc;
 use crate::ai::{gateway, LlmProvider, MockProvider, VercelGatewayProvider};
 use crate::config;
 use crate::core::{spawn_agent, AgentBudget, PermissionDecision, RiskLevel, ToolExecutor, UserCommand};
+use crate::tools::LocalSandbox;
 use crate::tui::app::App;
 use crate::tui::terminal::TerminalGuard;
+
+const HELP_TEXT: &str = "\
+Slash commands:
+  /model [id]    Open model picker or switch directly to <id>
+  /key           Configure AI_GATEWAY_API_KEY
+  /clear         Clear conversation history (preserves system prompt)
+  /cost          Show session model, turns, token usage, TTFT, and cost
+  /compact       Context compaction hook (coming next phase)
+  /help          Show this help message
+
+Keybindings:
+  Enter          Send prompt
+  Alt+Enter      Insert newline (Shift+Enter where supported)
+  Up / Down      Cycle input history (preserves current draft)
+  PgUp / PgDn    Scroll transcript up/down 5 lines (or Ctrl+U / Ctrl+D)
+  Home / End     Jump to top / bottom of transcript (auto-follows at bottom)
+  Ctrl+O         Toggle expand/collapse all tool cards
+  Ctrl+C / Esc   Cancel active turn (or quit when idle)
+  @path/to/file  Attach workspace file content to prompt";
 
 pub async fn run(
     provider: Arc<dyn LlmProvider>,
     tools: Arc<dyn ToolExecutor>,
+    sandbox: Arc<LocalSandbox>,
     budget: AgentBudget,
 ) -> Result<()> {
     let mut guard = TerminalGuard::enter()?;
@@ -38,6 +61,7 @@ pub async fn run(
                             key,
                             &mut app,
                             &mut active_provider,
+                            &sandbox,
                             &handle.cmd_tx,
                             &models_tx,
                         )
@@ -89,6 +113,7 @@ async fn handle_key_event(
     key: KeyEvent,
     app: &mut App,
     active_provider: &mut Arc<dyn LlmProvider>,
+    sandbox: &LocalSandbox,
     cmd_tx: &mpsc::Sender<UserCommand>,
     models_tx: &mpsc::Sender<Result<Vec<String>, String>>,
 ) -> Result<()> {
@@ -120,6 +145,16 @@ async fn handle_key_event(
         (KeyCode::Char('o'), m) if m.contains(KeyModifiers::CONTROL) => {
             app.toggle_tool_cards();
         }
+        (KeyCode::Char('u'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.scroll_up_by(5);
+        }
+        (KeyCode::Char('d'), m) if m.contains(KeyModifiers::CONTROL) => {
+            app.scroll_down_by(5);
+        }
+        (KeyCode::PageUp, _) => app.scroll_up_by(5),
+        (KeyCode::PageDown, _) => app.scroll_down_by(5),
+        (KeyCode::Home, _) => app.scroll_to_top(),
+        (KeyCode::End, _) => app.scroll_to_bottom(),
         (KeyCode::Esc, _) => {
             if app.is_streaming {
                 let _ = cmd_tx.send(UserCommand::Cancel).await;
@@ -147,16 +182,51 @@ async fn handle_key_event(
                     } else {
                         switch_model(model_id, app, active_provider, cmd_tx).await?;
                     }
+                } else if trimmed == "/help" {
+                    app.input.clear();
+                    app.auto_scroll = true;
+                    app.push_system_message(HELP_TEXT);
+                } else if trimmed == "/clear" {
+                    app.input.clear();
+                    cmd_tx.send(UserCommand::ClearHistory).await?;
+                    app.clear_conversation();
+                } else if trimmed == "/cost" {
+                    app.input.clear();
+                    app.auto_scroll = true;
+                    app.push_system_message(app.format_cost_summary());
+                } else if trimmed == "/compact" {
+                    app.input.clear();
+                    app.auto_scroll = true;
+                    app.push_system_message("Context compaction will be enabled in the next phase.");
+                } else if trimmed.starts_with('/') {
+                    let cmd = trimmed.split_whitespace().next().unwrap_or(&trimmed);
+                    app.input.clear();
+                    app.auto_scroll = true;
+                    app.push_system_message(format!(
+                        "Unknown command '{cmd}'. Type /help for available commands."
+                    ));
                 } else if let Some(prompt) = app.take_input() {
-                    cmd_tx.send(UserCommand::SubmitPrompt(prompt)).await?;
+                    let expanded = mentions::expand_file_mentions(&prompt, sandbox);
+                    if !expanded.attached_files.is_empty() {
+                        app.push_system_message(format!(
+                            "Attached: {}",
+                            expanded.attached_files.join(", ")
+                        ));
+                    }
+                    for warning in expanded.warnings {
+                        app.push_system_message(format!("Warning: {warning}"));
+                    }
+                    cmd_tx
+                        .send(UserCommand::SubmitPrompt(expanded.prompt_for_llm))
+                        .await?;
                 }
             }
         }
         (KeyCode::Backspace, _) => {
             app.input.pop();
         }
-        (KeyCode::Up, _) => app.scroll_up(),
-        (KeyCode::Down, _) => app.scroll_down(),
+        (KeyCode::Up, _) => app.history_prev(),
+        (KeyCode::Down, _) => app.history_next(),
         (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
             app.input.push(c);
         }

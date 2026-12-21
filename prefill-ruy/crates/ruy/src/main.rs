@@ -17,9 +17,9 @@ async fn main() -> Result<()> {
         };
 
         let sandbox = Arc::new(LocalSandbox::new(std::env::current_dir()?)?);
-        let tools = Arc::new(LocalToolExecutor::new(sandbox));
+        let tools = Arc::new(LocalToolExecutor::new(sandbox.clone()));
 
-        ruy::tui::run(provider, tools, AgentBudget::default()).await?;
+        ruy::tui::run(provider, tools, sandbox, AgentBudget::default()).await?;
     }
 
     #[cfg(not(feature = "tui"))]

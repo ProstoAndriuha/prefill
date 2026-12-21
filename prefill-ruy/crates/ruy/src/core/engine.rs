@@ -5,7 +5,7 @@ use futures::StreamExt;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::ai::{LlmProvider, Message, StreamEvent, TokenUsage, ToolCallAssembler};
+use crate::ai::{ChatRole, LlmProvider, Message, StreamEvent, TokenUsage, ToolCallAssembler};
 use crate::core::budget::{AgentBudget, BudgetTracker, LoopDetector};
 use crate::core::events::{AgentEvent, AgentState, UserCommand};
 use crate::core::permissions::{classify_tool_call, PermissionDecision, PermissionPolicy};
@@ -85,6 +85,20 @@ async fn run_loop(
                 if should_quit {
                     break;
                 }
+            }
+            UserCommand::ClearHistory => {
+                let system_msg = history
+                    .first()
+                    .filter(|m| m.role == ChatRole::System)
+                    .cloned();
+                history.clear();
+                if let Some(sys) = system_msg {
+                    history.push(sys);
+                }
+                if let Ok(mut guard) = async_cost_usd.lock() {
+                    *guard = 0.0;
+                }
+                let _ = event_tx.send(AgentEvent::HistoryCleared).await;
             }
             UserCommand::SetProvider(new_provider) => {
                 let model = new_provider.model().to_string();
@@ -197,7 +211,9 @@ async fn run_turn(
                             history.truncate(turn_start_len);
                             return true;
                         }
-                        Some(UserCommand::SubmitPrompt(_)) | Some(UserCommand::SetProvider(_)) => {
+                        Some(UserCommand::SubmitPrompt(_))
+                        | Some(UserCommand::ClearHistory)
+                        | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
                                 .await;
@@ -247,7 +263,9 @@ async fn run_turn(
                             drop(stream);
                             return true;
                         }
-                        Some(UserCommand::SubmitPrompt(_)) | Some(UserCommand::SetProvider(_)) => {
+                        Some(UserCommand::SubmitPrompt(_))
+                        | Some(UserCommand::ClearHistory)
+                        | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
                                 .await;
@@ -438,7 +456,9 @@ async fn run_turn(
                         Some(UserCommand::Quit) | None => {
                             return true;
                         }
-                        Some(UserCommand::SubmitPrompt(_)) | Some(UserCommand::SetProvider(_)) => {
+                        Some(UserCommand::SubmitPrompt(_))
+                        | Some(UserCommand::ClearHistory)
+                        | Some(UserCommand::SetProvider(_)) => {
                             let _ = event_tx
                                 .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
                                 .await;
@@ -502,7 +522,9 @@ async fn run_turn(
                                 Some(UserCommand::Quit) | None => {
                                     return true;
                                 }
-                                Some(UserCommand::SubmitPrompt(_)) | Some(UserCommand::SetProvider(_)) => {
+                                Some(UserCommand::SubmitPrompt(_))
+                                | Some(UserCommand::ClearHistory)
+                                | Some(UserCommand::SetProvider(_)) => {
                                     let _ = event_tx
                                         .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
                                         .await;
@@ -1115,6 +1137,58 @@ mod tests {
         assert!(saw_cancelled_state);
         assert!(saw_cancelled_event);
         assert!(tools.calls.lock().unwrap().is_empty());
+
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn clear_history_preserves_system_prompt_and_emits_event() {
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/clear",
+            vec![
+                vec![StreamEvent::TextDelta("first reply".into()), StreamEvent::Done],
+                vec![StreamEvent::TextDelta("fresh reply".into()), StreamEvent::Done],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let tools = Arc::new(EchoToolExecutor::new());
+        let mut handle = spawn_agent(provider, tools, AgentBudget::default());
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("remember this".into()))
+            .await
+            .unwrap();
+        while let Some(ev) = handle.event_rx.recv().await {
+            if ev == AgentEvent::TurnFinished {
+                break;
+            }
+        }
+
+        handle.cmd_tx.send(UserCommand::ClearHistory).await.unwrap();
+        assert_eq!(handle.event_rx.recv().await, Some(AgentEvent::HistoryCleared));
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("after clear".into()))
+            .await
+            .unwrap();
+        while let Some(ev) = handle.event_rx.recv().await {
+            if ev == AgentEvent::TurnFinished {
+                break;
+            }
+        }
+
+        {
+            let calls = recorded.lock().unwrap();
+            assert_eq!(calls.len(), 2);
+            let after_clear = &calls[1];
+            assert_eq!(after_clear.len(), 2);
+            assert_eq!(after_clear[0].role, ChatRole::System);
+            assert_eq!(after_clear[1].role, ChatRole::User);
+            assert_eq!(after_clear[1].content.as_deref(), Some("after clear"));
+        }
 
         let _ = handle.cmd_tx.send(UserCommand::Quit).await;
         handle.task.await.unwrap();
