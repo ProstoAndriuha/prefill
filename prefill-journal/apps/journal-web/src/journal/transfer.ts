@@ -8,12 +8,23 @@ import type { FileRec, Page, Stroke } from "./types";
 /** A name that is safe as a folder or file name on every system. */
 export function safeName(name: string, fallback = "Untitled"): string {
   const s = name
+    .replace(/[\uD800-\uDFFF]/gu, "\uFFFD")
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/^\.+/, "")
-    .slice(0, 80);
-  return s || fallback;
+    .replace(/^\.+/, "");
+  return Array.from(s).slice(0, 80).join("") || fallback;
+}
+
+export function linkPath(path: string): string {
+  return path
+    .split("/")
+    .map((part) => encodeURIComponent(part).replace(/[()]/g, (c) => (c === "(" ? "%28" : "%29")))
+    .join("/");
+}
+
+function linkLabel(text: string): string {
+  return text.replace(/[[\]]/g, "").replace(/\\/g, "\\\\").replace(/[\r\n]+/g, " ");
 }
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -47,9 +58,10 @@ export function pageMarkdown(pages: Page[], files: Map<string, FileRec>): string
       const rec = files.get(p.file);
       if (!rec) continue;
       n++;
-      const path = printFileName(day, n, rec);
-      const label = (p.caption ?? "").replace(/[[\]]/g, "");
-      parts.push(rec.mime.startsWith("image/") ? `![${label}](${encodeURI(path)})` : `[${label || rec.name.replace(/[[\]]/g, "")}](${encodeURI(path)})`);
+      const href = linkPath(printFileName(day, n, rec));
+      const image = rec.mime.startsWith("image/");
+      const label = linkLabel(p.caption ?? "") || (image ? "" : linkLabel(rec.name));
+      parts.push(`${image ? "!" : ""}[${label}](${href})`);
     }
     if (page.doodle?.length) parts.push(`![Doodle](files/${day}-doodle${i ? `-${i + 1}` : ""}.svg)`);
   });
