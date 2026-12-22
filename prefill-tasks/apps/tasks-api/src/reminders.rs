@@ -40,6 +40,36 @@ pub struct Push {
     http: reqwest::Client,
 }
 
+/// Outcome of delivering a single Web Push request to a push service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PushOutcome {
+    /// Push service accepted the message (2xx).
+    Accepted,
+    /// Subscription is permanently gone (404/410) and should be removed.
+    Expired,
+    /// Push service rejected the request (e.g. 403, 429, 503); keep subscription.
+    Rejected(u16),
+}
+
+pub(super) fn classify_push_status(status: StatusCode) -> PushOutcome {
+    if status.is_success() {
+        PushOutcome::Accepted
+    } else if matches!(status.as_u16(), 404 | 410) {
+        PushOutcome::Expired
+    } else {
+        PushOutcome::Rejected(status.as_u16())
+    }
+}
+
+/// Summary of a push delivery run across a user's enabled devices (never includes endpoint URLs).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Sent {
+    pub sent: usize,
+    pub attempted: usize,
+    pub failed: usize,
+    pub expired: usize,
+}
+
 impl Push {
     pub fn from_config(config: &prefill_service_config::Config) -> anyhow::Result<Option<Self>> {
         let Some(raw) = config.var("VAPID_PRIVATE_KEY").ok().filter(|v| !v.is_empty()) else {
@@ -69,8 +99,8 @@ impl Push {
         format!("vapid t={unsigned}.{}, k={}", URL_SAFE_NO_PAD.encode(sig.to_bytes()), self.public)
     }
 
-    /// Ok(true) when delivered, Ok(false) when the endpoint is gone for good (remove it).
-    async fn send(&self, endpoint: &str) -> Result<bool, reqwest::Error> {
+    /// Deliver an empty Web Push to `endpoint` and classify the provider response.
+    async fn send(&self, endpoint: &str) -> Result<PushOutcome, reqwest::Error> {
         let res = self
             .http
             .post(endpoint)
@@ -80,7 +110,7 @@ impl Push {
             .header("Content-Length", "0")
             .send()
             .await?;
-        Ok(!matches!(res.status().as_u16(), 404 | 410))
+        Ok(classify_push_status(res.status()))
     }
 }
 
@@ -252,11 +282,6 @@ pub async fn remove_device(State(state): State<AppState>, headers: HeaderMap, Pa
     Ok(Json(Done { ok: true }))
 }
 
-#[derive(Serialize)]
-pub struct Sent {
-    sent: usize,
-}
-
 /// "Send a test": a push to every device that isn't paused, right now.
 pub async fn test_push(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Sent>, ApiError> {
     let user = session_user(&state, &headers).await?;
@@ -264,11 +289,11 @@ pub async fn test_push(State(state): State<AppState>, headers: HeaderMap) -> Res
         return Err(ApiError::RATE_LIMITED);
     }
     let Some(push) = &state.push else { return Err(ApiError(StatusCode::NOT_FOUND, "push_off")) };
-    let sent = push_user(&state, push, user.id).await.map_err(|e| {
+    let report = push_user(&state, push, user.id).await.map_err(|e| {
         tracing::error!(error = %e, "test push failed");
         ApiError::SERVER
     })?;
-    Ok(Json(Sent { sent }))
+    Ok(Json(report))
 }
 
 #[derive(Deserialize)]
@@ -381,7 +406,7 @@ pub async fn send_due(state: &AppState) -> anyhow::Result<usize> {
     let send = state
         .push
         .as_ref()
-        .map(|push| move |user| push_user(state, push, user));
+        .map(|push| move |user| async move { push_user(state, push, user).await.map(|r| r.sent) });
     send_due_with(&state.db, send).await
 }
 
@@ -419,26 +444,73 @@ where
     Ok(people.len())
 }
 
-/// Push to each of a person's devices that isn't paused. Returns how many took it.
-async fn push_user(state: &AppState, push: &Push, user: Uuid) -> anyhow::Result<usize> {
+/// Deliver pushes across `endpoints`, updating timestamps only on accepted deliveries and
+/// deleting only permanently expired endpoints (404/410). Transient/provider rejections leave the
+/// subscription intact without updating `last_sent_at`.
+async fn deliver_to_endpoints<S, SFut, M, MFut, D, DFut>(
+    endpoints: Vec<String>,
+    mut send_one: S,
+    mut mark_sent: M,
+    mut delete_expired: D,
+) -> anyhow::Result<Sent>
+where
+    S: FnMut(String) -> SFut,
+    SFut: std::future::Future<Output = Result<PushOutcome, reqwest::Error>>,
+    M: FnMut(String) -> MFut,
+    MFut: std::future::Future<Output = anyhow::Result<()>>,
+    D: FnMut(String) -> DFut,
+    DFut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let mut report = Sent::default();
+    for endpoint in endpoints {
+        report.attempted += 1;
+        match send_one(endpoint.clone()).await {
+            Ok(PushOutcome::Accepted) => {
+                report.sent += 1;
+                mark_sent(endpoint).await?;
+            }
+            Ok(PushOutcome::Expired) => {
+                report.expired += 1;
+                delete_expired(endpoint).await?;
+            }
+            Ok(PushOutcome::Rejected(code)) => {
+                report.failed += 1;
+                tracing::warn!(status = code, "push rejected by provider");
+            }
+            Err(e) => {
+                report.failed += 1;
+                tracing::warn!(error = %e, "push failed");
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Push to each of a person's devices that isn't paused. Returns delivery counts without URLs.
+async fn push_user(state: &AppState, push: &Push, user: Uuid) -> anyhow::Result<Sent> {
     let endpoints: Vec<String> = sqlx::query_scalar("SELECT endpoint FROM push_subscriptions WHERE user_id = $1 AND NOT paused")
         .bind(user)
         .fetch_all(&state.db)
         .await?;
-    let mut sent = 0;
-    for endpoint in endpoints {
-        match push.send(&endpoint).await {
-            Ok(true) => {
-                sent += 1;
-                sqlx::query("UPDATE push_subscriptions SET last_sent_at = now() WHERE endpoint = $1").bind(&endpoint).execute(&state.db).await?;
-            }
-            Ok(false) => {
-                sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = $1").bind(&endpoint).execute(&state.db).await?;
-            }
-            Err(e) => tracing::warn!(error = %e, "push failed"),
-        }
-    }
-    Ok(sent)
+    deliver_to_endpoints(
+        endpoints,
+        |endpoint| async move { push.send(&endpoint).await },
+        |endpoint| async move {
+            sqlx::query("UPDATE push_subscriptions SET last_sent_at = now() WHERE endpoint = $1")
+                .bind(&endpoint)
+                .execute(&state.db)
+                .await?;
+            Ok(())
+        },
+        |endpoint| async move {
+            sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = $1")
+                .bind(&endpoint)
+                .execute(&state.db)
+                .await?;
+            Ok(())
+        },
+    )
+    .await
 }
 
 pub fn spawn_sender(state: AppState) {
@@ -544,5 +616,139 @@ mod tests {
         let sig = Signature::from_slice(&URL_SAFE_NO_PAD.decode(parts[2]).unwrap()).unwrap();
         let vk = VerifyingKey::from(&key);
         vk.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).unwrap();
+    }
+
+    async fn spawn_mock_push_provider(routes: Vec<(&'static str, StatusCode)>) -> (String, tokio::task::JoinHandle<()>) {
+        let mut app = axum::Router::new();
+        for (path, status) in routes {
+            app = app.route(path, axum::routing::post(move || async move { status }));
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    fn test_push_client() -> Push {
+        let key = SigningKey::from_slice(&[9u8; 32]).unwrap();
+        Push::new(key, "mailto:test@prefill.here".into(), reqwest::Client::new())
+    }
+
+    #[tokio::test]
+    async fn push_send_and_delivery_handle_provider_statuses() {
+        let (base, server) = spawn_mock_push_provider(vec![
+            ("/s201", StatusCode::CREATED),
+            ("/s403", StatusCode::FORBIDDEN),
+            ("/s404", StatusCode::NOT_FOUND),
+            ("/s410", StatusCode::GONE),
+            ("/s429", StatusCode::TOO_MANY_REQUESTS),
+            ("/s503", StatusCode::SERVICE_UNAVAILABLE),
+        ])
+        .await;
+        let push = test_push_client();
+
+        let cases = [
+            ("/s201", Sent { sent: 1, attempted: 1, failed: 0, expired: 0 }, true, false),
+            ("/s403", Sent { sent: 0, attempted: 1, failed: 1, expired: 0 }, false, false),
+            ("/s404", Sent { sent: 0, attempted: 1, failed: 0, expired: 1 }, false, true),
+            ("/s410", Sent { sent: 0, attempted: 1, failed: 0, expired: 1 }, false, true),
+            ("/s429", Sent { sent: 0, attempted: 1, failed: 1, expired: 0 }, false, false),
+            ("/s503", Sent { sent: 0, attempted: 1, failed: 1, expired: 0 }, false, false),
+        ];
+
+        for (path, expected, expect_timestamp, expect_deleted) in cases {
+            let endpoint = format!("{base}{path}");
+            let updated = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let deleted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let u = updated.clone();
+            let d = deleted.clone();
+
+            let report = deliver_to_endpoints(
+                vec![endpoint.clone()],
+                |ep| {
+                    let push_ref = &push;
+                    async move { push_ref.send(&ep).await }
+                },
+                move |ep| {
+                    let u = u.clone();
+                    async move {
+                        u.lock().unwrap().push(ep);
+                        Ok(())
+                    }
+                },
+                move |ep| {
+                    let d = d.clone();
+                    async move {
+                        d.lock().unwrap().push(ep);
+                        Ok(())
+                    }
+                },
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(report, expected, "unexpected report for {path}");
+            assert_eq!(updated.lock().unwrap().len() == 1, expect_timestamp, "timestamp mismatch for {path}");
+            assert_eq!(deleted.lock().unwrap().len() == 1, expect_deleted, "deletion mismatch for {path}");
+        }
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn push_delivery_mixed_devices_updates_only_accepted_and_deletes_only_expired() {
+        let (base, server) = spawn_mock_push_provider(vec![
+            ("/ok1", StatusCode::CREATED),
+            ("/rate", StatusCode::TOO_MANY_REQUESTS),
+            ("/gone", StatusCode::GONE),
+            ("/down", StatusCode::SERVICE_UNAVAILABLE),
+            ("/ok2", StatusCode::CREATED),
+        ])
+        .await;
+        let push = test_push_client();
+
+        let endpoints: Vec<String> = ["/ok1", "/rate", "/gone", "/down", "/ok2"]
+            .into_iter()
+            .map(|p| format!("{base}{p}"))
+            .collect();
+        let updated = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let deleted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let u = updated.clone();
+        let d = deleted.clone();
+
+        let report = deliver_to_endpoints(
+            endpoints.clone(),
+            |ep| {
+                let push_ref = &push;
+                async move { push_ref.send(&ep).await }
+            },
+            move |ep| {
+                let u = u.clone();
+                async move {
+                    u.lock().unwrap().push(ep);
+                    Ok(())
+                }
+            },
+            move |ep| {
+                let d = d.clone();
+                async move {
+                    d.lock().unwrap().push(ep);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(report, Sent { sent: 2, attempted: 5, failed: 2, expired: 1 });
+        assert_eq!(*updated.lock().unwrap(), vec![endpoints[0].clone(), endpoints[4].clone()]);
+        assert_eq!(*deleted.lock().unwrap(), vec![endpoints[2].clone()]);
+
+        let json = serde_json::to_string(&report).unwrap();
+        assert!(!json.contains(&base), "report must never expose endpoint URLs");
+
+        server.abort();
     }
 }
