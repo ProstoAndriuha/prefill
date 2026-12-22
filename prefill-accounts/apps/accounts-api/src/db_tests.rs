@@ -542,3 +542,45 @@ async fn changed_final_warning_scope_delays_cleanup() {
     lapse::sweep(&state, start + Duration::days(68)).await.unwrap();
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn migrated_notes_subscription_requires_an_exact_link() {
+    let db = db_or_skip!();
+    let b = billing::Billing::for_tests();
+    let owner = user(&db, true).await;
+    let other = user(&db, true).await;
+    let mut legacy = sub("old_sub", other, "active", billing::NOTES_PLUS_YEARLY);
+    billing::apply_subscription(&db, &b, "unlinked", "subscription.created", &legacy, 100).await.unwrap();
+    assert_eq!(plan(&db, other).await.0, "free");
+
+    sqlx::query("UPDATE users SET billing_customer_id='cus_1', billing_subscription_id='old_sub', plan_id='prefill', plan_interval='year' WHERE id=$1")
+        .bind(owner).execute(&db).await.unwrap();
+    legacy["current_period_end"] = json!("2028-12-11T02:09:00Z");
+    billing::apply_subscription(&db, &b, "renew", "subscription.cycled", &legacy, 200).await.unwrap();
+    let renewed: bool = sqlx::query_scalar("SELECT plan_renews_at = '2028-12-11T02:09:00Z' AND plan_interval='year' FROM users WHERE id=$1")
+        .bind(owner).fetch_one(&db).await.unwrap();
+    assert!(renewed);
+    assert_eq!(plan(&db, other).await.0, "free");
+    let conflict = sub("wrong_sub", other, "active", "prod_month");
+    billing::apply_subscription(&db, &b, "conflict", "subscription.active", &conflict, 300).await.unwrap();
+    assert_eq!(plan(&db, owner).await.2.as_deref(), Some("old_sub"));
+    assert_eq!(plan(&db, other).await.0, "free");
+    let revoked = sub("old_sub", Uuid::new_v4(), "canceled", billing::NOTES_PLUS_YEARLY);
+    billing::apply_subscription(&db, &b, "end", "subscription.revoked", &revoked, 400).await.unwrap();
+    assert_eq!(plan(&db, owner).await.0, "free");
+    billing::apply_subscription(&db, &b, "late", "subscription.cycled", &legacy, 200).await.unwrap();
+    assert_eq!(plan(&db, owner).await.0, "free");
+}
+
+#[tokio::test]
+async fn first_activation_for_both_current_products() {
+    let db = db_or_skip!();
+    let b = billing::Billing::for_tests();
+    for interval in ["month", "year"] {
+        let u = user(&db, true).await;
+        let mut event = sub(interval, u, "active", &format!("prod_{interval}"));
+        event["customer"]["id"] = json!(format!("customer_{interval}"));
+        billing::apply_subscription(&db, &b, interval, "subscription.active", &event, 1000).await.unwrap();
+        assert_eq!(plan(&db, u).await, ("prefill".into(), Some(interval.into()), Some(interval.into())));
+    }
+}

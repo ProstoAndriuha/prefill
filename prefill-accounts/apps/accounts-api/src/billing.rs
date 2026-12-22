@@ -38,6 +38,10 @@ pub const PAID_PLAN: &str = "prefill";
 /// Refuse webhook deliveries whose timestamp is further than this from now, to blunt replays.
 const TOLERANCE_SECS: i64 = 300;
 
+/// Retired Notes Plus yearly SKU. Only renew an explicitly linked subscription.
+/// Never offer this product at checkout or infer ownership from an email.
+pub(crate) const NOTES_PLUS_YEARLY: &str = "0471f80e-470e-49d2-8bde-242736ffb5da";
+
 pub struct Billing {
     token: String,
     webhook_secret: String,
@@ -282,11 +286,12 @@ pub async fn portal(State(state): State<AppState>, headers: HeaderMap) -> Result
         .fetch_one(&state.db)
         .await
         .map_err(auth::db_error)?;
-    if customer.is_none() {
+    let Some(customer) = customer else {
         return Err(ApiError(StatusCode::CONFLICT, "no_subscription"));
-    }
+    };
+    // Migrated customers may still carry an obsolete external id at Polar.
     let session = billing
-        .post("/customer-sessions/", &json!({ "external_customer_id": user.id.to_string(), "return_url": format!("{}/", crate::internal::app_url(&state, &headers)) }))
+        .post("/customer-sessions/", &json!({ "customer_id": customer, "return_url": format!("{}/", crate::internal::app_url(&state, &headers)) }))
         .await?;
     let url = session["customer_portal_url"].as_str().ok_or(ApiError(StatusCode::BAD_GATEWAY, "billing_error"))?;
     Ok(Json(Url { url: url.to_owned() }))
@@ -473,17 +478,28 @@ pub(crate) async fn apply_subscription(db: &sqlx::PgPool, billing: &Billing, del
     }
     let customer = sub["customer"]["id"].as_str().or_else(|| sub["customer_id"].as_str()).unwrap_or("");
     let sub_id = sub["id"].as_str().unwrap_or("");
-    // Who it belongs to: the id we put in the checkout's metadata, then the external customer id,
-    // then a customer we have seen before.
-    let from_text = |v: &Value| v.as_str().and_then(|s| s.parse::<Uuid>().ok());
-    let mut user = from_text(&sub["metadata"]["app_user_id"]).or_else(|| from_text(&sub["customer"]["external_id"]));
-    if user.is_none() && !customer.is_empty() {
-        user = sqlx::query_scalar("SELECT id FROM users WHERE billing_customer_id = $1")
+    // A reconciled customer/subscription pair is authoritative even when Polar
+    // keeps the original account UUID in both immutable checkout fields.
+    let linked: Option<(Uuid, Option<String>)> = if customer.is_empty() {
+        None
+    } else {
+        sqlx::query_as("SELECT id, billing_subscription_id FROM users WHERE billing_customer_id = $1 FOR UPDATE")
             .bind(customer)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(auth::db_error)?;
-    }
+            .map_err(auth::db_error)?
+    };
+    let exact = !sub_id.is_empty() && linked.as_ref().and_then(|(_, id)| id.as_deref()) == Some(sub_id);
+    let from_text = |v: &Value| v.as_str().and_then(|s| s.parse::<Uuid>().ok());
+    let checkout_user = from_text(&sub["metadata"]["app_user_id"]).or_else(|| from_text(&sub["customer"]["external_id"]));
+    let user = match linked {
+        Some((owner, _)) if exact || checkout_user.is_none() || checkout_user == Some(owner) => Some(owner),
+        Some(_) => {
+            tracing::warn!(customer, sub_id, "subscription conflicts with existing customer link");
+            None
+        }
+        None => checkout_user,
+    };
     let Some(user) = user else {
         tracing::warn!(customer, "subscription event for an unknown user");
         tx.commit().await.map_err(auth::db_error)?;
@@ -502,7 +518,8 @@ pub(crate) async fn apply_subscription(db: &sqlx::PgPool, billing: &Billing, del
     };
     let status = sub["status"].as_str().unwrap_or("");
     let product = sub["product_id"].as_str().or_else(|| sub["product"]["id"].as_str()).unwrap_or("");
-    let interval = billing.interval_for_product(product);
+    let interval = billing.interval_for_product(product)
+        .or_else(|| (exact && product == NOTES_PLUS_YEARLY).then_some("year"));
     if interval.is_none() && !product.is_empty() {
         tracing::error!(product, "subscription for a product we don't know");
     }
