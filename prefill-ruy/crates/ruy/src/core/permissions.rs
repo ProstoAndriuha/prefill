@@ -67,7 +67,7 @@ impl PermissionPolicy {
 pub fn classify_tool_call(call: &ToolCall) -> RiskLevel {
     match call.name.as_str() {
         "read_file" | "list_dir" | "search" => RiskLevel::ReadOnly,
-        "edit_file" => RiskLevel::Write,
+        "edit_file" | "write_file" => RiskLevel::Write,
         "bash" => {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(&call.arguments)
                 && let Some(command) = value.get("command").and_then(|v| v.as_str())
@@ -150,6 +150,7 @@ mod tests {
         assert_eq!(classify_tool_call(&call("list_dir", r#"{}"#)), RiskLevel::ReadOnly);
         assert_eq!(classify_tool_call(&call("search", r#"{"pattern":"x"}"#)), RiskLevel::ReadOnly);
         assert_eq!(classify_tool_call(&call("edit_file", r#"{"path":"a"}"#)), RiskLevel::Write);
+        assert_eq!(classify_tool_call(&call("write_file", r#"{"path":"a","content":"x"}"#)), RiskLevel::Write);
         assert_eq!(classify_tool_call(&call("bash", r#"{"command":"cargo test"}"#)), RiskLevel::Execute);
         assert_eq!(classify_tool_call(&call("custom_tool", r#"{}"#)), RiskLevel::Execute);
     }

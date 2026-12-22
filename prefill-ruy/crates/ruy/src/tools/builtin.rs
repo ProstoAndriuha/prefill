@@ -14,13 +14,13 @@ use crate::core::{ToolExecutor, ToolOutput};
 use crate::tools::diff::unified_diff;
 use crate::tools::sandbox::Sandbox;
 
-const READ_MAX_LINES: usize = 400;
-const READ_MAX_BYTES: usize = 32 * 1024;
-const BASH_DEFAULT_TIMEOUT_SECS: u64 = 30;
+const READ_MAX_LINES: usize = 2000;
+const READ_MAX_BYTES: usize = 50 * 1024;
+const BASH_DEFAULT_TIMEOUT_SECS: u64 = 60;
 const BASH_MIN_TIMEOUT_SECS: u64 = 1;
 const BASH_MAX_TIMEOUT_SECS: u64 = 120;
-const BASH_MAX_OUTPUT_BYTES: usize = 16 * 1024;
-const SEARCH_DEFAULT_MAX_RESULTS: usize = 50;
+const BASH_MAX_OUTPUT_BYTES: usize = 50 * 1024;
+const SEARCH_DEFAULT_MAX_RESULTS: usize = 100;
 const SEARCH_MAX_RESULTS_CAP: usize = 200;
 const LIST_DIR_DEFAULT_DEPTH: usize = 2;
 const LIST_DIR_MAX_DEPTH: usize = 5;
@@ -93,18 +93,19 @@ impl LocalToolExecutor {
                 break;
             }
             let line_no = start_line + offset;
-            let formatted = format!("{line_no} | {line}\n");
-            if !out.is_empty() && out.len() + formatted.len() > READ_MAX_BYTES {
+            let line_bytes = line.len() + 1;
+            if !out.is_empty() && out.len() + line_bytes > READ_MAX_BYTES {
                 truncated = true;
                 break;
             }
-            out.push_str(&formatted);
+            out.push_str(line);
+            out.push('\n');
             last_line_shown = line_no;
         }
 
         if truncated || last_line_shown < total_lines {
             out.push_str(&format!(
-                "... (showing lines {start_line}-{last_line_shown} of {total_lines} total; pass start_line={} to continue)",
+                "[showing lines {start_line}-{last_line_shown} of {total_lines}; pass start_line={} to read more]",
                 last_line_shown + 1
             ));
         } else if out.ends_with('\n') {
@@ -114,14 +115,49 @@ impl LocalToolExecutor {
         ok_output(out)
     }
 
-    async fn edit_file(&self, arguments: &str) -> ToolOutput {
+    async fn write_file(&self, arguments: &str) -> ToolOutput {
         #[derive(Deserialize)]
         struct Args {
             path: String,
+            content: String,
+        }
+
+        let args: Args = match serde_json::from_str(arguments) {
+            Ok(a) => a,
+            Err(err) => return err_output(format!("Invalid arguments for write_file: {err}")),
+        };
+
+        let resolved = match self.sandbox.resolve_path(&args.path) {
+            Ok(p) => p,
+            Err(err) => return err_output(format!("{err}")),
+        };
+
+        if let Err(err) = self.sandbox.write_string(&resolved, &args.content).await {
+            return err_output(format!("{err}"));
+        }
+
+        let lines = args.content.lines().count();
+        let bytes = args.content.len();
+        ok_output(format!("Wrote {} ({lines} lines, {bytes} bytes)", args.path))
+    }
+
+    async fn edit_file(&self, arguments: &str) -> ToolOutput {
+        #[derive(Deserialize)]
+        struct EditHunk {
             old_text: String,
             new_text: String,
             #[serde(default)]
             replace_all: bool,
+        }
+
+        #[derive(Deserialize)]
+        struct Args {
+            path: String,
+            old_text: Option<String>,
+            new_text: Option<String>,
+            #[serde(default)]
+            replace_all: bool,
+            edits: Option<Vec<EditHunk>>,
         }
 
         let args: Args = match serde_json::from_str(arguments) {
@@ -134,16 +170,42 @@ impl LocalToolExecutor {
             Err(err) => return err_output(format!("{err}")),
         };
 
-        if args.old_text.is_empty() {
+        let (hunks, is_batch) = match (args.edits, args.old_text, args.new_text) {
+            (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+                return err_output("Provide either 'edits' or 'old_text'/'new_text', not both.");
+            }
+            (Some(edits), None, None) => {
+                if edits.is_empty() {
+                    return err_output("edits array cannot be empty.");
+                }
+                (edits, true)
+            }
+            (None, Some(old_text), Some(new_text)) => (
+                vec![EditHunk {
+                    old_text,
+                    new_text,
+                    replace_all: args.replace_all,
+                }],
+                false,
+            ),
+            (None, _, _) => {
+                return err_output(
+                    "Invalid arguments for edit_file: provide 'old_text' and 'new_text', or 'edits'.",
+                );
+            }
+        };
+
+        if !is_batch && hunks[0].old_text.is_empty() {
             if resolved.exists() {
                 return err_output(
                     "old_text cannot be empty when editing an existing file; provide the exact text to replace",
                 );
             }
-            if let Err(err) = self.sandbox.write_string(&resolved, &args.new_text).await {
+            let new_text = &hunks[0].new_text;
+            if let Err(err) = self.sandbox.write_string(&resolved, new_text).await {
                 return err_output(format!("{err}"));
             }
-            let diff = unified_diff(&args.path, "", &args.new_text);
+            let diff = unified_diff(&args.path, "", new_text);
             return ok_output(if diff.is_empty() {
                 format!("Created empty file '{}'.", args.path)
             } else {
@@ -156,31 +218,46 @@ impl LocalToolExecutor {
             Err(err) => return err_output(format!("{err}")),
         };
 
-        let matches = old_content.matches(&args.old_text).count();
-        if matches == 0 {
-            return err_output(format!(
-                "old_text not found in '{}'. Read the file first and copy the exact text.",
-                args.path
-            ));
-        }
-        if matches > 1 && !args.replace_all {
-            return err_output(format!(
-                "old_text matched {matches} times in '{}'. Provide more surrounding context or set replace_all: true.",
-                args.path
-            ));
+        let mut working = old_content.clone();
+        for (idx, hunk) in hunks.iter().enumerate() {
+            let prefix = if is_batch {
+                format!("edit #{}: ", idx + 1)
+            } else {
+                String::new()
+            };
+            if hunk.old_text.is_empty() {
+                return err_output(format!(
+                    "{prefix}old_text cannot be empty when editing an existing file; provide the exact text to replace"
+                ));
+            }
+            let matches = working.matches(&hunk.old_text).count();
+            if matches == 0 {
+                let line_count = working.lines().count();
+                let hint = not_found_hint(&working, &hunk.old_text);
+                return err_output(format!(
+                    "{prefix}old_text not found in '{}' ({line_count} lines).{hint} Read the file first and copy the exact text.",
+                    args.path
+                ));
+            }
+            if matches > 1 && !hunk.replace_all {
+                return err_output(format!(
+                    "{prefix}old_text matched {matches} times in '{}'. Provide more surrounding context or set replace_all: true.",
+                    args.path
+                ));
+            }
+
+            working = if hunk.replace_all {
+                working.replace(&hunk.old_text, &hunk.new_text)
+            } else {
+                working.replacen(&hunk.old_text, &hunk.new_text, 1)
+            };
         }
 
-        let new_content = if args.replace_all {
-            old_content.replace(&args.old_text, &args.new_text)
-        } else {
-            old_content.replacen(&args.old_text, &args.new_text, 1)
-        };
-
-        if let Err(err) = self.sandbox.write_string(&resolved, &new_content).await {
+        if let Err(err) = self.sandbox.write_string(&resolved, &working).await {
             return err_output(format!("{err}"));
         }
 
-        let diff = unified_diff(&args.path, &old_content, &new_content);
+        let diff = unified_diff(&args.path, &old_content, &working);
         ok_output(if diff.is_empty() {
             format!("No changes made to '{}'.", args.path)
         } else {
@@ -341,65 +418,90 @@ impl ToolExecutor for LocalToolExecutor {
         vec![
             ToolDefinition {
                 name: "read_file".into(),
-                description: "Read a file inside the workspace with 1-indexed line numbers.".into(),
+                description: "Read raw file contents (optional 1-indexed line range).".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "Path relative to workspace root (or absolute inside root)." },
-                        "start_line": { "type": "integer", "description": "1-indexed start line (default 1)." },
+                        "path": { "type": "string", "description": "Workspace-relative or in-root path." },
+                        "start_line": { "type": "integer", "description": "1-indexed start line." },
                         "end_line": { "type": "integer", "description": "1-indexed inclusive end line." }
                     },
                     "required": ["path"]
                 }),
             },
             ToolDefinition {
-                name: "edit_file".into(),
-                description: "Edit an existing file by exact text replacement, or create a new file when old_text is empty. Returns a unified diff.".into(),
+                name: "write_file".into(),
+                description: "Create or overwrite a file (creates parent dirs).".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "Path relative to workspace root." },
-                        "old_text": { "type": "string", "description": "Exact text to replace. Pass empty string only when creating a new file." },
-                        "new_text": { "type": "string", "description": "Replacement text (or full content for a new file)." },
-                        "replace_all": { "type": "boolean", "description": "Replace all occurrences instead of requiring a unique match." }
+                        "path": { "type": "string", "description": "Workspace-relative path." },
+                        "content": { "type": "string", "description": "Full file content." }
                     },
-                    "required": ["path", "old_text", "new_text"]
+                    "required": ["path", "content"]
+                }),
+            },
+            ToolDefinition {
+                name: "edit_file".into(),
+                description: "Apply exact text replacement(s) to a file; returns unified diff. Use old_text/new_text for one edit or edits[] for atomic multi-hunk edits.".into(),
+                parameters: json!({
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Workspace-relative path." },
+                        "old_text": { "type": "string", "description": "Exact text to replace (empty creates new file)." },
+                        "new_text": { "type": "string", "description": "Replacement text." },
+                        "replace_all": { "type": "boolean", "description": "Replace all occurrences." },
+                        "edits": {
+                            "type": "array",
+                            "description": "Ordered edits validated atomically before writing.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "old_text": { "type": "string" },
+                                    "new_text": { "type": "string" },
+                                    "replace_all": { "type": "boolean" }
+                                },
+                                "required": ["old_text", "new_text"]
+                            }
+                        }
+                    },
+                    "required": ["path"]
                 }),
             },
             ToolDefinition {
                 name: "bash".into(),
-                description: "Run a shell command inside the workspace root with timeout and output truncation.".into(),
+                description: "Run a shell command in workspace root.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "command": { "type": "string", "description": "Shell command executed via sh -c." },
-                        "timeout_secs": { "type": "integer", "description": "Timeout in seconds (default 30, clamped to 1..=120)." }
+                        "command": { "type": "string", "description": "Shell command (sh -c)." },
+                        "timeout_secs": { "type": "integer", "description": "Timeout 1..=120s (default 60)." }
                     },
                     "required": ["command"]
                 }),
             },
             ToolDefinition {
                 name: "search".into(),
-                description: "Search for a text or regex pattern inside workspace files (skips .git, target, node_modules).".into(),
+                description: "Search text/regex in workspace (skips .git, target, node_modules).".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "pattern": { "type": "string", "description": "Pattern to search for." },
-                        "path": { "type": "string", "description": "Directory or file path relative to workspace root (default '.')." },
-                        "glob": { "type": "string", "description": "Optional glob filter (e.g. '*.rs')." },
-                        "max_results": { "type": "integer", "description": "Maximum matching lines (default 50, max 200)." }
+                        "pattern": { "type": "string" },
+                        "path": { "type": "string", "description": "Default '.'." },
+                        "glob": { "type": "string", "description": "e.g. '*.rs'." },
+                        "max_results": { "type": "integer", "description": "Default 100, max 200." }
                     },
                     "required": ["pattern"]
                 }),
             },
             ToolDefinition {
                 name: "list_dir".into(),
-                description: "List directory entries sorted alphabetically, skipping .git, target, and node_modules.".into(),
+                description: "List directory entries (skips .git, target, node_modules).".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "Directory path relative to workspace root (default '.')." },
-                        "max_depth": { "type": "integer", "description": "Traversal depth (default 2, clamped to 1..=5)." }
+                        "path": { "type": "string", "description": "Default '.'." },
+                        "max_depth": { "type": "integer", "description": "Depth 1..=5 (default 2)." }
                     }
                 }),
             },
@@ -409,6 +511,7 @@ impl ToolExecutor for LocalToolExecutor {
     async fn execute(&self, call: &ToolCall) -> ToolOutput {
         match call.name.as_str() {
             "read_file" => self.read_file(&call.arguments).await,
+            "write_file" => self.write_file(&call.arguments).await,
             "edit_file" => self.edit_file(&call.arguments).await,
             "bash" => self.bash(&call.arguments).await,
             "search" => self.search(&call.arguments).await,
@@ -428,6 +531,32 @@ impl ToolExecutor for LocalToolExecutor {
             self.execute(call).await
         }
     }
+}
+
+fn not_found_hint(content: &str, needle: &str) -> String {
+    let needle_lines: Vec<&str> = needle.lines().map(str::trim).collect();
+    if needle_lines.is_empty() || needle_lines.iter().all(|l| l.is_empty()) {
+        return String::new();
+    }
+    let hay_lines: Vec<&str> = content.lines().map(str::trim).collect();
+    if needle_lines.len() <= hay_lines.len() {
+        for start in 0..=(hay_lines.len() - needle_lines.len()) {
+            if hay_lines[start..start + needle_lines.len()] == needle_lines[..] {
+                let first = start + 1;
+                let last = start + needle_lines.len();
+                return if first == last {
+                    format!(" Trimmed whitespace matched line {first}; check indentation.")
+                } else {
+                    format!(" Trimmed whitespace matched lines {first}-{last}; check indentation.")
+                };
+            }
+        }
+    }
+    let trimmed = needle.trim();
+    if !trimmed.is_empty() && content.contains(trimmed) {
+        return " Trimmed text matched; check leading/trailing whitespace or newlines.".into();
+    }
+    String::new()
 }
 
 fn ok_output(content: impl Into<String>) -> ToolOutput {
@@ -765,9 +894,10 @@ mod tests {
             .await;
 
         assert!(!res.is_error);
-        assert!(res.content.contains("2 | b\n3 | c\n4 | d\n"));
-        assert!(res.content.contains("showing lines 2-4 of 5 total"));
-        assert!(!res.content.contains("1 | a"));
+        assert!(res.content.contains("b\nc\nd\n"));
+        assert!(res.content.contains("showing lines 2-4 of 5"));
+        assert!(!res.content.contains(" | "));
+        assert!(!res.content.starts_with("a\n"));
     }
 
     #[tokio::test]
@@ -891,5 +1021,109 @@ mod tests {
         assert!(!res.content.contains(".git"));
         assert!(!res.content.contains("target"));
         assert!(!res.content.contains("node_modules"));
+    }
+
+    #[tokio::test]
+    async fn write_file_creates_and_overwrites_with_summary() {
+        let dir = TempDir::new("tool-write");
+        let exec = make_executor(&dir);
+
+        let created = exec
+            .execute(&call(
+                "write_file",
+                json!({
+                    "path": "nested/dir/hello.rs",
+                    "content": "fn a() {}\nfn b() {}\n"
+                }),
+            ))
+            .await;
+        assert!(!created.is_error, "unexpected error: {}", created.content);
+        assert_eq!(created.content, "Wrote nested/dir/hello.rs (2 lines, 20 bytes)");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("nested/dir/hello.rs")).unwrap(),
+            "fn a() {}\nfn b() {}\n"
+        );
+
+        let overwritten = exec
+            .execute(&call(
+                "write_file",
+                json!({
+                    "path": "nested/dir/hello.rs",
+                    "content": "fn c() {}\n"
+                }),
+            ))
+            .await;
+        assert!(!overwritten.is_error);
+        assert_eq!(
+            overwritten.content,
+            "Wrote nested/dir/hello.rs (1 lines, 10 bytes)"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("nested/dir/hello.rs")).unwrap(),
+            "fn c() {}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn edit_file_supports_batched_edits_and_atomic_rollback() {
+        let dir = TempDir::new("tool-edit-batch");
+        let file = dir.path().join("lib.rs");
+        let initial = "fn alpha() {\n    let a = 1;\n}\nfn beta() {\n    let b = 2;\n}\n";
+        std::fs::write(&file, initial).unwrap();
+        let exec = make_executor(&dir);
+
+        // Multi-hunk edit applies both replacements in order and returns a unified diff.
+        let batch_ok = exec
+            .execute(&call(
+                "edit_file",
+                json!({
+                    "path": "lib.rs",
+                    "edits": [
+                        { "old_text": "let a = 1;", "new_text": "let a = 10;" },
+                        { "old_text": "let b = 2;", "new_text": "let b = 20;" }
+                    ]
+                }),
+            ))
+            .await;
+        assert!(!batch_ok.is_error, "unexpected error: {}", batch_ok.content);
+        assert!(batch_ok.content.contains("-    let a = 1;"));
+        assert!(batch_ok.content.contains("+    let a = 10;"));
+        assert!(batch_ok.content.contains("-    let b = 2;"));
+        assert!(batch_ok.content.contains("+    let b = 20;"));
+
+        let after_ok = std::fs::read_to_string(&file).unwrap();
+        assert!(after_ok.contains("let a = 10;"));
+        assert!(after_ok.contains("let b = 20;"));
+
+        // Second hunk misses with wrong indentation -> atomic rollback + whitespace hint.
+        let rollback = exec
+            .execute(&call(
+                "edit_file",
+                json!({
+                    "path": "lib.rs",
+                    "edits": [
+                        { "old_text": "let a = 10;", "new_text": "let a = 99;" },
+                        { "old_text": "let b = 20;\n  }", "new_text": "let b = 99;\n}" }
+                    ]
+                }),
+            ))
+            .await;
+        assert!(rollback.is_error);
+        assert!(rollback.content.contains("edit #2:"), "got: {}", rollback.content);
+        assert!(rollback.content.contains("6 lines"), "got: {}", rollback.content);
+        assert!(
+            rollback.content.contains("Trimmed whitespace matched"),
+            "got: {}",
+            rollback.content
+        );
+        // File must remain untouched!
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), after_ok);
+    }
+
+    #[test]
+    fn truncation_caps_use_raised_defaults() {
+        assert_eq!(READ_MAX_LINES, 2000);
+        assert_eq!(READ_MAX_BYTES, 50 * 1024);
+        assert_eq!(BASH_MAX_OUTPUT_BYTES, 50 * 1024);
     }
 }

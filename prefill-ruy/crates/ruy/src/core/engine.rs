@@ -11,7 +11,9 @@ use crate::core::compaction::{
     compact_history, estimate_history_tokens, CompactionConfig, CompactionHook, CompactionSummary,
 };
 use crate::core::events::{AgentEvent, AgentState, UserCommand};
-use crate::core::permissions::{classify_tool_call, PermissionDecision, PermissionPolicy};
+use crate::core::permissions::{
+    classify_tool_call, PermissionDecision, PermissionPolicy, RiskLevel,
+};
 use crate::core::tool_executor::ToolExecutor;
 use crate::extensions::HookRegistry;
 use crate::session::{
@@ -23,8 +25,10 @@ use crate::telemetry::{TelemetryKind, TelemetrySink};
 const CHANNEL_CAPACITY: usize = 256;
 const CODING_AGENT_SYSTEM_PROMPT: &str = "\
 You are ruy, a concise, accurate coding agent operating inside a local workspace sandbox. \
-Use the available tools (read_file, edit_file, bash, search, list_dir) to inspect files before making changes, \
-perform minimal exact edits with edit_file, and verify changes with tests or checks via bash when appropriate.";
+Make only the minimal code changes required to solve the task; do not edit changelogs, release notes, docs, or unrelated tests unless explicitly asked. \
+Whenever you need to read or search multiple files or run independent checks, emit all independent tool calls together in a single turn. \
+Use `write_file` for new or full-file writes and `edit_file` (with `edits[]` for multiple hunks) for surgical edits. \
+Verify once concisely via `bash` after editing and stop as soon as tests pass.";
 
 /// Handle returned to any frontend (TUI, CLI, or eval harness)
 /// to drive the background agent loop.
@@ -720,6 +724,7 @@ async fn run_turn(
         };
 
         let mut assistant_reply = String::new();
+        let mut assistant_reasoning = String::new();
         let mut assembler = ToolCallAssembler::new();
         let mut ttft_ms: Option<u64> = None;
         let mut generation_id: Option<String> = None;
@@ -772,6 +777,7 @@ async fn run_turn(
                             if ttft_ms.is_none() && !chunk.is_empty() {
                                 ttft_ms = Some(started.elapsed().as_millis() as u64);
                             }
+                            assistant_reasoning.push_str(&chunk);
                             if event_tx
                                 .send(AgentEvent::ReasoningDelta(chunk))
                                 .await
@@ -843,6 +849,7 @@ async fn run_turn(
                 ttft_ms,
                 prompt_tokens: usage.map(|u| u.prompt_tokens),
                 completion_tokens: usage.map(|u| u.completion_tokens),
+                cached_tokens: usage.map(|u| u.cached_tokens),
             })
             .await;
 
@@ -870,7 +877,8 @@ async fn run_turn(
 
         if assembler.is_empty() {
             if !assistant_reply.is_empty() {
-                let msg = Message::assistant(assistant_reply);
+                let reasoning = (!assistant_reasoning.is_empty()).then_some(assistant_reasoning);
+                let msg = Message::assistant(assistant_reply).with_reasoning_content(reasoning);
                 session
                     .record_message(provider.model(), &msg, event_tx)
                     .await;
@@ -933,11 +941,175 @@ async fn run_turn(
         } else {
             Some(assistant_reply)
         };
-        let assistant_msg = Message::assistant_with_tool_calls(content, tool_calls.clone());
+        let reasoning = (!assistant_reasoning.is_empty()).then_some(assistant_reasoning);
+        let assistant_msg = Message::assistant_with_tool_calls(content, tool_calls.clone())
+            .with_reasoning_content(reasoning);
         session
             .record_message(provider.model(), &assistant_msg, event_tx)
             .await;
         history.push(assistant_msg);
+
+        let run_parallel = tool_calls.len() > 1
+            && tool_calls
+                .iter()
+                .all(|c| classify_tool_call(c) == RiskLevel::ReadOnly && !policy.needs_approval(c));
+
+        if run_parallel {
+            let mut calls = tool_calls;
+            for call in &calls {
+                if event_tx
+                    .send(AgentEvent::ToolCallStarted {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        arguments: call.arguments.clone(),
+                    })
+                    .await
+                    .is_err()
+                {
+                    return true;
+                }
+            }
+
+            if event_tx
+                .send(AgentEvent::StateChanged(AgentState::ExecutingTools))
+                .await
+                .is_err()
+            {
+                return true;
+            }
+
+            let mut results: Vec<Option<(crate::core::tool_executor::ToolOutput, u64, bool)>> =
+                vec![None; calls.len()];
+            let mut join_set = tokio::task::JoinSet::new();
+
+            for (idx, call) in calls.iter_mut().enumerate() {
+                if let Some(hook_registry) = hooks
+                    && let Err(reason) = hook_registry.run_before_tool(call).await
+                {
+                    results[idx] = Some((
+                        crate::core::tool_executor::ToolOutput {
+                            content: format!("Blocked by hook: {reason}"),
+                            is_error: true,
+                        },
+                        0,
+                        true,
+                    ));
+                    continue;
+                }
+
+                let tools = Arc::clone(tools);
+                let call_clone = call.clone();
+                join_set.spawn(async move {
+                    let started = Instant::now();
+                    let output = tools.execute_streaming(&call_clone, None).await;
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    (idx, output, duration_ms)
+                });
+            }
+
+            while !join_set.is_empty() {
+                tokio::select! {
+                    biased;
+
+                    maybe_cmd = cmd_rx.recv() => {
+                        match maybe_cmd {
+                            Some(UserCommand::Cancel) => {
+                                join_set.abort_all();
+                                history.truncate(turn_start_len);
+                                emit_context_usage(event_tx, history, compaction_config, provider)
+                                    .await;
+                                let _ = event_tx.send(AgentEvent::Cancelled).await;
+                                let _ = event_tx
+                                    .send(AgentEvent::StateChanged(AgentState::Cancelled))
+                                    .await;
+                                return false;
+                            }
+                            Some(UserCommand::Quit) | None => {
+                                join_set.abort_all();
+                                return true;
+                            }
+                            Some(UserCommand::SubmitPrompt(_))
+                            | Some(UserCommand::ClearHistory)
+                            | Some(UserCommand::Compact)
+                            | Some(UserCommand::ResumeSession { .. })
+                            | Some(UserCommand::Rewind { .. })
+                            | Some(UserCommand::Replay)
+                            | Some(UserCommand::SetProvider(_)) => {
+                                let _ = event_tx
+                                    .send(AgentEvent::Error("Agent is busy; cancel first.".into()))
+                                    .await;
+                            }
+                            Some(UserCommand::ApprovalResponse { .. }) => {}
+                        }
+                    }
+
+                    joined = join_set.join_next() => {
+                        if let Some(Ok((idx, output, duration_ms))) = joined {
+                            results[idx] = Some((output, duration_ms, false));
+                        } else if let Some(Err(join_err)) = joined {
+                            // Task panicked or was cancelled unexpectedly; record as tool error
+                            // without dropping the remaining batch results.
+                            if let Some(slot) = results.iter_mut().find(|r| r.is_none()) {
+                                *slot = Some((
+                                    crate::core::tool_executor::ToolOutput {
+                                        content: format!("Tool execution failed: {join_err}"),
+                                        is_error: true,
+                                    },
+                                    0,
+                                    true,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (idx, call) in calls.into_iter().enumerate() {
+                let (mut output, duration_ms, hook_blocked) = results[idx].take().unwrap_or((
+                    crate::core::tool_executor::ToolOutput {
+                        content: "Tool execution did not produce output.".into(),
+                        is_error: true,
+                    },
+                    0,
+                    true,
+                ));
+
+                if !hook_blocked
+                    && let Some(hook_registry) = hooks
+                {
+                    hook_registry.run_after_tool(&call, &mut output).await;
+                }
+
+                if let Some(sink) = telemetry {
+                    sink.record(TelemetryKind::ToolExecuted {
+                        name: call.name.clone(),
+                        duration_ms,
+                        is_error: output.is_error,
+                    });
+                }
+
+                if event_tx
+                    .send(AgentEvent::ToolCallFinished {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        output: output.content.clone(),
+                        is_error: output.is_error,
+                    })
+                    .await
+                    .is_err()
+                {
+                    return true;
+                }
+
+                let tool_msg = Message::tool_result(call.id, call.name, output.content);
+                session
+                    .record_message(provider.model(), &tool_msg, event_tx)
+                    .await;
+                history.push(tool_msg);
+            }
+
+            continue;
+        }
 
         let mut in_executing_state = false;
 
@@ -1306,6 +1478,7 @@ mod tests {
                     ttft_ms,
                     prompt_tokens,
                     completion_tokens,
+                    ..
                 } => {
                     assert!(ttft_ms.is_some());
                     assert_eq!(prompt_tokens, Some(1));
@@ -2462,5 +2635,229 @@ mod tests {
 
         handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
         handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn parallel_read_only_tool_calls_execute_concurrently_and_preserve_order() {
+        struct BarrierReadExecutor {
+            barrier: Arc<tokio::sync::Barrier>,
+        }
+
+        #[async_trait]
+        impl ToolExecutor for BarrierReadExecutor {
+            fn definitions(&self) -> Vec<ToolDefinition> {
+                vec![
+                    ToolDefinition {
+                        name: "read_file".into(),
+                        description: "Read".into(),
+                        parameters: serde_json::json!({ "type": "object" }),
+                    },
+                    ToolDefinition {
+                        name: "search".into(),
+                        description: "Search".into(),
+                        parameters: serde_json::json!({ "type": "object" }),
+                    },
+                ]
+            }
+
+            async fn execute(&self, call: &ToolCall) -> ToolOutput {
+                // Both calls must arrive concurrently to pass the barrier.
+                self.barrier.wait().await;
+                if call.id == "c1" {
+                    // Finish c1 after c2 to verify output order is still [c1, c2].
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                }
+                ToolOutput {
+                    content: format!("res:{}", call.id),
+                    is_error: false,
+                }
+            }
+        }
+
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/parallel",
+            vec![
+                vec![
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 0,
+                        id: Some("c1".into()),
+                        name: Some("read_file".into()),
+                        arguments_delta: Some(r#"{"path":"a.rs"}"#.into()),
+                    }),
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 1,
+                        id: Some("c2".into()),
+                        name: Some("search".into()),
+                        arguments_delta: Some(r#"{"pattern":"fn"}"#.into()),
+                    }),
+                    StreamEvent::FinishReason(FinishReason::ToolCalls),
+                    StreamEvent::Done,
+                ],
+                vec![StreamEvent::TextDelta("done".into()), StreamEvent::Done],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let tools = Arc::new(BarrierReadExecutor {
+            barrier: Arc::new(tokio::sync::Barrier::new(2)),
+        });
+
+        let mut handle = spawn_agent_with_policy(
+            provider,
+            tools,
+            AgentBudget::default(),
+            PermissionPolicy::default(),
+        );
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("inspect both".into()))
+            .await
+            .unwrap();
+
+        let mut started = Vec::new();
+        let mut finished = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while let Some(ev) = handle.event_rx.recv().await {
+                match ev {
+                    AgentEvent::ToolCallStarted { id, .. } => started.push(id),
+                    AgentEvent::ToolCallFinished { id, output, .. } => {
+                        finished.push((id, output))
+                    }
+                    AgentEvent::TurnFinished => break,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("read-only tool calls did not execute concurrently");
+
+        assert_eq!(started, vec!["c1", "c2"]);
+        assert_eq!(
+            finished,
+            vec![
+                ("c1".into(), "res:c1".into()),
+                ("c2".into(), "res:c2".into()),
+            ]
+        );
+
+        let msgs = recorded.lock().unwrap();
+        let step2 = &msgs[1];
+        let tool_ids: Vec<&str> = step2
+            .iter()
+            .filter(|m| m.role == ChatRole::Tool)
+            .filter_map(|m| m.tool_call_id.as_deref())
+            .collect();
+        assert_eq!(tool_ids, vec!["c1", "c2"]);
+
+        handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        handle.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn preserves_reasoning_content_across_tool_calls_and_text_replies() {
+        struct SimpleReadExecutor;
+
+        #[async_trait]
+        impl ToolExecutor for SimpleReadExecutor {
+            fn definitions(&self) -> Vec<ToolDefinition> {
+                vec![ToolDefinition {
+                    name: "read_file".into(),
+                    description: "Read".into(),
+                    parameters: serde_json::json!({ "type": "object" }),
+                }]
+            }
+
+            async fn execute(&self, _call: &ToolCall) -> ToolOutput {
+                ToolOutput {
+                    content: "fn a() {}".into(),
+                    is_error: false,
+                }
+            }
+        }
+
+        let provider = Arc::new(ScriptedProvider::new(
+            "deepseek-v4.1-flash",
+            vec![
+                vec![
+                    StreamEvent::ReasoningDelta("Think ".into()),
+                    StreamEvent::ReasoningDelta("step 1.".into()),
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 0,
+                        id: Some("call_r1".into()),
+                        name: Some("read_file".into()),
+                        arguments_delta: Some(r#"{"path":"a.rs"}"#.into()),
+                    }),
+                    StreamEvent::FinishReason(FinishReason::ToolCalls),
+                    StreamEvent::Done,
+                ],
+                vec![
+                    StreamEvent::ReasoningDelta("Final thought.".into()),
+                    StreamEvent::TextDelta("All set.".into()),
+                    StreamEvent::Done,
+                ],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let dir = std::env::temp_dir().join(format!("ruy-reasoning-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(SessionStore::new(dir.clone()));
+        let tools = Arc::new(SimpleReadExecutor);
+
+        let mut handle = spawn_agent_with_options(
+            provider,
+            tools,
+            AgentBudget::default(),
+            AgentOptions {
+                session_store: Some(Arc::clone(&store)),
+                ..AgentOptions::default()
+            },
+        );
+
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("check a.rs".into()))
+            .await
+            .unwrap();
+
+        while let Some(ev) = handle.event_rx.recv().await {
+            if matches!(ev, AgentEvent::TurnFinished) {
+                break;
+            }
+        }
+
+        handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        handle.task.await.unwrap();
+
+        let msgs = recorded.lock().unwrap();
+        assert_eq!(msgs.len(), 2);
+        let assistant_tool_msg = msgs[1]
+            .iter()
+            .find(|m| m.role == ChatRole::Assistant && !m.tool_calls.is_empty())
+            .expect("assistant tool call message missing from step 2");
+        assert_eq!(
+            assistant_tool_msg.reasoning_content.as_deref(),
+            Some("Think step 1.")
+        );
+
+        let sessions = store.list_sessions().unwrap();
+        let nodes = store.load_nodes(&sessions[0].id).unwrap();
+        let branch = reconstruct_branch(&nodes, None);
+        let persisted = messages_from_branch(&branch);
+        assert_eq!(
+            persisted
+                .iter()
+                .find(|m| m.role == ChatRole::Assistant && !m.tool_calls.is_empty())
+                .and_then(|m| m.reasoning_content.as_deref()),
+            Some("Think step 1.")
+        );
+        assert_eq!(
+            persisted
+                .iter()
+                .find(|m| m.role == ChatRole::Assistant && m.tool_calls.is_empty())
+                .and_then(|m| m.reasoning_content.as_deref()),
+            Some("Final thought.")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -139,6 +139,8 @@ struct ChatCompletionRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<WireToolDefinition<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    parallel_tool_calls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
     stream: bool,
     stream_options: StreamOptions,
@@ -189,7 +191,40 @@ struct StreamChunk {
     id: Option<String>,
     #[serde(default)]
     choices: Vec<StreamChoice>,
-    usage: Option<TokenUsage>,
+    usage: Option<WireTokenUsage>,
+}
+
+#[derive(Deserialize)]
+struct WireTokenUsage {
+    #[serde(default)]
+    prompt_tokens: u64,
+    #[serde(default)]
+    completion_tokens: u64,
+    #[serde(default)]
+    total_tokens: u64,
+    #[serde(default)]
+    prompt_tokens_details: Option<WirePromptTokensDetails>,
+}
+
+#[derive(Deserialize)]
+struct WirePromptTokensDetails {
+    #[serde(default)]
+    cached_tokens: u64,
+}
+
+impl From<WireTokenUsage> for TokenUsage {
+    fn from(w: WireTokenUsage) -> Self {
+        let cached_tokens = w
+            .prompt_tokens_details
+            .map(|d| d.cached_tokens)
+            .unwrap_or(0);
+        Self {
+            prompt_tokens: w.prompt_tokens,
+            completion_tokens: w.completion_tokens,
+            total_tokens: w.total_tokens,
+            cached_tokens,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -421,7 +456,7 @@ pub fn parse_sse_data(data: &str, emitted_gen_id: &mut bool) -> Result<Vec<Strea
     }
 
     if let Some(usage) = chunk.usage {
-        events.push(StreamEvent::Usage(usage));
+        events.push(StreamEvent::Usage(usage.into()));
     }
 
     Ok(events)
@@ -450,10 +485,13 @@ impl LlmProvider for OpenAiCompatProvider {
         let reasoning_effort = (self.reasoning_effort != ReasoningEffort::Off
             && model_supports_reasoning(&self.model))
         .then(|| self.reasoning_effort.as_str());
+        let wire_tools = WireToolDefinition::from_tools(tools);
+        let parallel_tool_calls = wire_tools.is_some().then_some(true);
         let body = ChatCompletionRequest {
             model: &self.model,
             messages: &messages,
-            tools: WireToolDefinition::from_tools(tools),
+            tools: wire_tools,
+            parallel_tool_calls,
             reasoning_effort,
             stream: true,
             stream_options: StreamOptions {
@@ -598,6 +636,24 @@ mod tests {
                 prompt_tokens: 12,
                 completion_tokens: 34,
                 total_tokens: 46,
+                cached_tokens: 0,
+            })]
+        );
+    }
+
+    #[test]
+    fn parses_usage_chunk_with_cached_tokens() {
+        let mut emitted_id = true;
+        let chunk = r#"{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":64}}}"#;
+
+        let events = parse_sse_data(chunk, &mut emitted_id).unwrap();
+        assert_eq!(
+            events,
+            vec![StreamEvent::Usage(TokenUsage {
+                prompt_tokens: 100,
+                completion_tokens: 20,
+                total_tokens: 120,
+                cached_tokens: 64,
             })]
         );
     }
@@ -633,6 +689,7 @@ mod tests {
                     prompt_tokens: 5,
                     completion_tokens: 1,
                     total_tokens: 6,
+                    cached_tokens: 0,
                 }),
             ]
         );
@@ -718,6 +775,7 @@ mod tests {
             model: "test",
             messages: &[],
             tools: WireToolDefinition::from_tools(&[]),
+            parallel_tool_calls: None,
             reasoning_effort: None,
             stream: true,
             stream_options: StreamOptions {
@@ -726,6 +784,7 @@ mod tests {
         };
         let without_json = serde_json::to_value(&req_without_tools).unwrap();
         assert!(without_json.get("tools").is_none());
+        assert!(without_json.get("parallel_tool_calls").is_none());
         assert!(without_json.get("reasoning_effort").is_none());
 
         let defs = vec![ToolDefinition {
@@ -733,10 +792,12 @@ mod tests {
             description: "Ping tool".into(),
             parameters: serde_json::json!({"type": "object", "properties": {}}),
         }];
+        let wire_tools = WireToolDefinition::from_tools(&defs);
         let req_with_tools = ChatCompletionRequest {
             model: "test",
             messages: &[],
-            tools: WireToolDefinition::from_tools(&defs),
+            parallel_tool_calls: wire_tools.is_some().then_some(true),
+            tools: wire_tools,
             reasoning_effort: Some("high"),
             stream: true,
             stream_options: StreamOptions {
@@ -746,7 +807,37 @@ mod tests {
         let with_json = serde_json::to_value(&req_with_tools).unwrap();
         assert_eq!(with_json["tools"][0]["type"], "function");
         assert_eq!(with_json["tools"][0]["function"]["name"], "ping");
+        assert_eq!(with_json["parallel_tool_calls"], true);
         assert_eq!(with_json["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn reasoning_content_round_trips_and_defaults_to_none() {
+        use crate::ai::types::ToolCall;
+
+        let msg = Message::assistant_with_tool_calls(
+            Some("Checking.".into()),
+            vec![ToolCall {
+                id: "call_r".into(),
+                name: "read_file".into(),
+                arguments: r#"{"path":"a.rs"}"#.into(),
+            }],
+        )
+        .with_reasoning_content(Some("Let me inspect a.rs first.".into()));
+
+        let json_str = serde_json::to_string(&msg).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(val["reasoning_content"], "Let me inspect a.rs first.");
+
+        let round_tripped: Message = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(round_tripped, msg);
+
+        // Without reasoning_content: omitted on serialize, defaults to None on deserialize.
+        let plain = Message::assistant("done");
+        let plain_json = serde_json::to_string(&plain).unwrap();
+        assert!(!plain_json.contains("reasoning_content"));
+        let decoded: Message = serde_json::from_str(r#"{"role":"assistant","content":"hi"}"#).unwrap();
+        assert_eq!(decoded.reasoning_content, None);
     }
 
     #[test]

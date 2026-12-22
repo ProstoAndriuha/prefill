@@ -113,6 +113,7 @@ pub enum AgentEvent {
         ttft_ms: Option<u64>,
         prompt_tokens: Option<u64>,
         completion_tokens: Option<u64>,
+        cached_tokens: Option<u64>,
     },
     /// Asynchronously fetched generation cost/token stats.
     CostUpdated {

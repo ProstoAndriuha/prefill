@@ -137,6 +137,7 @@ impl LlmProvider for MockProvider {
                         prompt_tokens,
                         completion_tokens,
                         total_tokens: prompt_tokens + completion_tokens,
+                        cached_tokens: 0,
                     };
                     Some((Ok(StreamEvent::Usage(usage)), (iter, usize::MAX - 1)))
                 } else {

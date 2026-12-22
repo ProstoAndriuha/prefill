@@ -385,6 +385,7 @@ pub fn parse_anthropic_sse(
                     prompt_tokens: state.input_tokens,
                     completion_tokens: state.output_tokens,
                     total_tokens: state.input_tokens.saturating_add(state.output_tokens),
+                    cached_tokens: 0,
                 }));
             }
         }
@@ -570,7 +571,8 @@ mod tests {
                         arguments: r#"{"path":"src"}"#.into(),
                     },
                 ],
-            ),
+            )
+            .with_reasoning_content(Some("Internal reasoning ignored by Anthropic.".into())),
             Message::tool_result("toolu_1".into(), "read_file".into(), "pub mod ai;".into()),
             Message::tool_result("toolu_2".into(), "list_dir".into(), "lib.rs".into()),
         ];
@@ -598,6 +600,7 @@ mod tests {
         assert_eq!(msgs.len(), 3);
         assert_eq!(msgs[0]["role"], "user");
         assert_eq!(msgs[1]["role"], "assistant");
+        assert_eq!(msgs[1]["content"].as_array().unwrap().len(), 3);
         assert_eq!(msgs[1]["content"][1]["type"], "tool_use");
         assert_eq!(msgs[1]["content"][1]["input"]["path"], "src/lib.rs");
         assert_eq!(msgs[2]["role"], "user");
@@ -706,6 +709,7 @@ mod tests {
                     prompt_tokens: 42,
                     completion_tokens: 18,
                     total_tokens: 60,
+                    cached_tokens: 0,
                 }),
             ]
         );

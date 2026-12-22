@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use crate::ai::ToolCall;
 
-const DEFAULT_MAX_TURNS: usize = 16;
+const DEFAULT_MAX_TURNS: usize = 32;
 const DEFAULT_LOOP_THRESHOLD: usize = 3;
 const MAX_LOOP_HISTORY: usize = 64;
 
@@ -202,6 +202,12 @@ mod tests {
             name: name.into(),
             arguments: arguments.into(),
         }
+    }
+
+    #[test]
+    fn default_budget_uses_32_max_turns() {
+        let budget = AgentBudget::default();
+        assert_eq!(budget.max_turns, 32);
     }
 
     #[test]

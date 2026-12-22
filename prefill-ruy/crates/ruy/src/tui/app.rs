@@ -1245,6 +1245,7 @@ impl App {
                 ttft_ms,
                 prompt_tokens,
                 completion_tokens,
+                ..
             } => {
                 if ttft_ms.is_some() {
                     self.ttft_ms = ttft_ms;
@@ -3680,7 +3681,7 @@ fn format_tool_target(name: &str, arguments: &str) -> String {
                     return truncate_chars(&formatted, 60);
                 }
             }
-            "edit_file" => {
+            "edit_file" | "write_file" => {
                 if let Some(path) = value.get("path").and_then(|v| v.as_str()) {
                     return truncate_chars(path, 60);
                 }
@@ -4023,6 +4024,7 @@ mod tests {
             ttft_ms: Some(120),
             prompt_tokens: Some(100),
             completion_tokens: Some(25),
+            cached_tokens: None,
         });
         app.on_agent_event(AgentEvent::CostUpdated {
             cost_usd: Some(0.0025),

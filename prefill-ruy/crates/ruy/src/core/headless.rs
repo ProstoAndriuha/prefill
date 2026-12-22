@@ -20,6 +20,8 @@ pub struct HeadlessRunResult {
     pub ttft_ms: Option<u64>,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
+    pub cached_tokens: u64,
+    pub turns: usize,
     pub cost_usd: f64,
     pub duration_ms: u64,
     pub error: Option<String>,
@@ -47,6 +49,8 @@ pub async fn run_headless_prompt(
     let mut ttft_ms: Option<u64> = None;
     let mut prompt_tokens = 0u64;
     let mut completion_tokens = 0u64;
+    let mut cached_tokens = 0u64;
+    let mut turns = 0usize;
     let mut cost_usd = 0.0_f64;
     let mut error: Option<String> = None;
 
@@ -97,12 +101,15 @@ pub async fn run_headless_prompt(
                 ttft_ms: step_ttft,
                 prompt_tokens: step_prompt,
                 completion_tokens: step_completion,
+                cached_tokens: step_cached,
             } => {
                 if ttft_ms.is_none() {
                     ttft_ms = step_ttft;
                 }
                 prompt_tokens += step_prompt.unwrap_or(0);
                 completion_tokens += step_completion.unwrap_or(0);
+                cached_tokens += step_cached.unwrap_or(0);
+                turns += 1;
             }
             AgentEvent::CostUpdated { cost_usd: cost, .. } => {
                 if let Some(c) = cost {
@@ -160,6 +167,8 @@ pub async fn run_headless_prompt(
         ttft_ms,
         prompt_tokens,
         completion_tokens,
+        cached_tokens,
+        turns,
         cost_usd,
         duration_ms: started.elapsed().as_millis() as u64,
         error,
@@ -295,6 +304,7 @@ mod tests {
                         prompt_tokens: 12,
                         completion_tokens: 8,
                         total_tokens: 20,
+                        cached_tokens: 4,
                     }),
                     StreamEvent::Done,
                 ],
@@ -304,6 +314,7 @@ mod tests {
                         prompt_tokens: 20,
                         completion_tokens: 2,
                         total_tokens: 22,
+                        cached_tokens: 10,
                     }),
                     StreamEvent::Done,
                 ],
@@ -331,6 +342,8 @@ mod tests {
         assert_eq!(result.tool_errors, 0);
         assert_eq!(result.prompt_tokens, 32);
         assert_eq!(result.completion_tokens, 10);
+        assert_eq!(result.cached_tokens, 14);
+        assert_eq!(result.turns, 2);
         assert!(result.error.is_none());
 
         let summary = telemetry.summary();

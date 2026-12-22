@@ -76,6 +76,8 @@ pub fn model_supports_reasoning(model: &str) -> bool {
         "gemini-3",
         "deepseek-r1",
         "deepseek-reasoner",
+        "deepseek-v4",
+        "deepseek-v3",
         "magistral",
         "qwq",
         "grok-3-mini",
@@ -191,8 +193,10 @@ where
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub role: ChatRole,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_content: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -211,6 +215,7 @@ impl Message {
         Self {
             role: ChatRole::System,
             content: Some(content.into()),
+            reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             name: None,
@@ -221,6 +226,7 @@ impl Message {
         Self {
             role: ChatRole::User,
             content: Some(content.into()),
+            reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             name: None,
@@ -231,6 +237,7 @@ impl Message {
         Self {
             role: ChatRole::Assistant,
             content: Some(content.into()),
+            reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: None,
             name: None,
@@ -241,16 +248,23 @@ impl Message {
         Self {
             role: ChatRole::Assistant,
             content,
+            reasoning_content: None,
             tool_calls,
             tool_call_id: None,
             name: None,
         }
     }
 
+    pub fn with_reasoning_content(mut self, reasoning_content: Option<String>) -> Self {
+        self.reasoning_content = reasoning_content;
+        self
+    }
+
     pub fn tool_result(tool_call_id: String, name: String, content: String) -> Self {
         Self {
             role: ChatRole::Tool,
             content: Some(content),
+            reasoning_content: None,
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id),
             name: Some(name),
@@ -263,6 +277,8 @@ pub struct TokenUsage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub total_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -281,4 +297,17 @@ pub enum StreamEvent {
     FinishReason(FinishReason),
     Usage(TokenUsage),
     Done,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_supports_reasoning_matches_deepseek_v3_and_v4() {
+        assert!(model_supports_reasoning("deepseek-v4.1-flash"));
+        assert!(model_supports_reasoning("deepseek-v4-pro"));
+        assert!(model_supports_reasoning("deepseek-v3.2"));
+        assert!(model_supports_reasoning("deepseek/deepseek-v3"));
+    }
 }

@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
@@ -67,6 +68,8 @@ impl LocalSandbox {
         self.resolve_path(s)
     }
 }
+
+static TEMP_WRITE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 #[async_trait]
 impl Sandbox for LocalSandbox {
@@ -180,6 +183,22 @@ impl Sandbox for LocalSandbox {
                 std::fs::create_dir_all(parent).with_context(|| {
                     format!("failed to create parent directories for '{display}'")
                 })?;
+                let nonce = TEMP_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+                let file_name = checked
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("tmp");
+                let tmp_path =
+                    parent.join(format!(".{file_name}.ruy-tmp-{}-{nonce}", std::process::id()));
+                if let Err(err) = std::fs::write(&tmp_path, &content) {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(err).with_context(|| format!("failed to write '{display}'"));
+                }
+                if let Err(err) = std::fs::rename(&tmp_path, &checked) {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(err).with_context(|| format!("failed to write '{display}'"));
+                }
+                return Ok(());
             }
             std::fs::write(&checked, content)
                 .with_context(|| format!("failed to write '{display}'"))
@@ -254,21 +273,14 @@ impl Sandbox for LocalSandbox {
         };
 
         let drain_timeout = Duration::from_millis(250);
-        let (stdout_bytes, stdout_trunc_raw) = collect_stream(stdout_task, drain_timeout).await;
-        let (stderr_bytes, stderr_trunc_raw) = collect_stream(stderr_task, drain_timeout).await;
+        let (stdout_str, stdout_trunc) = collect_stream(stdout_task, drain_timeout, max_output_bytes).await;
+        let (stderr_str, stderr_trunc) = collect_stream(stderr_task, drain_timeout, max_output_bytes).await;
 
-        let stdout_lossy = String::from_utf8_lossy(&stdout_bytes);
-        let (stdout_str, stdout_trunc_utf8) = truncate_utf8(&stdout_lossy, max_output_bytes);
-
-        let stderr_lossy = String::from_utf8_lossy(&stderr_bytes);
-        let (stderr_str, stderr_trunc_utf8) = truncate_utf8(&stderr_lossy, max_output_bytes);
-
-        let truncated =
-            stdout_trunc_raw || stdout_trunc_utf8 || stderr_trunc_raw || stderr_trunc_utf8;
+        let truncated = stdout_trunc || stderr_trunc;
 
         Ok(CommandOutput {
-            stdout: stdout_str.to_string(),
-            stderr: stderr_str.to_string(),
+            stdout: stdout_str,
+            stderr: stderr_str,
             exit_code,
             timed_out,
             truncated,
@@ -330,53 +342,154 @@ fn terminate_process_group(pid: u32) {
 #[cfg(not(unix))]
 fn terminate_process_group(_pid: u32) {}
 
+struct StreamCapture {
+    head: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
+    total_bytes: usize,
+    truncated: bool,
+}
+
+const HEAD_TAIL_MARKER_MIN_CAP: usize = 128;
+
 async fn read_stream_capped<R: AsyncRead + Unpin>(
     mut reader: R,
     max_bytes: usize,
     on_output: Option<tokio::sync::mpsc::UnboundedSender<String>>,
-) -> (Vec<u8>, bool) {
-    let mut buf = Vec::with_capacity(max_bytes.min(8192));
+) -> StreamCapture {
+    let use_head_tail = max_bytes >= HEAD_TAIL_MARKER_MIN_CAP;
+    let head_cap = if use_head_tail {
+        max_bytes / 2
+    } else {
+        max_bytes
+    };
+    let tail_cap = if use_head_tail {
+        max_bytes - head_cap
+    } else {
+        0
+    };
+
+    let mut head = Vec::with_capacity(head_cap.min(8192));
+    let mut tail = std::collections::VecDeque::new();
     let mut chunk = [0u8; 4096];
+    let mut total_bytes = 0usize;
     let mut truncated = false;
 
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                let remaining = max_bytes.saturating_sub(buf.len());
-                if remaining > 0 {
-                    let take = remaining.min(n);
-                    buf.extend_from_slice(&chunk[..take]);
+                total_bytes = total_bytes.saturating_add(n);
+                let remaining_head = head_cap.saturating_sub(head.len());
+                if remaining_head > 0 {
+                    let take = remaining_head.min(n);
+                    head.extend_from_slice(&chunk[..take]);
                     if let Some(tx) = &on_output {
                         let text = String::from_utf8_lossy(&chunk[..take]).into_owned();
                         if !text.is_empty() {
                             let _ = tx.send(text);
                         }
                     }
-                }
-                if n > remaining {
+                    if take < n {
+                        truncated = true;
+                        if tail_cap > 0 {
+                            push_tail(&mut tail, tail_cap, &chunk[take..n]);
+                        }
+                    }
+                } else {
                     truncated = true;
+                    if tail_cap > 0 {
+                        push_tail(&mut tail, tail_cap, &chunk[..n]);
+                    }
                 }
             }
         }
     }
 
-    (buf, truncated)
+    StreamCapture {
+        head,
+        tail,
+        total_bytes,
+        truncated,
+    }
+}
+
+fn push_tail(tail: &mut std::collections::VecDeque<u8>, cap: usize, bytes: &[u8]) {
+    if bytes.len() >= cap {
+        tail.clear();
+        tail.extend(&bytes[bytes.len() - cap..]);
+    } else {
+        let overflow = (tail.len() + bytes.len()).saturating_sub(cap);
+        if overflow > 0 {
+            tail.drain(..overflow);
+        }
+        tail.extend(bytes);
+    }
+}
+
+fn finalize_stream(capture: StreamCapture, max_bytes: usize) -> (String, bool) {
+    if !capture.truncated {
+        let lossy = String::from_utf8_lossy(&capture.head);
+        let (trimmed, trunc_utf8) = truncate_utf8(&lossy, max_bytes);
+        return (trimmed.to_string(), trunc_utf8);
+    }
+
+    if max_bytes < HEAD_TAIL_MARKER_MIN_CAP || capture.tail.is_empty() {
+        let lossy = String::from_utf8_lossy(&capture.head);
+        let (trimmed, _) = truncate_utf8(&lossy, max_bytes);
+        return (trimmed.to_string(), true);
+    }
+
+    let kept_raw = capture.head.len() + capture.tail.len();
+    if capture.total_bytes <= max_bytes && kept_raw <= max_bytes {
+        let mut combined = capture.head;
+        combined.extend(capture.tail);
+        let lossy = String::from_utf8_lossy(&combined);
+        let (trimmed, trunc_utf8) = truncate_utf8(&lossy, max_bytes);
+        return (trimmed.to_string(), trunc_utf8);
+    }
+
+    let tail_bytes: Vec<u8> = capture.tail.into_iter().collect();
+    // Skip leading UTF-8 continuation bytes so the tail starts cleanly on a char boundary.
+    let mut tail_start = 0;
+    while tail_start < tail_bytes.len() && (tail_bytes[tail_start] & 0b1100_0000) == 0b1000_0000 {
+        tail_start += 1;
+    }
+
+    let omitted = capture.total_bytes.saturating_sub(capture.head.len() + tail_bytes.len());
+    let marker = format!("\n... [truncated {omitted} bytes] ...\n");
+
+    let avail = max_bytes.saturating_sub(marker.len());
+    let head_budget = avail / 2;
+    let tail_budget = avail - head_budget;
+
+    let head_lossy = String::from_utf8_lossy(&capture.head);
+    let (head_str, _) = truncate_utf8(&head_lossy, head_budget);
+
+    let tail_slice = &tail_bytes[tail_start..];
+    let tail_lossy = String::from_utf8_lossy(tail_slice);
+    let tail_str = truncate_utf8_tail(&tail_lossy, tail_budget);
+
+    let mut out = String::with_capacity(head_str.len() + marker.len() + tail_str.len());
+    out.push_str(head_str);
+    out.push_str(&marker);
+    out.push_str(tail_str);
+    (out, true)
 }
 
 async fn collect_stream(
-    task: Option<tokio::task::JoinHandle<(Vec<u8>, bool)>>,
+    task: Option<tokio::task::JoinHandle<StreamCapture>>,
     drain_timeout: Duration,
-) -> (Vec<u8>, bool) {
+    max_bytes: usize,
+) -> (String, bool) {
     let Some(mut handle) = task else {
-        return (Vec::new(), false);
+        return (String::new(), false);
     };
     match tokio::time::timeout(drain_timeout, &mut handle).await {
-        Ok(Ok(res)) => res,
-        Ok(Err(_)) => (Vec::new(), false),
+        Ok(Ok(capture)) => finalize_stream(capture, max_bytes),
+        Ok(Err(_)) => (String::new(), false),
         Err(_) => {
             handle.abort();
-            (Vec::new(), true)
+            (String::new(), true)
         }
     }
 }
@@ -390,6 +503,17 @@ pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> (&str, bool) {
         end -= 1;
     }
     (&s[..end], true)
+}
+
+fn truncate_utf8_tail(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut start = s.len() - max_bytes;
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
 }
 
 #[cfg(test)]
@@ -520,6 +644,40 @@ mod tests {
         assert!(out.truncated);
         assert!(out.stdout.len() <= 51);
         assert!(out.stdout.chars().all(|c| c == 'é'));
+    }
+
+    #[tokio::test]
+    async fn truncates_large_output_keeping_head_and_tail() {
+        let dir = TempDir::new("sandbox-head-tail");
+        let sandbox = LocalSandbox::new(dir.path()).unwrap();
+
+        let out = sandbox
+            .run_command(
+                "echo HEAD_ERROR_LINE; printf 'filler-line-content-0123456789\\n%.0s' $(seq 1 200); echo TAIL_SUMMARY_LINE",
+                Duration::from_secs(5),
+                512,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(out.exit_code, 0);
+        assert!(out.truncated);
+        assert!(out.stdout.len() <= 512, "len was {}", out.stdout.len());
+        assert!(
+            out.stdout.contains("HEAD_ERROR_LINE"),
+            "missing head marker: {:?}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("TAIL_SUMMARY_LINE"),
+            "missing tail marker: {:?}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("[truncated"),
+            "missing truncation marker: {:?}",
+            out.stdout
+        );
     }
 
     #[tokio::test]
