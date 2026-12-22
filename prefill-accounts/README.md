@@ -97,6 +97,8 @@ Each product serves `POST /internal/purge` with `{user_id}`.
 
 Polar is the merchant of record: its checkout takes the payment and its portal handles the card, so no card detail reaches prefill. There is one paid plan (`prefill`), billed monthly or yearly through two Polar products (`POLAR_PRODUCT_MONTHLY`, `POLAR_PRODUCT_YEARLY`). A trial, if any, is set on those products in Polar. The prices shown in the apps come from the `plans` table; the paid plan is 100 GB for $5 a month or $50 a year, so set the two Polar products to the same amounts.
 
+For migrated subscriptions, preserve both Polar IDs on the verified account. An exact customer and subscription ID match takes precedence over an old checkout UUID. Only this match allows the retired Notes Plus yearly product to renew. New checkouts still use the two configured products. The portal uses the stored Polar customer ID. Never link subscriptions by email alone.
+
 Every webhook is checked before anything changes:
 
 - **Signature** (Standard Webhooks, HMAC-SHA256), with a 5-minute window against replays.
