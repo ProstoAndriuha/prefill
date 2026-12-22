@@ -55,8 +55,55 @@ pub async fn run_headless_prompt(
     let mut error: Option<String> = None;
 
     let mut stdout = io::stdout();
+    let mut terminated_by_signal = false;
 
-    while let Some(event) = handle.event_rx.recv().await {
+    #[cfg(unix)]
+    let mut sigterm =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+
+    let sigterm_wait = async {
+        #[cfg(unix)]
+        {
+            if let Some(ref mut s) = sigterm {
+                s.recv().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(sigterm_wait);
+
+    let ctrl_c_wait = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(ctrl_c_wait);
+
+    loop {
+        let event = tokio::select! {
+            biased;
+
+            _ = &mut sigterm_wait => {
+                terminated_by_signal = true;
+                break;
+            }
+            _ = &mut ctrl_c_wait => {
+                terminated_by_signal = true;
+                break;
+            }
+            maybe_event = handle.event_rx.recv() => {
+                match maybe_event {
+                    Some(event) => event,
+                    None => break,
+                }
+            }
+        };
+
         match event {
             AgentEvent::TextDelta(chunk) => {
                 if stream_to_stdout {
@@ -157,8 +204,22 @@ pub async fn run_headless_prompt(
         let _ = stdout.flush();
     }
 
-    let _ = handle.cmd_tx.send(UserCommand::Quit).await;
-    let _ = handle.task.await;
+    if terminated_by_signal {
+        error = Some("terminated by signal".into());
+        // Drop event_rx so the engine cannot block while emitting events during shutdown.
+        drop(handle.event_rx);
+        let _ = handle.cmd_tx.try_send(UserCommand::Cancel);
+        let _ = handle.cmd_tx.try_send(UserCommand::Quit);
+        if tokio::time::timeout(std::time::Duration::from_millis(250), &mut handle.task)
+            .await
+            .is_err()
+        {
+            handle.task.abort();
+        }
+    } else {
+        let _ = handle.cmd_tx.send(UserCommand::Quit).await;
+        let _ = handle.task.await;
+    }
 
     Ok(HeadlessRunResult {
         final_text,

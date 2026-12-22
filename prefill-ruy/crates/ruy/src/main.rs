@@ -173,7 +173,10 @@ async fn main() -> Result<()> {
 
         let result = run_headless_prompt(prompt, provider, tools, options, !args.json).await?;
         if args.json {
-            println!("{}", serde_json::to_string_pretty(&result)?);
+            use std::io::Write;
+            let mut stdout = std::io::stdout().lock();
+            writeln!(stdout, "{}", serde_json::to_string_pretty(&result)?)?;
+            stdout.flush()?;
         } else if let Some(ref err) = result.error {
             eprintln!("Error: {err}");
         }

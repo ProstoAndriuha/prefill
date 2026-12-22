@@ -7,14 +7,14 @@ members = [
 default-members = ["crates/ruy"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1"
 thiserror = "2"
-tokio = {version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"]}
+tokio = {version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "signal"]}
 ratatui = { version = "0.29", features = ["unstable-rendered-line-info"] }
 crossterm = {version = "0.28", features = ["event-stream"]}
 futures = "0.3"

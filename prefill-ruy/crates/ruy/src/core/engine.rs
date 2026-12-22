@@ -5,7 +5,7 @@ use futures::StreamExt;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::ai::{ChatRole, LlmProvider, Message, StreamEvent, TokenUsage, ToolCallAssembler};
+use crate::ai::{ChatRole, LlmProvider, Message, StreamEvent, TokenUsage, ToolCall, ToolCallAssembler};
 use crate::core::budget::{AgentBudget, BudgetTracker, LoopDetector};
 use crate::core::compaction::{
     compact_history, estimate_history_tokens, CompactionConfig, CompactionHook, CompactionSummary,
@@ -256,6 +256,89 @@ fn rebuild_history_with_system_prompt(
     }
     history.extend(loaded_messages.iter().cloned());
     history
+}
+
+fn extract_normalized_path(call: &ToolCall) -> Option<String> {
+    use std::path::{Component, Path};
+
+    let value: serde_json::Value = serde_json::from_str(&call.arguments).ok()?;
+    let raw = value.get("path")?.as_str()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+
+    let is_abs = raw.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for comp in Path::new(raw).components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(s) => {
+                parts.push(s.to_str()?);
+            }
+            Component::ParentDir => {
+                if let Some(last) = parts.last()
+                    && *last != ".."
+                {
+                    parts.pop();
+                } else if !is_abs {
+                    parts.push("..");
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => {}
+        }
+    }
+
+    if is_abs {
+        Some(format!("/{}", parts.join("/")))
+    } else if parts.is_empty() {
+        Some(".".to_string())
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+/// Returns `true` when a multi-call batch contains only read-only tools and file
+/// writes (`write_file`, `edit_file`) with no conflicting write/write or read/write
+/// paths, and no shell/unknown/MCP tools.
+fn can_run_batch_concurrently(calls: &[ToolCall], _executor: &dyn ToolExecutor) -> bool {
+    if calls.len() <= 1 {
+        return false;
+    }
+
+    let mut write_paths = std::collections::HashSet::new();
+    let mut read_paths = Vec::new();
+
+    for call in calls {
+        match classify_tool_call(call) {
+            RiskLevel::ReadOnly => {
+                if call.name == "read_file" {
+                    read_paths.push(extract_normalized_path(call));
+                }
+            }
+            RiskLevel::Write => {
+                let Some(path) = extract_normalized_path(call) else {
+                    return false;
+                };
+                if !write_paths.insert(path) {
+                    return false;
+                }
+            }
+            RiskLevel::Execute | RiskLevel::Dangerous => return false,
+        }
+    }
+
+    if !write_paths.is_empty() {
+        for read_path in read_paths {
+            let Some(path) = read_path else {
+                return false;
+            };
+            if write_paths.contains(&path) {
+                return false;
+            }
+        }
+    }
+
+    true
 }
 
 async fn emit_context_usage(
@@ -949,10 +1032,8 @@ async fn run_turn(
             .await;
         history.push(assistant_msg);
 
-        let run_parallel = tool_calls.len() > 1
-            && tool_calls
-                .iter()
-                .all(|c| classify_tool_call(c) == RiskLevel::ReadOnly && !policy.needs_approval(c));
+        let run_parallel = can_run_batch_concurrently(&tool_calls, tools.as_ref())
+            && tool_calls.iter().all(|c| !policy.needs_approval(c));
 
         if run_parallel {
             let mut calls = tool_calls;
@@ -1367,7 +1448,7 @@ async fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::{FinishReason, MockProvider, ToolCall, ToolCallDelta, ToolDefinition};
+    use crate::ai::{FinishReason, MockProvider, ToolCallDelta, ToolDefinition};
     use crate::core::permissions::RiskLevel;
     use crate::core::tool_executor::{NoopToolExecutor, ToolOutput};
     use async_trait::async_trait;
@@ -2859,5 +2940,306 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn can_run_batch_concurrently_enforces_path_and_tool_rules() {
+        let executor = NoopToolExecutor;
+        let call = |id: &str, name: &str, args: &str| ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: args.into(),
+        };
+
+        // Single call is never batched concurrently.
+        assert!(!can_run_batch_concurrently(
+            &[call("1", "write_file", r#"{"path":"a.rs","content":"x"}"#)],
+            &executor,
+        ));
+
+        // Distinct write_file / edit_file paths are allowed.
+        assert!(can_run_batch_concurrently(
+            &[
+                call("1", "write_file", r#"{"path":"a.rs","content":"x"}"#),
+                call("2", "edit_file", r#"{"path":"b.rs"}"#),
+            ],
+            &executor,
+        ));
+
+        // Disjoint read_file + write_file are allowed.
+        assert!(can_run_batch_concurrently(
+            &[
+                call("1", "read_file", r#"{"path":"a.rs"}"#),
+                call("2", "write_file", r#"{"path":"b.rs","content":"x"}"#),
+                call("3", "search", r#"{"pattern":"fn"}"#),
+            ],
+            &executor,
+        ));
+
+        // Duplicate write paths (including normalized/trimmed variants) fall back to sequential.
+        assert!(!can_run_batch_concurrently(
+            &[
+                call("1", "write_file", r#"{"path":"./src/a.rs","content":"x"}"#),
+                call("2", "edit_file", r#"{"path":" src/a.rs "}"#),
+            ],
+            &executor,
+        ));
+
+        // read_file overlapping with write_file falls back to sequential.
+        assert!(!can_run_batch_concurrently(
+            &[
+                call("1", "read_file", r#"{"path":"src/a.rs"}"#),
+                call("2", "edit_file", r#"{"path":"./src/a.rs"}"#),
+            ],
+            &executor,
+        ));
+
+        // Missing or empty path on a write call falls back to sequential.
+        assert!(!can_run_batch_concurrently(
+            &[
+                call("1", "write_file", r#"{"content":"x"}"#),
+                call("2", "edit_file", r#"{"path":"b.rs"}"#),
+            ],
+            &executor,
+        ));
+
+        // Missing path on read_file when a write is present falls back to sequential.
+        assert!(!can_run_batch_concurrently(
+            &[
+                call("1", "read_file", r#"{}"#),
+                call("2", "write_file", r#"{"path":"b.rs","content":"x"}"#),
+            ],
+            &executor,
+        ));
+
+        // bash and unknown/MCP tools are never run concurrently.
+        assert!(!can_run_batch_concurrently(
+            &[
+                call("1", "write_file", r#"{"path":"a.rs","content":"x"}"#),
+                call("2", "bash", r#"{"command":"echo hi"}"#),
+            ],
+            &executor,
+        ));
+        assert!(!can_run_batch_concurrently(
+            &[
+                call("1", "read_file", r#"{"path":"a.rs"}"#),
+                call("2", "mcp_custom_tool", r#"{"path":"b.rs"}"#),
+            ],
+            &executor,
+        ));
+    }
+
+    #[tokio::test]
+    async fn parallel_write_tool_calls_run_concurrently_on_distinct_paths_and_sequentially_on_same_path()
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct BarrierWriteExecutor {
+            barrier: Arc<tokio::sync::Barrier>,
+        }
+
+        #[async_trait]
+        impl ToolExecutor for BarrierWriteExecutor {
+            fn definitions(&self) -> Vec<ToolDefinition> {
+                vec![
+                    ToolDefinition {
+                        name: "write_file".into(),
+                        description: "Write".into(),
+                        parameters: serde_json::json!({ "type": "object" }),
+                    },
+                    ToolDefinition {
+                        name: "edit_file".into(),
+                        description: "Edit".into(),
+                        parameters: serde_json::json!({ "type": "object" }),
+                    },
+                ]
+            }
+
+            async fn execute(&self, call: &ToolCall) -> ToolOutput {
+                // Both distinct-path writes must arrive concurrently to pass the barrier.
+                self.barrier.wait().await;
+                if call.id == "w1" {
+                    // Finish w1 after w2 to verify output ordering is still [w1, w2].
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                }
+                ToolOutput {
+                    content: format!("wrote:{}", call.id),
+                    is_error: false,
+                }
+            }
+        }
+
+        // Part 1: distinct paths run concurrently under PermissionPolicy::allow_all().
+        let provider = Arc::new(ScriptedProvider::new(
+            "scripted/parallel-writes",
+            vec![
+                vec![
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 0,
+                        id: Some("w1".into()),
+                        name: Some("write_file".into()),
+                        arguments_delta: Some(r#"{"path":"a.rs","content":"1"}"#.into()),
+                    }),
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 1,
+                        id: Some("w2".into()),
+                        name: Some("edit_file".into()),
+                        arguments_delta: Some(r#"{"path":"b.rs"}"#.into()),
+                    }),
+                    StreamEvent::FinishReason(FinishReason::ToolCalls),
+                    StreamEvent::Done,
+                ],
+                vec![StreamEvent::TextDelta("done".into()), StreamEvent::Done],
+            ],
+        ));
+        let recorded = Arc::clone(&provider.recorded_messages);
+        let tools = Arc::new(BarrierWriteExecutor {
+            barrier: Arc::new(tokio::sync::Barrier::new(2)),
+        });
+
+        let mut handle = spawn_agent_with_policy(
+            provider,
+            tools,
+            AgentBudget::default(),
+            PermissionPolicy::allow_all(),
+        );
+        handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("write both".into()))
+            .await
+            .unwrap();
+
+        let mut started = Vec::new();
+        let mut finished = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while let Some(ev) = handle.event_rx.recv().await {
+                match ev {
+                    AgentEvent::ToolCallStarted { id, .. } => started.push(id),
+                    AgentEvent::ToolCallFinished { id, output, .. } => {
+                        finished.push((id, output))
+                    }
+                    AgentEvent::TurnFinished => break,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("distinct-path write/edit calls did not execute concurrently");
+
+        assert_eq!(started, vec!["w1", "w2"]);
+        assert_eq!(
+            finished,
+            vec![
+                ("w1".into(), "wrote:w1".into()),
+                ("w2".into(), "wrote:w2".into()),
+            ]
+        );
+        {
+            let msgs = recorded.lock().unwrap();
+            let tool_ids: Vec<&str> = msgs[1]
+                .iter()
+                .filter(|m| m.role == ChatRole::Tool)
+                .filter_map(|m| m.tool_call_id.as_deref())
+                .collect();
+            assert_eq!(tool_ids, vec!["w1", "w2"]);
+        }
+
+        handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        handle.task.await.unwrap();
+
+        // Part 2: same path must run sequentially (max concurrency == 1).
+        struct ConcurrencyTrackingExecutor {
+            active: AtomicUsize,
+            max_active: AtomicUsize,
+        }
+
+        #[async_trait]
+        impl ToolExecutor for ConcurrencyTrackingExecutor {
+            fn definitions(&self) -> Vec<ToolDefinition> {
+                vec![
+                    ToolDefinition {
+                        name: "write_file".into(),
+                        description: "Write".into(),
+                        parameters: serde_json::json!({ "type": "object" }),
+                    },
+                    ToolDefinition {
+                        name: "edit_file".into(),
+                        description: "Edit".into(),
+                        parameters: serde_json::json!({ "type": "object" }),
+                    },
+                ]
+            }
+
+            async fn execute(&self, call: &ToolCall) -> ToolOutput {
+                let current = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max_active.fetch_max(current, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                ToolOutput {
+                    content: format!("seq:{}", call.id),
+                    is_error: false,
+                }
+            }
+        }
+
+        let seq_provider = Arc::new(ScriptedProvider::new(
+            "scripted/sequential-writes",
+            vec![
+                vec![
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 0,
+                        id: Some("s1".into()),
+                        name: Some("write_file".into()),
+                        arguments_delta: Some(r#"{"path":"same.rs","content":"1"}"#.into()),
+                    }),
+                    StreamEvent::ToolCallDelta(ToolCallDelta {
+                        index: 1,
+                        id: Some("s2".into()),
+                        name: Some("edit_file".into()),
+                        arguments_delta: Some(r#"{"path":"./same.rs"}"#.into()),
+                    }),
+                    StreamEvent::FinishReason(FinishReason::ToolCalls),
+                    StreamEvent::Done,
+                ],
+                vec![StreamEvent::TextDelta("done".into()), StreamEvent::Done],
+            ],
+        ));
+        let seq_tools = Arc::new(ConcurrencyTrackingExecutor {
+            active: AtomicUsize::new(0),
+            max_active: AtomicUsize::new(0),
+        });
+
+        let mut seq_handle = spawn_agent_with_policy(
+            seq_provider,
+            seq_tools.clone(),
+            AgentBudget::default(),
+            PermissionPolicy::allow_all(),
+        );
+        seq_handle
+            .cmd_tx
+            .send(UserCommand::SubmitPrompt("write same".into()))
+            .await
+            .unwrap();
+
+        let mut seq_finished = Vec::new();
+        while let Some(ev) = seq_handle.event_rx.recv().await {
+            match ev {
+                AgentEvent::ToolCallFinished { id, output, .. } => seq_finished.push((id, output)),
+                AgentEvent::TurnFinished => break,
+                _ => {}
+            }
+        }
+
+        assert_eq!(seq_tools.max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            seq_finished,
+            vec![
+                ("s1".into(), "seq:s1".into()),
+                ("s2".into(), "seq:s2".into()),
+            ]
+        );
+
+        seq_handle.cmd_tx.send(UserCommand::Quit).await.unwrap();
+        seq_handle.task.await.unwrap();
     }
 }

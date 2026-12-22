@@ -1043,7 +1043,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ruy"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "ruy-evals"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "ruy",
