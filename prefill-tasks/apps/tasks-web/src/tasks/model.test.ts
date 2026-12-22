@@ -506,3 +506,52 @@ test("reminder sync clears before setting so swaps at capacity succeed and cance
   assert.equal(server2.has("r4"), false);
   assert.deepEqual(capRes, { capacityExceeded: true, retryableError: false });
 });
+
+test("snoozed reminder survives fresh sync at 9:05 for 10:00 delivery, and cancels or reschedules cleanly", async () => {
+  const at9am = new Date(`${DAY}T09:00:00`).getTime();
+  const at905 = new Date(`${DAY}T09:05:00`).getTime();
+  const at10am = new Date(`${DAY}T10:00:00`).getTime();
+  const at11am = new Date(`${DAY}T11:00:00`).getTime();
+
+  const openTask = { ...task({ due: DAY, time: "09:00", remind: 0 }), version: 1 };
+
+  // Server state after 9:00 AM delivery + snooze until 10:00 AM.
+  const server = new Map([[openTask.id, { fireAt: at10am, snoozedFrom: at9am }]]);
+  const calls: Array<[string, number | null]> = [];
+
+  // 1. Fresh sync at 9:05 AM (reload or another device): must NOT cancel or overwrite the 10:00 AM snooze.
+  await syncReminders(server, wanted([openTask], at905, {}, server), async (id, fireAt) => {
+    calls.push([id, fireAt]);
+  });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(server.get(openTask.id), { fireAt: at10am, snoozedFrom: at9am });
+
+  // 2. Completing the task before 10:00 AM cancels the snoozed reminder.
+  const completedTask = { ...openTask, data: { ...openTask.data, done: at905 } };
+  const serverComplete = new Map([[openTask.id, { fireAt: at10am, snoozedFrom: at9am }]]);
+  const completeCalls: Array<[string, number | null]> = [];
+  await syncReminders(serverComplete, wanted([completedTask], at905, {}, serverComplete), async (id, fireAt) => {
+    completeCalls.push([id, fireAt]);
+  });
+  assert.deepEqual(completeCalls, [[openTask.id, null]]);
+  assert.equal(serverComplete.has(openTask.id), false);
+
+  // 3. Deleting the task before 10:00 AM cancels the snoozed reminder.
+  const serverDelete = new Map([[openTask.id, { fireAt: at10am, snoozedFrom: at9am }]]);
+  const deleteCalls: Array<[string, number | null]> = [];
+  await syncReminders(serverDelete, wanted([], at905, {}, serverDelete), async (id, fireAt) => {
+    deleteCalls.push([id, fireAt]);
+  });
+  assert.deepEqual(deleteCalls, [[openTask.id, null]]);
+  assert.equal(serverDelete.has(openTask.id), false);
+
+  // 4. Explicitly rescheduling to 11:00 AM before 10:00 AM replaces the snooze without a second alert.
+  const rescheduledTask = { ...openTask, data: { ...openTask.data, time: "11:00" } };
+  const serverReschedule = new Map([[openTask.id, { fireAt: at10am, snoozedFrom: at9am }]]);
+  const rescheduleCalls: Array<[string, number | null]> = [];
+  await syncReminders(serverReschedule, wanted([rescheduledTask], at905, {}, serverReschedule), async (id, fireAt) => {
+    rescheduleCalls.push([id, fireAt]);
+  });
+  assert.deepEqual(rescheduleCalls, [[openTask.id, at11am]]);
+  assert.deepEqual(serverReschedule.get(openTask.id), { fireAt: at11am, snoozedFrom: null });
+});

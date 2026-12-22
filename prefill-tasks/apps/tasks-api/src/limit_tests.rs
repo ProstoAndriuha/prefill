@@ -468,7 +468,8 @@ async fn snooze_brings_back_what_was_just_sent() {
     let Some(h) = Harness::new(10_000, 0).await else { return };
     let id = Uuid::new_v4();
     assert_eq!(h.put(id, 0, 100).await.0, StatusCode::OK);
-    assert_eq!(remind(&h, id, Some(chrono::Utc::now().timestamp_millis() - 1000)).await, StatusCode::OK);
+    let orig = chrono::Utc::now().timestamp_millis() - 1000;
+    assert_eq!(remind(&h, id, Some(orig)).await, StatusCode::OK);
     let sent = crate::reminders::send_due_with(
         &h.state.db,
         Some(|user| {
@@ -486,6 +487,14 @@ async fn snooze_brings_back_what_was_just_sent() {
     let p = pending(&h).await;
     assert_eq!(p.len(), 1);
     assert_eq!(p[0]["fire_at"], later);
+    assert_eq!(p[0]["snoozed_from"], orig);
+    // Explicitly rescheduling replaces the snooze and clears snoozed_from.
+    let rescheduled = later + 3_600_000;
+    assert_eq!(remind(&h, id, Some(rescheduled)).await, StatusCode::OK);
+    let p2 = pending(&h).await;
+    assert_eq!(p2.len(), 1);
+    assert_eq!(p2[0]["fire_at"], rescheduled);
+    assert!(p2[0].get("snoozed_from").is_none());
 }
 
 #[tokio::test]
