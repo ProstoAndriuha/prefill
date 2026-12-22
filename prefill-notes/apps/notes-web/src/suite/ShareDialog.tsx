@@ -14,6 +14,35 @@ function message(e: unknown): string {
   return "Something went wrong. Try again.";
 }
 
+/** Format expiry timestamp as readable date/time string */
+function formatExpiry(ms: number | null): string {
+  if (!ms) return "Never expires";
+  const date = new Date(ms);
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** Convert ISO datetime string to milliseconds since epoch */
+function getExpiryMs(isoString: string): number | null {
+  if (!isoString) return null;
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return null;
+  return date.getTime();
+}
+
+/** Convert milliseconds to ISO datetime string for input field */
+function getExpiryInputValue(ms: number | null): string {
+  if (!ms) return "";
+  const date = new Date(ms);
+  // Return ISO string without timezone (for datetime-local input)
+  return date.toISOString().slice(0, 16);
+}
+
 type Mode = "onlyme" | "public" | "accounts";
 type ActiveMode = "public" | "accounts";
 
@@ -28,6 +57,8 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [email, setEmail] = useState("");
+  const [showExpiryPicker, setShowExpiryPicker] = useState(false);
+  const [expiryInput, setExpiryInput] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -71,6 +102,7 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
         public: mode === "public",
         owner_key: made.ownerKey,
         ciphertext: made.ciphertext,
+        expires_at: null,
       });
       setShare(created);
       setKey(made.key);
@@ -250,6 +282,45 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
     }
   }
 
+  async function updateExpiry() {
+    if (!share || busy) return;
+    setBusy("expiry");
+    setError("");
+    setNotice("");
+    try {
+      const expiryMs = getExpiryMs(expiryInput);
+      // Validate that expiry is in the future
+      if (expiryMs && expiryMs <= Date.now()) {
+        setError("Expiry date must be in the future.");
+        setBusy("");
+        return;
+      }
+      const updated = await api.updateShare(share.id, { expires_at: expiryMs });
+      setShare(updated);
+      setShowExpiryPicker(false);
+      setExpiryInput("");
+      setNotice(expiryMs ? `Link will expire on ${formatExpiry(expiryMs)}.` : "Link set to never expire.");
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function openExpiryEditor() {
+    setShowExpiryPicker(true);
+    setExpiryInput(getExpiryInputValue(share?.expires_at || null));
+    setError("");
+    setNotice("");
+  }
+
+  function cancelExpiryEditor() {
+    setShowExpiryPicker(false);
+    setExpiryInput("");
+    setError("");
+    setNotice("");
+  }
+
   return (
     <Modal close={onClose} label="Share view-only link">
       <div className="share-dialog">
@@ -373,6 +444,72 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
                     {busy === "update" ? "Updating…" : "Update shared view"}
                   </button>
                 </div>
+
+                {showExpiryPicker ? (
+                  <div className="share-expiry-editor">
+                    <label htmlFor="expiry-input">Set expiry date</label>
+                    <div className="share-expiry-row">
+                      <input
+                        id="expiry-input"
+                        type="datetime-local"
+                        value={expiryInput}
+                        onChange={(e) => setExpiryInput(e.target.value)}
+                        min={new Date().toISOString().slice(0, 16)}
+                      />
+                      <button
+                        type="button"
+                        className="solid"
+                        disabled={!!busy || !expiryInput}
+                        onClick={() => void updateExpiry()}
+                      >
+                        {busy === "expiry" ? "Setting…" : "Set"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!!busy}
+                        onClick={cancelExpiryEditor}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="share-expiry-actions">
+                      <button
+                        type="button"
+                        disabled={!!busy}
+                        onClick={async () => {
+                          setBusy("expiry");
+                          setError("");
+                          setNotice("");
+                          try {
+                            const updated = await api.updateShare(share.id, { expires_at: null });
+                            setShare(updated);
+                            setShowExpiryPicker(false);
+                            setNotice("Link set to never expire.");
+                          } catch (e) {
+                            setError(message(e));
+                          } finally {
+                            setBusy("");
+                          }
+                        }}
+                      >
+                        {busy === "expiry" ? "Clearing…" : "Never expire"}
+                      </button>
+                    </div>
+                  </div>
+                ) : share ? (
+                  <div className="share-expiry-info">
+                    <p className="share-note">
+                      Expires: <strong>{formatExpiry(share.expires_at)}</strong>
+                    </p>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={openExpiryEditor}
+                    >
+                      Edit expiry
+                    </button>
+                  </div>
+                ) : null}
 
                 <section className="share-people" aria-labelledby="share-people-h">
                   <h3 id="share-people-h">People with access</h3>

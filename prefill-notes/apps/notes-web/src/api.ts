@@ -73,6 +73,7 @@ export type OwnerShare = {
   public: boolean;
   owner_key: string;
   updated_at: number;
+  expires_at: number | null;
   grants: ShareGrant[];
 };
 export type SharedItem = {
@@ -146,7 +147,7 @@ export const api = {
   deleteBlob: (id: string) => call<{ ok: true }>(`/api/blobs/${id}`, {}, "DELETE"),
   deleteAccount: (currentAuthKey: string) => call<{ ok: true }>("/api/account/delete", { current_auth_key: currentAuthKey }),
   lookupAccount: (email: string) => call<{ id: string; public_key: string }>("/api/account/lookup", { email }),
-  createShare: (body: { token: string; item_id: string; public: boolean; owner_key: string; ciphertext: string }) =>
+  createShare: (body: { token: string; item_id: string; public: boolean; owner_key: string; ciphertext: string; expires_at?: number | null }) =>
     call<OwnerShare>("/api/shares", body),
   ownerShare: async (itemId: string): Promise<OwnerShare | null> => {
     try {
@@ -156,7 +157,7 @@ export const api = {
       throw e;
     }
   },
-  updateShare: (id: string, body: { public?: boolean; token?: string; ciphertext?: string }) =>
+  updateShare: (id: string, body: { public?: boolean; token?: string; ciphertext?: string; expires_at?: number | null }) =>
     call<OwnerShare>(`/api/shares/${id}`, body, "PUT"),
   deleteShare: (id: string) => call<{ ok: true }>(`/api/shares/${id}`, {}, "DELETE"),
   addShareGrant: (id: string, userId: string, email: string, wrappedKey: string) =>
