@@ -27,20 +27,10 @@ function formatExpiry(ms: number | null): string {
   });
 }
 
-/** Convert ISO datetime string to milliseconds since epoch */
-function getExpiryMs(isoString: string): number | null {
-  if (!isoString) return null;
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return null;
-  return date.getTime();
-}
-
-/** Convert milliseconds to ISO datetime string for input field */
-function getExpiryInputValue(ms: number | null): string {
-  if (!ms) return "";
-  const date = new Date(ms);
-  // Return ISO string without timezone (for datetime-local input)
-  return date.toISOString().slice(0, 16);
+function localMinute(ms: number | null): string {
+  if (ms == null) return "";
+  const offset = new Date(ms).getTimezoneOffset();
+  return new Date(ms - offset * 60_000).toISOString().slice(0, 16);
 }
 
 type Mode = "onlyme" | "public" | "accounts";
@@ -201,6 +191,7 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
     try {
       await api.deleteShare(share.id);
       setShare(null);
+      cancelExpiryEditor();
       setKey("");
       setMode("onlyme");
       setConfirmOff(false);
@@ -282,24 +273,17 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
     }
   }
 
-  async function updateExpiry() {
+  async function updateExpiry(expiryMs: number | null) {
     if (!share || busy) return;
     setBusy("expiry");
     setError("");
     setNotice("");
     try {
-      const expiryMs = getExpiryMs(expiryInput);
-      // Validate that expiry is in the future
-      if (expiryMs && expiryMs <= Date.now()) {
-        setError("Expiry date must be in the future.");
-        setBusy("");
-        return;
-      }
       const updated = await api.updateShare(share.id, { expires_at: expiryMs });
       setShare(updated);
       setShowExpiryPicker(false);
       setExpiryInput("");
-      setNotice(expiryMs ? `Link will expire on ${formatExpiry(expiryMs)}.` : "Link set to never expire.");
+      setNotice(expiryMs === null ? "Expiry removed." : "Expiry saved.");
     } catch (e) {
       setError(message(e));
     } finally {
@@ -309,7 +293,7 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
 
   function openExpiryEditor() {
     setShowExpiryPicker(true);
-    setExpiryInput(getExpiryInputValue(share?.expires_at || null));
+    setExpiryInput(localMinute(share?.expires_at ?? null));
     setError("");
     setNotice("");
   }
@@ -446,70 +430,39 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
                 </div>
 
                 {showExpiryPicker ? (
-                  <div className="share-expiry-editor">
-                    <label htmlFor="expiry-input">Set expiry date</label>
-                    <div className="share-expiry-row">
+                  <form className="share-link-block" onSubmit={(event) => {
+                    event.preventDefault();
+                    void updateExpiry(new Date(expiryInput).getTime());
+                  }}>
+                    <label htmlFor="expiry-input">Set expiry date (local time)</label>
+                    <div className="share-row-actions share-expiry">
                       <input
                         id="expiry-input"
                         type="datetime-local"
+                        required
+                        disabled={!!busy}
                         value={expiryInput}
                         onChange={(e) => setExpiryInput(e.target.value)}
-                        min={new Date().toISOString().slice(0, 16)}
+                        min={localMinute(Date.now() + 60_000)}
                       />
-                      <button
-                        type="button"
-                        className="solid"
-                        disabled={!!busy || !expiryInput}
-                        onClick={() => void updateExpiry()}
-                      >
-                        {busy === "expiry" ? "Setting…" : "Set"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!!busy}
-                        onClick={cancelExpiryEditor}
-                      >
-                        Cancel
-                      </button>
+                      <button type="submit" className="solid" disabled={!!busy || !expiryInput}>Set</button>
+                      <button type="button" disabled={!!busy} onClick={cancelExpiryEditor}>Cancel</button>
+                      {share.expires_at != null && (
+                        <button type="button" disabled={!!busy} onClick={() => void updateExpiry(null)}>
+                          Never expire
+                        </button>
+                      )}
                     </div>
-                    <div className="share-expiry-actions">
-                      <button
-                        type="button"
-                        disabled={!!busy}
-                        onClick={async () => {
-                          setBusy("expiry");
-                          setError("");
-                          setNotice("");
-                          try {
-                            const updated = await api.updateShare(share.id, { expires_at: null });
-                            setShare(updated);
-                            setShowExpiryPicker(false);
-                            setNotice("Link set to never expire.");
-                          } catch (e) {
-                            setError(message(e));
-                          } finally {
-                            setBusy("");
-                          }
-                        }}
-                      >
-                        {busy === "expiry" ? "Clearing…" : "Never expire"}
-                      </button>
-                    </div>
+                  </form>
+                ) : (
+                  <div className="share-row-actions share-expiry">
+                    <span className="share-note">
+                      {share.expires_at == null ? "Never expires" :
+                        `${share.expires_at <= Date.now() ? "Expired" : "Expires"} ${formatExpiry(share.expires_at)}`}
+                    </span>
+                    <button type="button" disabled={!!busy} onClick={openExpiryEditor}>Edit expiry</button>
                   </div>
-                ) : share ? (
-                  <div className="share-expiry-info">
-                    <p className="share-note">
-                      Expires: <strong>{formatExpiry(share.expires_at)}</strong>
-                    </p>
-                    <button
-                      type="button"
-                      disabled={!!busy}
-                      onClick={openExpiryEditor}
-                    >
-                      Edit expiry
-                    </button>
-                  </div>
-                ) : null}
+                )}
 
                 <section className="share-people" aria-labelledby="share-people-h">
                   <h3 id="share-people-h">People with access</h3>

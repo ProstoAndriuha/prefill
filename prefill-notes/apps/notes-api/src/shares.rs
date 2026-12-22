@@ -49,13 +49,25 @@ pub struct CreateRequest {
     expires_at: Option<i64>,
 }
 
+fn expiry_patch<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(d).map(Some)
+}
+
+fn deadline(ms: i64) -> Result<DateTime<Utc>, ApiError> {
+    DateTime::from_timestamp_millis(ms)
+        .filter(|time| *time > Utc::now())
+        .ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_expiry_date"))
+}
+
 #[derive(Deserialize)]
 pub struct UpdateRequest {
     public: Option<bool>,
     owner_key: Option<String>,
     token: Option<String>,
     ciphertext: Option<String>,
-    expires_at: Option<i64>,
+    // Omitted preserves the deadline, explicit null removes it.
+    #[serde(default, deserialize_with = "expiry_patch")]
+    expires_at: Option<Option<i64>>,
 }
 
 #[derive(Serialize)]
@@ -166,18 +178,7 @@ pub async fn create(
         return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
     }
 
-    // Validation of expires_at if exists
-    let expires_at = req
-        .expires_at
-        .map(|ms| {
-            if ms <= 0 {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_share"));
-            }
-            let secs = ms / 1000;
-            DateTime::<Utc>::from_timestamp(secs, 0)
-                .ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_expiry_date"))
-        })
-        .transpose()?;
+    let expires_at = req.expires_at.map(deadline).transpose()?;
 
     let new_size = ciphertext.len() as i64;
     let mut tx = state.db.begin().await.map_err(auth::db_error)?;
@@ -260,30 +261,19 @@ pub async fn update(
         }
     }
 
-    // Validate expires_at if provided
-    let next_expires_at = req
-        .expires_at
-        .map(|ms| {
-            if ms <= 0 {
-                return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_share"));
-            }
-            let secs = ms / 1000;
-            DateTime::<Utc>::from_timestamp(secs, 0)
-                .ok_or(ApiError(StatusCode::BAD_REQUEST, "invalid_expiry_date"))
-        })
-        .transpose()?;
+    let next_expires_at = req.expires_at.flatten().map(deadline).transpose()?;
 
     let mut tx = state.db.begin().await.map_err(auth::db_error)?;
     crate::members::lock(&mut tx, me.id).await?;
-    let old: Option<(i64, String, bool, String, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT octet_length(ciphertext)::BIGINT, owner_key, public, token, expires_at FROM shares WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+    let old: Option<(i64, String, bool, String)> = sqlx::query_as(
+        "SELECT octet_length(ciphertext)::BIGINT, owner_key, public, token FROM shares WHERE id = $1 AND owner_id = $2 FOR UPDATE",
     )
     .bind(id)
     .bind(me.id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(auth::db_error)?;
-    let Some((old_size, old_key, old_public, old_token, _old_expires_at)) = old else {
+    let Some((old_size, old_key, old_public, old_token)) = old else {
         return Err(ApiError(StatusCode::NOT_FOUND, "share_not_found"));
     };
     let next_size = new_cipher.as_ref().map_or(old_size, |c| c.len() as i64);
@@ -295,8 +285,8 @@ pub async fn update(
     let updated = async {
         let row: ShareRow = sqlx::query_as(
             "UPDATE shares SET public = $3, owner_key = $4, token = $5,
-                               ciphertext = COALESCE($6, ciphertext), 
-                               expires_at = COALESCE($7, expires_at),
+                               ciphertext = COALESCE($6, ciphertext),
+                               expires_at = CASE WHEN $8 THEN $7 ELSE expires_at END,
                                updated_at = now()
              WHERE id = $1 AND owner_id = $2
              RETURNING id, item_id, token, public, owner_key,
@@ -310,6 +300,7 @@ pub async fn update(
         .bind(next_token)
         .bind(new_cipher.as_deref())
         .bind(next_expires_at)
+        .bind(req.expires_at.is_some())
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -510,7 +501,7 @@ pub async fn shared(
 
     // Check if share has expired
     if let Some(expiry) = expires_at {
-        if expiry < Utc::now() {
+        if expiry <= Utc::now() {
             return Err(ApiError(StatusCode::NOT_FOUND, "share_not_found"));
         }
     }
@@ -568,4 +559,29 @@ pub async fn shared(
         owner: Some(false),
         item_id: None,
     }))
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+
+    #[test]
+    fn distinguish_missing_clear_and_set() {
+        let patch = |json| {
+            serde_json::from_str::<UpdateRequest>(json)
+                .unwrap()
+                .expires_at
+        };
+        assert_eq!(patch("{}"), None);
+        assert_eq!(patch(r#"{"expires_at":null}"#), Some(None));
+        assert_eq!(patch(r#"{"expires_at":123}"#), Some(Some(123)));
+    }
+
+    #[test]
+    fn validate_and_preserve_milliseconds() {
+        assert!(deadline(1).is_err());
+        assert!(deadline(i64::MAX).is_err());
+        let ms = Utc::now().timestamp_millis() + 60_123;
+        assert_eq!(deadline(ms).ok().map(|d| d.timestamp_millis()), Some(ms));
+    }
 }
