@@ -5,6 +5,7 @@ import { vault } from "../crypto/client";
 import { burstOn } from "../celebrate";
 import { Modal } from "./Modal";
 import { buildSharePayload, shareUrl } from "./share";
+import { publishShareSnapshot } from "./share-snapshot";
 import type { Item } from "./storage";
 
 function message(e: unknown): string {
@@ -49,6 +50,7 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
   const [email, setEmail] = useState("");
   const [showExpiryPicker, setShowExpiryPicker] = useState(false);
   const [expiryInput, setExpiryInput] = useState("");
+  const [staleConflict, setStaleConflict] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -119,8 +121,14 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
       const token = await vault.newShareToken();
       const payload = await buildSharePayload(item, items);
       const ciphertext = await vault.updateShare(item.id, share.owner_key, token, payload);
-      const updated = await api.updateShare(share.id, { public: next === "public", token, ciphertext });
+      const updated = await api.updateShare(share.id, {
+        public: next === "public",
+        token,
+        ciphertext,
+        expected_revision: share.revision,
+      });
       setShare(updated);
+      setStaleConflict(false);
       setMode(next);
       setConfirmOff(false);
       setNotice(
@@ -203,19 +211,56 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
     }
   }
 
+  async function refreshShareState() {
+    if (busy) return;
+    setBusy("refresh");
+    setError("");
+    setNotice("");
+    try {
+      const latest = await api.ownerShare(item.id);
+      if (latest) {
+        const rawKey = await vault.ownerShareKey(item.id, latest.owner_key).catch(() => "");
+        setShare(latest);
+        setKey(rawKey);
+        setMode(latest.public ? "public" : "accounts");
+        setStaleConflict(false);
+        setNotice("Share state refreshed. Review and update again if you still want to publish.");
+      } else {
+        setShare(null);
+        setKey("");
+        setMode("onlyme");
+        setStaleConflict(false);
+        setNotice("Sharing was turned off elsewhere.");
+      }
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function updateSnapshot() {
     if (!share || busy) return;
     setBusy("update");
     setError("");
     setNotice("");
     try {
-      const payload = await buildSharePayload(item, items);
-      const ciphertext = await vault.updateShare(item.id, share.owner_key, share.token, payload);
-      const updated = await api.updateShare(share.id, { ciphertext });
-      setShare(updated);
-      setNotice("Shared view updated to the latest version.");
-    } catch (e) {
-      setError(message(e));
+      const res = await publishShareSnapshot({
+        share,
+        encryptSnapshot: async (s) => {
+          const payload = await buildSharePayload(item, items);
+          return vault.updateShare(item.id, s.owner_key, s.token, payload);
+        },
+        updateShare: (id, body) => api.updateShare(id, body),
+      });
+      if (res.ok) {
+        setShare(res.share);
+        setStaleConflict(false);
+        setNotice("Shared view updated to the latest version.");
+      } else {
+        if (res.conflict) setStaleConflict(true);
+        setError(message(res.error));
+      }
     } finally {
       setBusy("");
     }
@@ -427,6 +472,15 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
                   >
                     {busy === "update" ? "Updating…" : "Update shared view"}
                   </button>
+                  {staleConflict && (
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() => void refreshShareState()}
+                    >
+                      {busy === "refresh" ? "Refreshing…" : "Refresh share"}
+                    </button>
+                  )}
                 </div>
 
                 {showExpiryPicker ? (
