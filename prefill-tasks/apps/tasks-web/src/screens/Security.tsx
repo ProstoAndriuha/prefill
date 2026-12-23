@@ -27,7 +27,7 @@ export function AccountSections({ me, onChanged, onSignedOut, onBack, section }:
         <div id="profile" className="flex scroll-mt-6 flex-col gap-4">
           <h2 className={head}>Profile</h2>
           <p className="text-[14px]">
-            Signed in as <span className="font-medium">{me.user.email}</span>. One prefill account works in Notes, Journal, Tasks, Drive, Docs and Sheets.
+            Signed in as <span className="font-medium">{me.user.email}</span>. One prefill account works in Notes, Journal, Tasks, Drive, Docs, Sheets and Books.
           </p>
           <ChangeEmail me={me} />
           <div>
@@ -274,7 +274,7 @@ function PlanCard({ me, onChanged, onBack }: { me: Me; onChanged: (me: Me) => vo
         <p className="text-[14px]">
           <span className="font-medium">{me.plan.name}</span> · {formatBytes(used)} of {formatBytes(limit)} used
         </p>
-        <p className="text-[13px] leading-[1.55] text-muted">Your plan and storage are shared by every prefill app you use: Notes, Journal, Tasks, Drive, Docs and Sheets.</p>
+        <p className="text-[13px] leading-[1.55] text-muted">Your plan and storage are shared by every prefill app you use: Notes, Journal, Tasks, Drive, Docs, Sheets and Books.</p>
         <div role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used} className="flex gap-[2px]">
           {Array.from({ length: 20 }, (_, i) => (
             <span key={i} className={`h-2 flex-1 ${used > 0 && i < Math.max(1, Math.round((used / limit) * 20)) ? "bg-ink" : "bg-hair"}`} />
@@ -405,7 +405,7 @@ function DeleteAccount({ me }: { me: Me }) {
       <form onSubmit={submit} className="flex flex-col gap-4 p-6">
         <h2 id="delete" className="scroll-mt-6 text-[17px] font-semibold">Delete account</h2>
         <p className="text-[13.5px] leading-[1.55] text-muted">
-          This deletes your prefill account, which you use for Notes, Journal, Tasks, Drive, Docs and Sheets. Everything you stored in every prefill app is removed from our server, and a paid plan ends. It can't be undone. Export from each app first if you want a copy.
+          This deletes your prefill account, which you use for Notes, Journal, Tasks, Drive, Docs, Sheets and Books. Everything you stored in every prefill app is removed from our server, and a paid plan ends. It can't be undone. Export from each app first if you want a copy.
         </p>
         {!open ? (
           <Button type="button" variant="plain" onClick={() => setOpen(true)}>Delete my account…</Button>

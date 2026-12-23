@@ -1,4 +1,4 @@
-import { freeBooks, type FreeBook } from "./free-books";
+import { freeBooks, type FreeBook } from "./free-books.ts";
 
 export const sources = ["gutenberg", "openlibrary", "standard"] as const;
 export type CatalogSource = (typeof sources)[number];
@@ -25,16 +25,19 @@ export type SearchOptions = {
 };
 type CachedPage = { expires: number; page: SearchPage };
 const pages = new Map<string, CachedPage>();
-const retryAfter = new Map<CatalogSource, number>();
+const retryAfter = new Map<CatalogSource, CatalogError>();
+const MAX_AUTO_WAIT = 3000;
 const TTL = 5 * 60 * 1000;
 const MAX_STALE = 30 * 60 * 1000;
 
 export class CatalogError extends Error {
-  constructor(
-    message: string,
-    readonly retryAt = 0,
-  ) {
+  readonly retryAt: number;
+  readonly rateLimited: boolean;
+
+  constructor(message: string, retryAt = 0, rateLimited = false) {
     super(message);
+    this.retryAt = retryAt;
+    this.rateLimited = rateLimited;
   }
 }
 
@@ -118,17 +121,44 @@ export function decodeBook(value: unknown, source: CatalogSource, genre = ""): D
 }
 
 export async function searchCatalog(options: SearchOptions, signal: AbortSignal): Promise<SearchPage> {
+  // The popular shelf may have used this library's current one-second slot.
+  // Wait once for a short 429, keeping other libraries independent and available.
+  try {
+    return await requestPage(options, signal);
+  } catch (error) {
+    if (signal.aborted || !(error instanceof CatalogError) || !error.rateLimited) throw error;
+    const wait = error.retryAt - Date.now();
+    if (wait > MAX_AUTO_WAIT) throw error;
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", cancel);
+        resolve();
+      }, Math.max(0, wait) + 50);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+    // Recheck cache and source cooldown, even if another request extended it.
+    return requestPage(options, signal);
+  }
+}
+
+async function requestPage(options: SearchOptions, signal: AbortSignal): Promise<SearchPage> {
+  signal.throwIfAborted();
   const key = JSON.stringify(options);
   const entry = pages.get(key);
   const now = Date.now();
   const cached = entry && now - entry.expires < MAX_STALE ? entry : undefined;
   if (entry && !cached) pages.delete(key);
   if (cached && cached.expires > now) return cached.page;
-  const retry = retryAfter.get(options.source) || 0;
-  if (retry > now) {
+  const retry = retryAfter.get(options.source);
+  if (retry && retry.retryAt > now) {
     if (cached) return cached.page;
-    throw new CatalogError(sourceNames[options.source] + " is temporarily busy.", retry);
+    throw retry;
   }
+  retryAfter.delete(options.source);
   const query = new URLSearchParams({
     source: options.source,
     q: options.q,
@@ -145,20 +175,31 @@ export async function searchCatalog(options: SearchOptions, signal: AbortSignal)
     });
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as { retry_after_secs?: number; error?: string };
-      const seconds = Math.max(1, Math.min(3600, Number(response.headers.get("retry-after")) || body.retry_after_secs || 30));
-      const retryAt = response.status === 429 || response.status >= 500 ? Date.now() + seconds * 1000 : 0;
-      if (retryAt) retryAfter.set(options.source, retryAt);
-      if (cached && retryAt) return cached.page;
-      throw new CatalogError(
-        response.status === 429 ? "This library is receiving too many requests." : "This library is unavailable right now.",
+      signal.throwIfAborted();
+      const header = response.headers.get("retry-after")?.trim();
+      const seconds = header && /^\d+$/.test(header) ? Number(header) : body.retry_after_secs;
+      const delay = header && !/^\d+$/.test(header) ? Date.parse(header) - Date.now() : Number(seconds) * 1000;
+      const limited = response.status === 429;
+      const retryAt = limited || response.status >= 500
+        ? Date.now() + Math.max(1000, Number.isFinite(delay) ? delay : 30000)
+        : 0;
+      const error = new CatalogError(
+        limited ? "This library is receiving too many requests." : "This library is unavailable right now.",
         retryAt,
+        limited,
       );
+      if (retryAt) {
+        const existing = retryAfter.get(options.source);
+        if (!existing || existing.retryAt < retryAt) retryAfter.set(options.source, error);
+        if (cached) return cached.page;
+        throw retryAfter.get(options.source)!;
+      }
+      throw error;
     }
     const page = (await response.json()) as SearchPage;
     if (!Array.isArray(page.books)) throw new CatalogError("The library returned an invalid response.");
     if (pages.size >= 150) pages.delete(pages.keys().next().value!);
     pages.set(key, { expires: Date.now() + TTL, page });
-    retryAfter.delete(options.source);
     return page;
   } catch (error) {
     if (signal.aborted) throw error;
