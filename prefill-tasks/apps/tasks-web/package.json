@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "node --test src/download.test.ts src/crypto/vault.test.ts src/icons.test.ts src/report.test.ts src/tasks/model.test.ts src/tasks/plan.test.ts"
+    "test": "node --test src/download.test.ts src/crypto/vault.test.ts src/icons.test.ts src/report.test.ts src/tasks/model.test.ts src/tasks/plan.test.ts src/tasks/pushNote.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",

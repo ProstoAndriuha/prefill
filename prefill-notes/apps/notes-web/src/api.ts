@@ -74,6 +74,7 @@ export type OwnerShare = {
   token: string;
   public: boolean;
   owner_key: string;
+  revision: number;
   updated_at: number;
   expires_at: number | null;
   grants: ShareGrant[];
@@ -159,7 +160,7 @@ export const api = {
       throw e;
     }
   },
-  updateShare: (id: string, body: { public?: boolean; token?: string; ciphertext?: string; expires_at?: number | null }) =>
+  updateShare: (id: string, body: { public?: boolean; token?: string; ciphertext?: string; expected_revision?: number; expires_at?: number | null }) =>
     call<OwnerShare>(`/api/shares/${id}`, body, "PUT"),
   deleteShare: (id: string) => call<{ ok: true }>(`/api/shares/${id}`, {}, "DELETE"),
   addShareGrant: (id: string, userId: string, email: string, wrappedKey: string) =>
@@ -180,6 +181,7 @@ const MESSAGES: Record<string, string> = {
   storage_full: "You're out of storage. Delete something, or upgrade for more room.",
   email_unverified: "Verify your email address first.",
   version_conflict: "This changed somewhere else.",
+  share_conflict: "This share changed elsewhere. Select “Refresh share” to review the latest settings.",
   invalid_recovery: "That email and recovery key don't match.",
   unauthorized: "You need to sign in first.",
   same_email: "That is already your email address.",

@@ -215,6 +215,8 @@ export function Settings({ store, lists, account, remote, section, onRetag, onCl
 
 type PrefProps = { prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void };
 
+import { formatTestPushNote } from "./pushNote";
+
 function Reminders({ prefs, setPrefs, remote }: PrefProps & { remote: boolean }) {
   const [devices, setDevices] = useState<PushDevice[] | null>(null);
   const [here, setHere] = useState<string | null>(null);
@@ -249,8 +251,8 @@ function Reminders({ prefs, setPrefs, remote }: PrefProps & { remote: boolean })
     });
   const test = () =>
     run(async () => {
-      const { sent } = await api.testPush();
-      setNote(sent === 0 ? "No device took it. Turn reminders on here first." : `Sent to ${sent === 1 ? "one device" : `${sent} devices`}.`);
+      const result = await api.testPush();
+      setNote(formatTestPushNote(result));
     });
   const remove = (d: PushDevice) => run(() => (d.endpoint === here ? disablePush() : api.removePushDevice(d.id)));
 

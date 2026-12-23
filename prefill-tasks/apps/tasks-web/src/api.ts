@@ -62,10 +62,12 @@ export type Billing = {
 
 export type DeviceSession = { id: string; device: string; created_at: string; last_seen_at: string; current: boolean };
 
-export type ServerReminder = { record_id: string; fire_at: number };
+export type ServerReminder = { record_id: string; fire_at: number; snoozed_from?: number | null };
 
 /** A browser that gets reminders. The server knows its push address and a name, nothing else. */
 export type PushDevice = { id: string; endpoint: string; label: string; paused: boolean; created_at: number; last_sent_at: number | null };
+
+export type TestPushResult = { sent: number; attempted: number; failed: number; expired: number };
 
 export const api = {
   reminders: () => call<ServerReminder[]>("/api/reminders"),
@@ -75,7 +77,7 @@ export const api = {
   pushDevices: () => call<PushDevice[]>("/api/push/subscriptions"),
   pausePushDevice: (id: string, paused: boolean) => call<{ ok: true }>(`/api/push/subscriptions/${id}`, { paused }, "PATCH"),
   removePushDevice: (id: string) => call<{ ok: true }>(`/api/push/subscriptions/${id}`, undefined, "DELETE"),
-  testPush: () => call<{ sent: number }>("/api/push/test", {}),
+  testPush: () => call<TestPushResult>("/api/push/test", {}),
   unsubscribePush: (endpoint: string) => call<{ ok: true }>(`/api/push/subscriptions?endpoint=${encodeURIComponent(endpoint)}`, undefined, "DELETE"),
   /** The signed-in account, or null when there is no session. */
   async me(): Promise<Me | null> {
