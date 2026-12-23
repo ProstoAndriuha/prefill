@@ -8,6 +8,14 @@ function entryFireAt(entry: ServerReminderEntry): number {
   return typeof entry === "number" ? entry : entry.fireAt;
 }
 
+// An open tab cannot see snoozes made by the service worker or another device.
+// Check the server again before treating elapsed reminders as cancellations.
+export function needsReminderRefresh(server: Map<string, ServerReminderEntry> | null, now = Date.now()): boolean {
+  if (!server) return true;
+  for (const entry of server.values()) if (entryFireAt(entry) <= now - 60_000) return true;
+  return false;
+}
+
 function entrySnoozedFrom(entry: ServerReminderEntry): number | null {
   return typeof entry === "number" ? null : (entry.snoozedFrom ?? null);
 }

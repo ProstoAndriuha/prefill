@@ -5,7 +5,7 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { refreshPush } from "./push";
-import { syncReminders, wanted, type ServerReminderEntry } from "./remindPlan";
+import { needsReminderRefresh, syncReminders, wanted, type ServerReminderEntry } from "./remindPlan";
 import type { Entry, Task } from "./types";
 import type { RemindOptions } from "./when";
 
@@ -36,15 +36,17 @@ export function useReminderSync(
       if (busy.current) return;
       busy.current = true;
       try {
-        if (!server.current) {
+        const now = Date.now();
+        if (!server.current || needsReminderRefresh(server.current, now)) {
+          const initial = !server.current;
           server.current = new Map(
             (await api.reminders()).map((r) => [r.record_id, { fireAt: r.fire_at, snoozedFrom: r.snoozed_from ?? null }]),
           );
-          void refreshPush();
+          if (initial) void refreshPush();
         }
         const { capacityExceeded, retryableError } = await syncReminders(
           server.current,
-          wanted(latest.current, Date.now(), opts.current, server.current),
+          wanted(latest.current, now, opts.current, server.current),
           (id, at) => api.setReminder(id, at),
         );
         reportCapacity.current?.(capacityExceeded ? CAPACITY_MESSAGE : null);

@@ -499,7 +499,7 @@ where
             }
             Err(e) => {
                 report.failed += 1;
-                tracing::warn!(error = %e, "push failed");
+                tracing::warn!(error = %e.without_url(), "push failed");
             }
         }
     }

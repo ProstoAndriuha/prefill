@@ -5,7 +5,7 @@ import { vault } from "../crypto/client";
 import { burstOn } from "../celebrate";
 import { Modal } from "./Modal";
 import { buildSharePayload, shareUrl } from "./share";
-import { publishShareSnapshot } from "./share-snapshot";
+import { isShareConflictError, publishShareSnapshot } from "./share-snapshot";
 import type { Item } from "./storage";
 
 function message(e: unknown): string {
@@ -137,6 +137,7 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
           : "Only people you add can view the new link. Old links no longer work.",
       );
     } catch (e) {
+      if (isShareConflictError(e)) setStaleConflict(true);
       setError(message(e));
       if (mode === "onlyme") {
         setMode(modeBeforeOff);
@@ -199,6 +200,7 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
     try {
       await api.deleteShare(share.id);
       setShare(null);
+      setStaleConflict(false);
       cancelExpiryEditor();
       setKey("");
       setMode("onlyme");
@@ -218,13 +220,14 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
     setNotice("");
     try {
       const latest = await api.ownerShare(item.id);
+      cancelExpiryEditor();
       if (latest) {
         const rawKey = await vault.ownerShareKey(item.id, latest.owner_key).catch(() => "");
         setShare(latest);
         setKey(rawKey);
         setMode(latest.public ? "public" : "accounts");
         setStaleConflict(false);
-        setNotice("Share state refreshed. Review and update again if you still want to publish.");
+        setNotice("Sharing settings refreshed. Review them before trying again.");
       } else {
         setShare(null);
         setKey("");
@@ -324,12 +327,14 @@ export function ShareDialog({ item, me, items = [], onClose }: { item: Item; me:
     setError("");
     setNotice("");
     try {
-      const updated = await api.updateShare(share.id, { expires_at: expiryMs });
+      const updated = await api.updateShare(share.id, { expires_at: expiryMs, expected_revision: share.revision });
       setShare(updated);
+      setStaleConflict(false);
       setShowExpiryPicker(false);
       setExpiryInput("");
       setNotice(expiryMs === null ? "Expiry removed." : "Expiry saved.");
     } catch (e) {
+      if (isShareConflictError(e)) setStaleConflict(true);
       setError(message(e));
     } finally {
       setBusy("");

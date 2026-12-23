@@ -179,7 +179,7 @@ const MESSAGES: Record<string, string> = {
   storage_full: "You're out of storage. Delete something, or upgrade for more room.",
   email_unverified: "Verify your email address first.",
   version_conflict: "This changed somewhere else.",
-  share_conflict: "A newer shared snapshot was already published. Refresh before updating again.",
+  share_conflict: "This share changed elsewhere. Select “Refresh share” to review the latest settings.",
   invalid_recovery: "That email and recovery key don't match.",
   unauthorized: "You need to sign in first.",
   same_email: "That is already your email address.",

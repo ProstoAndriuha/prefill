@@ -1,5 +1,5 @@
 // The task model's pure parts, run with Node's test runner: `pnpm --filter @prefill/tasks-web test`.
-import { diff, syncReminders, wanted } from "./remindPlan.ts";
+import { diff, needsReminderRefresh, syncReminders, wanted } from "./remindPlan.ts";
 import { followingDue, nextDue, parseWhen, remindAt, repeatLabel } from "./when.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -518,6 +518,9 @@ test("snoozed reminder survives fresh sync at 9:05 for 10:00 delivery, and cance
   // Server state after 9:00 AM delivery + snooze until 10:00 AM.
   const server = new Map([[openTask.id, { fireAt: at10am, snoozedFrom: at9am }]]);
   const calls: Array<[string, number | null]> = [];
+
+  assert.equal(needsReminderRefresh(new Map([[openTask.id, at9am]]), at905), true);
+  assert.equal(needsReminderRefresh(server, at905), false);
 
   // 1. Fresh sync at 9:05 AM (reload or another device): must NOT cancel or overwrite the 10:00 AM snooze.
   await syncReminders(server, wanted([openTask], at905, {}, server), async (id, fireAt) => {
