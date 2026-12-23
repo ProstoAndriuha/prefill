@@ -65,9 +65,20 @@ pub struct UpdateRequest {
     owner_key: Option<String>,
     token: Option<String>,
     ciphertext: Option<String>,
+    /// Expected current revision of the share; if set and mismatched, the update is rejected with 409.
+    expected_revision: Option<i64>,
     // Omitted preserves the deadline, explicit null removes it.
     #[serde(default, deserialize_with = "expiry_patch")]
     expires_at: Option<Option<i64>>,
+}
+
+fn check_expected_revision(current: i64, expected: Option<i64>) -> Result<(), ApiError> {
+    if let Some(exp) = expected {
+        if exp != current {
+            return Err(ApiError(StatusCode::CONFLICT, "share_conflict"));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -91,6 +102,7 @@ pub struct ShareOut {
     token: String,
     public: bool,
     owner_key: String,
+    revision: i64,
     updated_at: i64,
     grants: Vec<GrantOut>,
     expires_at: Option<i64>,
@@ -103,6 +115,7 @@ struct ShareRow {
     token: String,
     public: bool,
     owner_key: String,
+    revision: i64,
     updated_at: i64,
     expires_at: Option<i64>,
 }
@@ -113,6 +126,7 @@ pub struct ShareSummary {
     item_id: Uuid,
     token: String,
     public: bool,
+    revision: i64,
     updated_at: i64,
     expires_at: Option<i64>,
 }
@@ -148,6 +162,7 @@ fn into_out(row: ShareRow, grants: Vec<GrantOut>) -> ShareOut {
         token: row.token,
         public: row.public,
         owner_key: row.owner_key,
+        revision: row.revision,
         updated_at: row.updated_at,
         expires_at: row.expires_at,
         grants,
@@ -198,7 +213,7 @@ pub async fn create(
         let row: ShareRow = sqlx::query_as(
             "INSERT INTO shares (token, owner_id, item_id, public, owner_key, ciphertext, expires_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
-             RETURNING id, item_id, token, public, owner_key,
+             RETURNING id, item_id, token, public, owner_key, revision,
                        (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
                        (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at",
         )
@@ -265,17 +280,18 @@ pub async fn update(
 
     let mut tx = state.db.begin().await.map_err(auth::db_error)?;
     crate::members::lock(&mut tx, me.id).await?;
-    let old: Option<(i64, String, bool, String)> = sqlx::query_as(
-        "SELECT octet_length(ciphertext)::BIGINT, owner_key, public, token FROM shares WHERE id = $1 AND owner_id = $2 FOR UPDATE",
+    let old: Option<(i64, String, bool, String, i64)> = sqlx::query_as(
+        "SELECT octet_length(ciphertext)::BIGINT, owner_key, public, token, revision FROM shares WHERE id = $1 AND owner_id = $2 FOR UPDATE",
     )
     .bind(id)
     .bind(me.id)
     .fetch_optional(&mut *tx)
     .await
     .map_err(auth::db_error)?;
-    let Some((old_size, old_key, old_public, old_token)) = old else {
+    let Some((old_size, old_key, old_public, old_token, old_revision)) = old else {
         return Err(ApiError(StatusCode::NOT_FOUND, "share_not_found"));
     };
+    check_expected_revision(old_revision, req.expected_revision)?;
     let next_size = new_cipher.as_ref().map_or(old_size, |c| c.len() as i64);
     let delta = next_size - old_size;
     let reserved = crate::members::reserve(&state, me.id, delta).await?;
@@ -287,9 +303,10 @@ pub async fn update(
             "UPDATE shares SET public = $3, owner_key = $4, token = $5,
                                ciphertext = COALESCE($6, ciphertext),
                                expires_at = CASE WHEN $8 THEN $7 ELSE expires_at END,
+                               revision = revision + 1,
                                updated_at = now()
              WHERE id = $1 AND owner_id = $2
-             RETURNING id, item_id, token, public, owner_key,
+             RETURNING id, item_id, token, public, owner_key, revision,
                        (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
                        (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at",
         )
@@ -356,7 +373,7 @@ pub async fn item_share(
 ) -> Result<Json<ShareOut>, ApiError> {
     let me = auth::me(&state, &headers).await?;
     let row: ShareRow = sqlx::query_as(
-        "SELECT id, item_id, token, public, owner_key,
+        "SELECT id, item_id, token, public, owner_key, revision,
                 (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
                 (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at
          FROM shares WHERE owner_id = $1 AND item_id = $2",
@@ -376,8 +393,8 @@ pub async fn list(
     headers: HeaderMap,
 ) -> Result<Json<ListOut>, ApiError> {
     let me = auth::me(&state, &headers).await?;
-    let rows: Vec<(Uuid, Uuid, String, bool, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT id, item_id, token, public, (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
+    let rows: Vec<(Uuid, Uuid, String, bool, i64, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT id, item_id, token, public, revision, (extract(epoch FROM updated_at) * 1000)::BIGINT AS updated_at,
                 (extract(epoch FROM expires_at) * 1000)::BIGINT AS expires_at
          FROM shares WHERE owner_id = $1 ORDER BY created_at",
     )
@@ -388,11 +405,12 @@ pub async fn list(
     let shares = rows
         .into_iter()
         .map(
-            |(id, item_id, token, public, updated_at, expires_at)| ShareSummary {
+            |(id, item_id, token, public, revision, updated_at, expires_at)| ShareSummary {
                 id,
                 item_id,
                 token,
                 public,
+                revision,
                 updated_at,
                 expires_at,
             },
@@ -583,5 +601,14 @@ mod expiry_tests {
         assert!(deadline(i64::MAX).is_err());
         let ms = Utc::now().timestamp_millis() + 60_123;
         assert_eq!(deadline(ms).ok().map(|d| d.timestamp_millis()), Some(ms));
+    }
+
+    #[test]
+    fn expected_revision_rejects_stale_and_accepts_current_or_omitted() {
+        assert!(check_expected_revision(2, None).is_ok());
+        assert!(check_expected_revision(2, Some(2)).is_ok());
+        let err = check_expected_revision(2, Some(1)).unwrap_err();
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        assert_eq!(err.code, "share_conflict");
     }
 }
