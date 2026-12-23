@@ -8,7 +8,7 @@ const suite: Plugin = {
   name: "prefill-suite-paths",
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
-      req.url = req.url?.replace(/^\/(drive|docs|sheets)(?:\/(?!api\/)|$)/, "/notes/");
+      req.url = req.url?.replace(/^\/(drive|docs|sheets|books)(?:\/(?!api\/)|$)/, "/notes/");
       next();
     });
   },
@@ -27,9 +27,9 @@ export default defineConfig({
   server: {
     port: 5181,
     proxy: {
-      "^/(notes|docs|sheets|drive)/api/(auth|account|billing)": to(8090),
+      "^/(notes|docs|sheets|books|drive)/api/(auth|account|billing)": to(8090),
       "/notes/api": to(8080),
-      "^/(drive|docs|sheets)/api/": to(8084),
+      "^/(drive|docs|sheets|books)/api/": to(8084),
       "/journal/": "http://localhost:5182",
       "/tasks/": "http://localhost:5183",
     },

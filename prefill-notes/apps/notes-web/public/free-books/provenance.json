@@ -1,0 +1,74 @@
+[
+  {
+    "repository": "https://github.com/standardebooks/jane-austen_pride-and-prejudice",
+    "commit": "91ffbebc833e7e4d06730afbb81a6024dc92e7cc",
+    "epubSha256": "580c1c2ab25ce1e3a0eaf59cf71b6e488882d4330da310dfc2397be3a336a7af",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/mary-shelley_frankenstein",
+    "commit": "ada1de28360d7392f761c68af9fea2bc9bb4f3a5",
+    "epubSha256": "51e678aa73531c5b8ac57e7f3b7a4548f8875164a256cd6213c1c990064b30f6",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/kate-chopin_the-awakening",
+    "commit": "53452594eafd5e1766bc1323cd34a3ced0beeb28",
+    "epubSha256": "6f879d7c25e79781701b6c23d41ea8e3adb224f1d6a05f9891e90fa337bfb57e",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/h-g-wells_the-time-machine",
+    "commit": "fbd98543d4195ffdd8dbb90facb4309223bcb147",
+    "epubSha256": "1ab0b65f1682f208339c0848ba27b548ffa9da56f936792654df2cae648e7e8a",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/arthur-conan-doyle_the-adventures-of-sherlock-holmes",
+    "commit": "c01033faf1a518ce2d24cc1bfa0f7b96c6a370a4",
+    "epubSha256": "a3d123878fff9f42aec17f2eea079265f37bf875b73a3f5002f47c81d0ccbbdb",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/robert-louis-stevenson_treasure-island",
+    "commit": "5fcd77dc7a3814c11d258ad2364b9303c387b687",
+    "epubSha256": "09880f51faa8a7c4de79647ef3bb810a0ee73d93e89ef69eae0489f20c110075",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/charlotte-bronte_jane-eyre",
+    "commit": "6a2cb554ef80e6fd0882dcecab4fc06ce2298526",
+    "epubSha256": "5defa290f60123f7a7671643ce6a920c0837ce0cf64695a9ef3f5623487f8b62",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/emily-bronte_wuthering-heights",
+    "commit": "69a0452a15a67f9c0f3119efe53115adb269d738",
+    "epubSha256": "cf3d5b9405781eb374d018c0883dfeca72249d060c5fe361e8076482719a0bcf",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/herman-melville_moby-dick",
+    "commit": "3303b6a7dccbcb9e341819ba4cc840b38b36907f",
+    "epubSha256": "c0521a4fdbd50f70a8e00be831fcf57c5c7c5131f74857c11d852ab366c86062",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/oscar-wilde_the-picture-of-dorian-gray",
+    "commit": "fddca514b83fea1926433e29546e1f814f7d1068",
+    "epubSha256": "52a21ba6d809328c12d4005439d1cad261fa7120810f301e7bf32faae471967b",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/henry-david-thoreau_walden",
+    "commit": "73623f64b08fbb42c5c5fee2a057f3e5e8b69dfa",
+    "epubSha256": "7e0e61c70116141aac1bea65bf1456c13fabf476ca4648eb354503076e73714c",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  },
+  {
+    "repository": "https://github.com/standardebooks/oscar-wilde_the-importance-of-being-earnest",
+    "commit": "4be5d9a1ff2fb28166a2e48fa06e06f855f91cd2",
+    "epubSha256": "5ba8abbd33cd6bea128f5082cc252440f863f76a608800ae21f678170b53ef58",
+    "license": "The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).\n"
+  }
+]

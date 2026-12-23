@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-const products = ["notes", "drive", "docs", "sheets", "journal", "tasks"];
+const products = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks"];
 const landings = ["notes", "journal", "tasks"];
 const env = { ...process.env };
 for (const product of landings) {
@@ -32,6 +32,13 @@ function offlineFiles(product) {
   }
   visit("index.html");
   visit(`src/products/${product}.tsx`);
+  if (product === "books") {
+    for (const key of Object.keys(manifest)) {
+      if (/suite\/books\/(Books|Reader|export)\.tsx?$/.test(key)) visit(key);
+      if (/assets\/(crypto\.worker|pdf\.worker)/.test(manifest[key].file)) visit(key);
+    }
+    for(const icon of ["favicon.svg","apple-touch-icon.png","manifest.webmanifest"])files.add("/books/"+icon);
+  }
   if (product === "notes") {
     const shell = Object.keys(manifest).find((key) => key.endsWith("/notes-web/src/screens/Shell.tsx"));
     if (!shell) throw Error("Missing Notes shell");
@@ -45,16 +52,19 @@ function offlineFiles(product) {
 }
 rmSync("dist/app/.vite", { recursive: true, force: true });
 for (const product of products) {
-  const source = ["drive", "docs", "sheets"].includes(product) ? "notes" : product;
-  cpSync(`prefill-${source}/apps/${source}-web/public`, `dist/app/${product}`, { recursive: true });
+  const source = ["drive", "docs", "sheets", "books"].includes(product) ? "notes" : product;
+  cpSync(`prefill-${source}/apps/${source}-web/public`, `dist/app/${product}`, {
+    recursive: true,
+    filter: (path) => product === "books" || !path.endsWith("/free-books"),
+  });
   if (source !== product) {
     copyFileSync(`dist/app/${product}/manifest-${product}.webmanifest`, `dist/app/${product}/manifest.webmanifest`);
   }
-  if (["notes", "journal", "tasks"].includes(product)) {
+  if (["notes", "journal", "tasks","books"].includes(product)) {
     const file = `dist/app/${product}/sw.js`;
     const files = offlineFiles(product);
     const version = createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 16);
-    const worker = readFileSync(file, "utf8").replace('const VERSION = "v1";', `const VERSION = "${version}";`);
+    const worker = readFileSync(product==="books" ? "dist/app/books/books-sw.js" : file, "utf8").replace('const VERSION = "v1";', `const VERSION = "${version}";`);
     writeFileSync(file, worker + `
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {

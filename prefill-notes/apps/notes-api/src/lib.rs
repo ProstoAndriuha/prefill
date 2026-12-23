@@ -9,6 +9,7 @@ use prefill_service_config::Config;
 
 mod auth;
 mod blobs;
+mod discovery;
 mod members;
 mod observe;
 mod records;
@@ -59,6 +60,7 @@ pub struct AppState {
     pub db: PgPool,
     pub limits: Arc<Limits>,
     pub trust_proxy: bool,
+    pub(crate) discovery: Arc<discovery::Gateway>,
     /// The shared prefill account service: sessions, plans and storage.
     pub accounts: Arc<prefill_account::Accounts>,
     /// None until R2 (or another S3-compatible bucket) is configured.
@@ -122,7 +124,8 @@ async fn health(State(state): State<AppState>) -> StatusCode {
     }
 }
 
-fn router(state: AppState) -> Router {
+fn router(state: AppState, books_enabled: bool) -> Router {
+    let discovery = if books_enabled { discovery::routes() } else { Router::new() };
     Router::new()
         .route("/api/health", get(health))
         .route("/api/waitlist", post(waitlist::signup))
@@ -133,6 +136,7 @@ fn router(state: AppState) -> Router {
                 .delete(records::delete)
                 .layer(axum::extract::DefaultBodyLimit::max(records::MAX_RECORD_BYTES * 4 / 3 + 4096)),
         )
+        .merge(discovery)
         .route("/api/blobs", get(blobs::info).post(blobs::reserve))
         .route("/api/blobs/{id}", get(blobs::download).delete(blobs::remove))
         .route("/api/blobs/{id}/parts", post(blobs::parts))
@@ -156,7 +160,9 @@ fn router(state: AppState) -> Router {
         // One line per request: status and time, inside the request's own span (id, route).
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(tower_http::trace::DefaultMakeSpan::new().level(tracing::Level::DEBUG))
+                .make_span_with(|request: &axum::http::Request<axum::body::Body>| {
+                    tracing::debug_span!("http", method = %request.method(), route = %observe::route_of(request.uri().path()))
+                })
                 .on_response(tower_http::trace::DefaultOnResponse::new().level(tracing::Level::INFO))
                 // handlers log the cause themselves; this line is only context for it
                 .on_failure(tower_http::trace::DefaultOnFailure::new().level(tracing::Level::WARN)),
@@ -223,6 +229,7 @@ pub async fn prepare(
         .filter(|v| !v.is_empty())
         .ok_or_else(|| anyhow::anyhow!("DATABASE_URL is not set; point it at the shared Postgres"))?;
     let trust_proxy = env_flag(&config, "TRUST_PROXY", false);
+    let books_enabled = config.get("APP_ID") == "drive";
     // ACCOUNTS_URL, INTERNAL_TOKEN and APP_ID (defaults to `notes`).
     let accounts = prefill_account::Accounts::new(&config.get("ACCOUNTS_URL"), &config.get("INTERNAL_TOKEN"), &config.var("APP_ID").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "notes".into())).map_err(|e| anyhow::anyhow!(e))?;
 
@@ -236,9 +243,13 @@ pub async fn prepare(
         db,
         limits: Arc::new(Limits::new()),
         trust_proxy,
+        discovery: Arc::new(discovery::Gateway::new(&config)?),
         accounts: Arc::new(accounts),
         store: s3::ObjectStore::from_config(&config)?.map(Arc::new),
     };
+    if books_enabled {
+        state.discovery.start_refresh(state.db.clone(), &config);
+    }
     if let Some(barrier) = ready {
         barrier.wait().await;
     }
@@ -272,7 +283,7 @@ pub async fn prepare(
             }
         });
     }
-    Ok(router(state).layer(axum::Extension(sentry::Hub::current())))
+    Ok(router(state, books_enabled).layer(axum::Extension(sentry::Hub::current())))
 }
 
 #[cfg(test)]

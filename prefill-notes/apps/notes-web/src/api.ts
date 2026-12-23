@@ -1,4 +1,6 @@
-import { APP_ID, BASE } from "./base";
+import { APP_ID as product } from "./base";
+const APP_ID = product === "books" ? "drive" : product;
+const BASE = "/" + APP_ID + "/";
 import { report, reportUser, routeOf } from "./report";
 import type { Kdf, KeyBundle, PasswordChange, Recovered, RecoveryKeyChange } from "./crypto/client";
 

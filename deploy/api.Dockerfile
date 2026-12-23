@@ -12,7 +12,7 @@ COPY prefill-tasks/apps/tasks-api prefill-tasks/apps/tasks-api
 RUN cargo build --locked --release -p prefill-api
 
 FROM debian:stable-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/prefill-api /usr/local/bin/
 USER 10001:10001

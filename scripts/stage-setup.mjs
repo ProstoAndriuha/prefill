@@ -23,7 +23,7 @@ if (!existsSync(root+"db.env")) {
     const common = {DATABASE_SCHEMA:role,
       DATABASE_URL:`postgres://${role}:${password}@stage-db/stage`, INTERNAL_TOKEN:internal, TRUST_PROXY:true};
     if (name==="accounts") {
-      const apps = ["notes","journal","tasks","drive","docs","sheets"];
+      const apps = ["notes","journal","tasks","drive","docs","sheets", "books"];
       settings("config/accounts.env",{...common,BIND_ADDR:"0.0.0.0:8090",AUTH_SECRET:key(),COOKIE_SECURE:false,
         APPS:apps.map(a=>a+"="+origin+"/"+a+(modules.includes(a)?"|http://127.0.0.1:8090/"+a:"")).join(","),
         POLAR_SERVER:"sandbox",POLAR_WEBHOOK_SECRET:key()});

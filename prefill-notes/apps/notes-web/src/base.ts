@@ -1,8 +1,8 @@
 /** The app lives under its own path on the prefill origin: /notes/, /journal/, /tasks/. */
 /** This app's id on the prefill origin: its path and its id in the accounts APPS list. */
 const route = location.pathname.split("/")[1];
-export type AppId = "notes" | "drive" | "docs" | "sheets";
-export const APP_ID: AppId = route === "drive" || route === "docs" || route === "sheets" ? route : "notes";
+export type AppId = "notes" | "drive" | "docs" | "sheets" | "books";
+export const APP_ID: AppId = route === "drive" || route === "docs" || route === "sheets" || route === "books" ? route : "notes";
 export const BASE = "/" + APP_ID + "/";
 export const APP_NAME = APP_ID[0].toUpperCase() + APP_ID.slice(1);
 document.title = "prefill " + APP_NAME;
@@ -22,6 +22,7 @@ const APP_META: Record<AppId, { description: string; manifest: string }> = {
     description: "Write and export encrypted documents with Tiptap.",
     manifest: "manifest-docs.webmanifest",
   },
+  books: { description: "Read and annotate PDF and EPUB books in Drive.", manifest: "manifest-books.webmanifest" },
   sheets: {
     description: "Edit encrypted spreadsheets with IronCalc and import or export Excel and CSV files.",
     manifest: "manifest-sheets.webmanifest",

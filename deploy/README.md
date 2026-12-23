@@ -10,7 +10,7 @@ The [shared infrastructure](infra/README.md) runs Caddy and PostgreSQL separatel
 
 Build from the repository root with `pnpm install --frozen-lockfile` and
 `pnpm build`. The single React entry in `dist/app` loads the requested
-product. The web container serves it on port 8101. Use the root `deploy/web.Dockerfile` and `deploy/api.Dockerfile` for the suite. The historical per-product Dockerfiles assume separate checkouts and lack the shared workspace files. Keep all six product
+product. The web container serves it on port 8101. Use the root `deploy/web.Dockerfile` and `deploy/api.Dockerfile` for the suite. The historical per-product Dockerfiles assume separate checkouts and lack the shared workspace files. Keep all seven product
 prefixes, including `/notes/assets/` for shared bundles. Product icons,
 manifests and service workers retain their original URLs. The three
 standalone marketing pages still use ports 8201–8203. Set
@@ -36,7 +36,7 @@ The suite binds once, using `PREFILL_BIND_ADDR` or the Accounts
 the private network with no host port published. Old product bind settings
 are ignored by the combined binary. Leave them intact for rollback.
 The edge sends sign-in, account and billing requests to `/accounts/api/…`
-and adds the product header. Docs and Sheets use `/drive/api/…`. Other
+and adds the product header. Docs, Sheets and Books use `/drive/api/…`. Other
 product API paths keep their prefix. Internal endpoints are loopback-only
 and require the existing shared token.
 
@@ -44,8 +44,17 @@ In Accounts `APPS`, preserve all public URLs and the four existing inventory
 registrations for Notes, Drive, Journal and Tasks. For example, the Notes
 entry can remain `notes=https://prefill.here/notes|http://127.0.0.1:8080`.
 The combined API rewrites registered internal addresses and product
-`ACCOUNTS_URL` values in memory to its own listener. Docs and Sheets have
-no independent inventory URL. No records, objects or schemas need to move.
+`ACCOUNTS_URL` values in memory to its own listener. Docs, Sheets and Books have
+no independent inventory URL. Add `books=https://prefill.here/books` to the
+existing comma-separated `APPS` value. No records, objects or schemas need to move.
+
+For Books, all replicas must use the same Drive `DATABASE_URL` and
+`DATABASE_SCHEMA`. Confirm migrations 0016–0018 applied before exposing the
+Books routes. Check [catalog operations](../tasks/dynamic-discovery.md) for
+refresh, cache limits and recovery. Validate the `/books` handlers from
+`deploy/infra/Caddyfile` on the origin before publishing `prefill-home` with
+`npm run deploy` in that directory. Verify the apex shell, service worker,
+manifest and authenticated discovery on `https://prefill.here/books/`.
 
 ## Checks before cutover
 

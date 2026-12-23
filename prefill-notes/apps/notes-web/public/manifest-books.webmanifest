@@ -1,0 +1,44 @@
+{
+  "name": "prefill Books",
+  "short_name": "Books",
+  "description": "Read and annotate PDF and EPUB books in Drive.",
+  "id": "/books/",
+  "start_url": "/books/",
+  "scope": "/books/",
+  "display": "standalone",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone"
+  ],
+  "orientation": "any",
+  "background_color": "#f7f6f2",
+  "theme_color": "#f7f6f2",
+  "categories": [
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "/books/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/books/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/books/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/books/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

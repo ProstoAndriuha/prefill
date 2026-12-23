@@ -1,8 +1,7 @@
-# prefill on this server: Notes, Journal and Tasks, served under https://prefill.here/notes,
-# /journal and /tasks.
+# The suite runs on this server under /notes, /drive, /docs, /sheets, /books, /journal and /tasks.
 #
 # The apex prefill.here is a Cloudflare Worker (prefill-home) that serves the static home page,
-# routes /learn* to the prefill-learn Worker, and proxies /notes*, /journal* and /tasks* here.
+# routes /learn* to the prefill-learn Worker, and proxies the suite paths here.
 # The Worker reaches the VPS through each app's old prefill.here hostname, where the path
 # snippets below handle the prefixed routes. Direct visits to an old hostname's other paths
 # redirect to the new path on prefill.here.
@@ -135,6 +134,36 @@
     }
     handle {
       rewrite * /sheets{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+  redir /books /books/ 308
+  handle_path /books/* {
+    encode zstd gzip
+    @account_books path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_books {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App books
+      }
+    }
+    @product_books path /api/*
+    handle @product_books {
+      rewrite * /drive{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_books path /internal /internal/* /api /api/*
+    handle @blocked_books {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /books{uri}
       reverse_proxy prefill-web:8101
     }
   }

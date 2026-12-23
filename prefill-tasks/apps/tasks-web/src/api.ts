@@ -90,7 +90,10 @@ export const api = {
   login: (email: string, authKey: string) => call<Me>("/api/auth/login", { email, auth_key: authKey }),
   signup: (email: string, authKey: string, kdf: Kdf, keys: KeyBundle) =>
     call<Me>("/api/auth/signup", { email, auth_key: authKey, kdf, keys }),
-  logout: () => call<{ ok: true }>("/api/auth/logout", {}).finally(() => reportUser(null)),
+  logout: async () => {
+    await import("../../../../prefill-notes/apps/notes-web/src/suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
+    return call<{ ok: true }>("/api/auth/logout", {}).finally(() => reportUser(null));
+  },
   recoverStart: (email: string, recoveryAuthKey: string) =>
     call<{ recovery_wrapped_account_key: string }>("/api/auth/recover/start", { email, recovery_auth_key: recoveryAuthKey }),
   recoverFinish: (email: string, recoveryAuthKey: string, r: Recovered) =>

@@ -1,6 +1,6 @@
 # Prefill
 
-Prefill brings notes, a journal, tasks, files, documents and spreadsheets together under one account. The six apps encrypt your work on your device and share a storage pool.
+Prefill brings notes, a journal, tasks, files, books, documents and spreadsheets together under one account. The seven apps encrypt your work on your device and share a storage pool.
 
 [Open Prefill](https://prefill.here/) · [Run locally](#run-locally) · [Contribute](CONTRIBUTING.md) · [Good first issues](https://github.com/sahil0x01/prefill/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
 
@@ -19,6 +19,8 @@ https://github.com/user-attachments/assets/c80888f9-e23d-40de-a673-c6b1af5023f8
 | [Docs](https://prefill.here/docs/) | **0:42** Write a brief with a live table from Sheets. |
 | [Sheets](https://prefill.here/sheets/) | **0:48** Edit a budget, select a range and turn a chart into a heatmap. |
 
+[Books](https://prefill.here/books/) opens PDFs and EPUBs from Drive and keeps private annotations in separate encrypted records. [Reader implementation](prefill-notes/apps/notes-web/src/suite/books/) · [Browser checks](scripts/check-books.cjs)
+
 ## Run locally
 
 Install stable Rust, Node.js 24 or later, pnpm 12.21.0 and Docker with a running daemon.
@@ -36,8 +38,8 @@ Press Ctrl-C to stop the server. Run `docker stop prefill-monorepo-preview-19405
 
 ## How the pieces fit
 
-- [One React app](prefill-web/src/main.tsx) loads the module for the current product URL. [Notes](prefill-notes/apps/notes-web/src/), [Journal](prefill-journal/apps/journal-web/src/) and [Tasks](prefill-tasks/apps/tasks-web/src/) keep their own editors, offline storage and tests. [Drive, Docs and Sheets](prefill-notes/apps/notes-web/src/suite/) share file and editor components.
-- [One Rust API](prefill-api/src/main.rs) serves Accounts, Notes, Drive, Journal and Tasks on one listener. [Accounts](prefill-accounts/) manages sign-in, sessions and storage limits. Drive reuses the Notes storage code with its own schema. Docs and Sheets keep their encrypted records in Drive.
+- [One React app](prefill-web/src/main.tsx) loads the module for the current product URL. [Notes](prefill-notes/apps/notes-web/src/), [Journal](prefill-journal/apps/journal-web/src/) and [Tasks](prefill-tasks/apps/tasks-web/src/) keep their own editors, offline storage and tests. [Drive, Books, Docs and Sheets](prefill-notes/apps/notes-web/src/suite/) share file and editor components.
+- [One Rust API](prefill-api/src/main.rs) serves Accounts, Notes, Drive, Journal and Tasks on one listener. [Accounts](prefill-accounts/) manages sign-in, sessions and storage limits. Drive reuses the Notes storage code with its own schema. Books, Docs and Sheets keep their encrypted records in Drive.
 - The [landing page](prefill-home/) and [Learn](prefill-learn/) have their own npm projects. See [deployment notes](deploy/README.md) for the production setup.
 
 ## Contribute

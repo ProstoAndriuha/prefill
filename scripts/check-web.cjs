@@ -5,7 +5,7 @@ const { readFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
-const products = ["notes", "drive", "docs", "sheets", "journal", "tasks"];
+const products = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks"];
 const mime = {
   html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css",
   svg: "image/svg+xml", png: "image/png", wasm: "application/wasm",
@@ -56,7 +56,7 @@ const server = createServer(async (req, res) => {
       const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute("href");
       const manifest = await (await context.request.get(origin + manifestUrl)).json();
       assert.equal(manifest.scope, `/${product}/`);
-      if (["notes", "journal", "tasks"].includes(product)) {
+      if (["notes", "journal", "tasks", "books"].includes(product)) {
         await page.waitForFunction(async (scope) => {
           const registration = await navigator.serviceWorker.getRegistration(scope);
           return registration?.active?.state === "activated" && !!navigator.serviceWorker.controller;

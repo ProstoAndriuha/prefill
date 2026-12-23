@@ -12,7 +12,7 @@ registerHooks({
   },
 });
 
-test("all six apps agree on legacy settings, live changes, Auto and restored tabs", async () => {
+test("all seven apps agree on legacy settings, live changes, Auto and restored tabs", async () => {
   const saved = new Map([["prefill-journal-theme", "paper"], ["prefill-notes-theme", "nord"]]);
   Object.defineProperty(globalThis, "localStorage", {value: {
     getItem: key => saved.get(key) ?? null,
@@ -22,7 +22,7 @@ test("all six apps agree on legacy settings, live changes, Auto and restored tab
   globalThis.matchMedia = () => system;
   globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
   const tabs = [];
-  for (const app of ["journal", "drive", "tasks", "notes", "docs", "sheets"]) {
+  for (const app of ["journal", "drive", "tasks", "notes", "docs", "sheets", "books"]) {
     const project = ["journal", "tasks"].includes(app) ? app : "notes";
     const win = globalThis.window = new EventTarget();
     globalThis.location = { pathname: "/" + app + "/" };
@@ -33,7 +33,7 @@ test("all six apps agree on legacy settings, live changes, Auto and restored tab
     tabs.push({theme, win, doc});
   }
   for (const [i, source] of tabs.entries()) {
-    const id = source.theme.THEMES[i].id;
+    const id = source.theme.THEMES[i % source.theme.THEMES.length].id;
     globalThis.document = source.doc;
     source.theme.setTheme(id);
     assert.equal(saved.get("prefill-theme"), id);

@@ -50,7 +50,14 @@ fn scrub(mut event: sentry::protocol::Event<'static>) -> sentry::protocol::Event
 }
 
 /// `/api/records/3f2a…` → `/api/records/:id`, so reports group by route, not by record.
-fn route_of(path: &str) -> String {
+pub(crate) fn route_of(path: &str) -> String {
+    // Discovery routes contain public book IDs, which can reveal a reader's interests.
+    if path.starts_with("/api/books/file/") {
+        return "/api/books/file/:id".to_owned();
+    }
+    if path.starts_with("/api/books/cover/") {
+        return "/api/books/cover/:id".to_owned();
+    }
     path.split('/')
         .map(|s| if uuid::Uuid::parse_str(s).is_ok() { ":id" } else { s })
         .collect::<Vec<_>>()
@@ -105,6 +112,8 @@ mod tests {
         assert_eq!(route_of("/api/records/3f2a1b4c-0000-4000-8000-000000000001"), "/api/records/:id");
         assert_eq!(route_of("/api/blobs/3f2a1b4c-0000-4000-8000-000000000001/commit"), "/api/blobs/:id/commit");
         assert_eq!(route_of("/api/me"), "/api/me");
+        assert_eq!(route_of("/api/books/file/standard/jane-austen_pride-and-prejudice"), "/api/books/file/:id");
+        assert_eq!(route_of("/api/books/cover/openlibrary/12345"), "/api/books/cover/:id");
     }
 
     #[test]

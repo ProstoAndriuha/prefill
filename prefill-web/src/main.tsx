@@ -6,6 +6,7 @@ import { isTasksLoadFailure, TasksLoadFailure } from "./tasks-load-failure";
 const products = {
   notes: lazy(() => import("./products/notes")),
   drive: lazy(() => import("./products/drive")),
+  books: lazy(() => import("./products/books")),
   docs: lazy(() => import("./products/docs")),
   sheets: lazy(() => import("./products/sheets")),
   journal: lazy(() => import("./products/journal")),
@@ -22,6 +23,7 @@ const Product = products[product];
 const reporters = {
   notes: () => import("../../prefill-notes/apps/notes-web/src/report"),
   drive: () => import("../../prefill-notes/apps/notes-web/src/report"),
+  books: () => import("../../prefill-notes/apps/notes-web/src/report"),
   docs: () => import("../../prefill-notes/apps/notes-web/src/report"),
   sheets: () => import("../../prefill-notes/apps/notes-web/src/report"),
   journal: () => import("../../prefill-journal/apps/journal-web/src/report"),

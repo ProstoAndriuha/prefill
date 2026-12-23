@@ -24,7 +24,7 @@ const sizes = [[390,844], [844,390], [768,1024], [1024,768], [820,1180], [1180,8
     await button("Create account");
     await page.waitForSelector(".library");
 
-    for (const app of ["drive", "docs", "sheets", "journal", "tasks", "notes"]) {
+    for (const app of ["drive", "docs", "sheets", "books", "journal", "tasks", "notes"]) {
       await resize(390, 844);
       if (app !== "drive") {
         await page.goto(origin + "/" + app + "/");
@@ -118,7 +118,7 @@ const sizes = [[390,844], [844,390], [768,1024], [1024,768], [820,1180], [1180,8
         if (width <= 600 || (width < 960 && height <= 500)) {
           await button("Switch apps");
           await page.waitForSelector("#prefill-apps[open]");
-          assert.equal(await page.locator("#prefill-apps nav a").count(), 7);
+          assert.equal(await page.locator("#prefill-apps nav a").count(), 8);
           await button("Close app menu");
           assert.equal(await page.isVisible(".app-rail"), false);
         } else {
@@ -127,7 +127,7 @@ const sizes = [[390,844], [844,390], [768,1024], [1024,768], [820,1180], [1180,8
         }
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         const overflow = await page.evaluate(() => [...document.querySelectorAll(
-          "html, .suite, .app-rail-offset, .mast, .doc-tools, .sheet-mobile-bar, .sheet-bottom-panel, .sheet-toolbar, .journal-tools"
+          "html, .bk-head, .bk-work main, .suite, .app-rail-offset, .mast, .doc-tools, .sheet-mobile-bar, .sheet-bottom-panel, .sheet-toolbar, .journal-tools"
         )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className, el.clientWidth, el.scrollWidth]));
         assert.deepEqual(overflow, [], app + " " + width + "px " + JSON.stringify(overflow));
         if (app === "notes" || app === "docs") await page.waitForSelector(".ProseMirror:visible");

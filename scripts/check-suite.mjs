@@ -14,7 +14,7 @@ const shell = await (await check("/notes/", 200)).text();
 const entry = shell.match(/<script[^>]+src="(\/notes\/assets\/[^"]+\.js)"/)?.[1];
 assert.ok(entry, "Missing shared entry script");
 assert.match((await check(entry, 200)).headers.get("content-type"), /javascript/);
-for (const id of ["notes", "drive", "docs", "sheets", "journal", "tasks"]) {
+for (const id of ["notes", "drive", "docs", "sheets", "books", "journal", "tasks"]) {
   const base = "/" + id;
   assert.equal((await check(base, 308)).headers.get("location"), base + "/");
   for (const route of ["/", "/signup", "/recover"]) {
@@ -24,7 +24,7 @@ for (const id of ["notes", "drive", "docs", "sheets", "journal", "tasks"]) {
   assert.equal(manifest.start_url, base + "/");
   assert.equal(manifest.scope, base + "/");
   assert.match((await check(base + "/favicon.svg", 200)).headers.get("content-type"), /image\/svg/);
-  if (["notes", "journal", "tasks"].includes(id)) {
+  if (["notes", "journal", "tasks", "books"].includes(id)) {
     const worker = await check(base + "/sw.js", 200);
     assert.match(worker.headers.get("content-type"), /javascript/);
     assert.ok((await worker.text()).includes(entry), "Offline cache missing current entry for " + id);
@@ -34,4 +34,4 @@ for (const id of ["notes", "drive", "docs", "sheets", "journal", "tasks"]) {
   await check(base + "/api/records?since=0", 401);
   await check(base + "/internal/session", 404);
 }
-console.log("All six product routes serve one shell, scoped manifests and the expected public API.");
+console.log("All seven product routes serve one shell, scoped manifests and the expected public API.");

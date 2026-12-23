@@ -11,7 +11,7 @@ import { installLongPress, registerServiceWorker } from "./device";
 applyTheme();
 startReporting();
 installLongPress();
-if (location.pathname.startsWith("/notes/")) registerServiceWorker();
+if (location.pathname.startsWith("/notes/") || location.pathname.startsWith("/books/")) registerServiceWorker();
 
 const Notes = lazy(() => import("./screens/Shell").then((m) => ({ default: m.Shell })));
 const Suite = lazy(() => import("./suite/Suite"));
@@ -22,4 +22,9 @@ export function NotesProduct() {
 
 export function SuiteProduct() {
   return <Crashed><App Shell={Suite} /></Crashed>;
+}
+
+const Books = lazy(() => import("./suite/books/Books"));
+export function BooksProduct() {
+  return <Crashed><App Shell={Books} /></Crashed>;
 }

@@ -1,0 +1,15 @@
+{
+  "source": "https://mirror.cs.odu.edu/gutenberg-epub/feeds/rdf-files.tar.bz2",
+  "sha256": "d7c7f28d5fdd8033f1f1c1e0da4b22a2eeac21eadf7a3f28080a8ee40b9c1050",
+  "records": 77728,
+  "rights": "Public domain in the USA.",
+  "columns": [
+    "id",
+    "title",
+    "author",
+    "languages",
+    "subjects",
+    "issued",
+    "downloads"
+  ]
+}

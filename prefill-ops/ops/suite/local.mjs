@@ -10,7 +10,7 @@ db.password = (await readFile(root + ".preview/postgres.env", "utf8")).match(/^P
 if (!["127.0.0.1", "localhost"].includes(db.hostname)) throw Error("Use a disposable local database");
 const port = 19400;
 const modules = ["accounts", "notes", "drive", "journal", "tasks"];
-const apps = ["notes", "journal", "tasks", "drive", "docs", "sheets"];
+const apps = ["notes", "journal", "tasks", "drive", "docs", "sheets", "books"];
 const base = "http://127.0.0.1:19405";
 const env = {
   DATABASE_URL: db.href,

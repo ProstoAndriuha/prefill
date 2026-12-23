@@ -7,7 +7,7 @@ import { docText, excerpt, fmtWhen, kindOf, SheetThumb, ImageThumb, FileGlyph } 
 import { loadPrivacy, savePrivacy, type HomePrivacy } from "./privacy";
 import { readAll, write, isFile, type Item } from "./storage";
 
-type AppId = "notes" | "journal" | "tasks" | "drive" | "docs" | "sheets";
+type AppId = "notes" | "journal" | "tasks" | "drive" | "docs" | "sheets" | "books";
 type NoteRec = { id: string; version: number; data: { title?: string; body?: string; updated?: number; created?: number; icon?: string; starred?: boolean } };
 type JournalRec = { id: string; version: number; data: { day?: string; body?: string; updated?: number; journal?: string; starred?: boolean } };
 type TaskRec = {
@@ -44,6 +44,7 @@ const ACCENT: Record<AppId, string> = {
   tasks: "#69BE89",
   drive: "#72A8E8",
   docs: "#A48BEA",
+  books: "#DE8C9F",
   sheets: "#4DC5B1",
 };
 

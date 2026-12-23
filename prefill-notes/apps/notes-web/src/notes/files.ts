@@ -96,12 +96,18 @@ export async function maxFileBytes(): Promise<number> {
  * Encrypt a file here, reserve room, and put it in the bucket. The file's bytes never leave
  * the browser unencrypted. Throws an ApiError (storage_full, network…) for the caller to show.
  */
-export async function uploadFile(id: string, f: File, onProgress?: (fraction: number) => void): Promise<void> {
+export async function uploadFile(id: string, f: File, onProgress?: (fraction: number) => void, signal?:AbortSignal): Promise<void> {
   const sealed = await vault.sealBlob(id, new Uint8Array(await f.arrayBuffer()));
+  signal?.throwIfAborted();
   const { url } = await api.reserveBlob(id, sealed.length);
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    signal?.throwIfAborted();
     xhr.open("PUT", url);
+    const abort=()=>xhr.abort();
+    signal?.addEventListener("abort",abort,{once:true});
+    xhr.onloadend=()=>signal?.removeEventListener("abort",abort);
+    xhr.onabort=()=>reject(new DOMException("Upload canceled","AbortError"));
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) onProgress?.(e.loaded / e.total);
     };

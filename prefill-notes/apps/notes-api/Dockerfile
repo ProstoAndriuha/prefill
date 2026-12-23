@@ -5,9 +5,9 @@ COPY apps/notes-api apps/notes-api
 RUN cargo build --release -p notes-api
 
 FROM debian:stable-slim
-# CA certificates: the error reporter (and anything else that calls out over HTTPS) needs them.
+# CA certificates support HTTPS and Python runs the embedded Gutenberg catalog parser.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates python3 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 app
 COPY --from=build /src/target/release/notes-api /usr/local/bin/notes-api

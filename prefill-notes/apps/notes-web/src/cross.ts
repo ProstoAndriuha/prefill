@@ -1,7 +1,7 @@
 import { vault } from "./crypto/client";
 
 /** Another prefill app that made this one: names for the hand-off key and links. */
-export type OtherApp = "notes" | "journal" | "tasks" | "drive" | "docs" | "sheets";
+export type OtherApp = "notes" | "journal" | "tasks" | "drive" | "docs" | "sheets" | "books";
 const PREFIX = "prefill-handoff:";
 
 /**

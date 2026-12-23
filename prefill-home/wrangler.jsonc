@@ -2,7 +2,7 @@
 	"$schema": "./node_modules/wrangler/config-schema.json",
 	"name": "prefill-home",
 	// The Worker serves ./public as static assets and forwards /notes, /journal, /tasks, /drive,
-	// /docs and /sheets to the VPS (see worker.js). /learn* is routed to the prefill-learn Worker.
+	// /docs, /sheets and /books to the VPS (see worker.js). /learn* is routed to the prefill-learn Worker.
 	"main": "worker.js",
 	"compatibility_date": "2026-11-17",
 	"assets": {

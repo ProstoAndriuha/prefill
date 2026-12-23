@@ -1,3 +1,4 @@
+import type { RecordRow } from "./books/model";
 import { local } from "./local";
 import { vault } from "../crypto/client";
 import { api, ApiError, type RemoteRecord, type Written } from "../api";
@@ -50,6 +51,7 @@ async function request<T>(source: Source, path: string, method = "GET", body?: u
   return out;
 }
 export async function catalog(source: Source) {
+  const readings: RecordRow[] = [];
   const names = new Map<string, string>(),
     excluded = new Set<string>();
   const items: Item[] = [],
@@ -66,6 +68,10 @@ export async function catalog(source: Source) {
     const opened = await vault.openRecords(live);
     opened.forEach((raw, i) => {
       if (!raw) throw Error("Some items could not be unlocked.");
+      if (source === "drive" && (raw as {type?:string}).type === "reading") {
+        readings.push({ id: live[i].id, version: live[i].version, data: raw as RecordRow["data"] });
+        return;
+      }
       const d = raw as Data & {
         title?: string;
         day?: string;
@@ -108,7 +114,7 @@ export async function catalog(source: Source) {
   }
   for (const item of items) legacy.delete(item.id);
   for (const id of excluded) legacy.delete(id);
-  return { items: [...items, ...legacy.values()], refs, names, since };
+  return { items: [...items, ...legacy.values()], refs, names, since, readings };
 }
 /** Every decrypted record of one source, for the Home dashboard and cross-app lookups. */
 export async function readAll(source: Source): Promise<{ id: string; version: number; data: Record<string, unknown> }[]> {
@@ -141,6 +147,9 @@ export async function write(item: Item) {
     base_version: version,
     category: data.driveTrash ? "trash" : isFile(item) ? "file" : "record",
   });
+}
+export async function removeReading({ id, version }: RecordRow) {
+  await request("drive", "records/" + id + "?base_version=" + version, "DELETE");
 }
 export async function remove(item: Item) {
   const { source, id, version, data } = item;
@@ -222,6 +231,7 @@ export async function upload(
   parent: string,
   user: string,
   progress: (s: string, fraction?: number) => void,
+  signal?: AbortSignal,
 ) {
   const id = crypto.randomUUID();
   const limit = await maxFileBytes();
@@ -236,15 +246,18 @@ export async function upload(
     const key = prefix(user) + id;
     const sealed = await vault.sealBlob(id, new Uint8Array(await file.arrayBuffer()));
     await local.put(key, { id, sealed, metadata: await vault.sealRecord(id, item.data), started: Date.now() });
-    return resume(key, progress);
+    try {return await resume(key, progress,signal)}
+    catch(error){if(signal?.aborted)await cancelUpload(key);throw error}
   }
   if (external) {
     progress("Uploading " + file.name, 0);
-    await uploadFile(id, file, (f) =>
-      progress("Uploading " + file.name + " · " + Math.round(f * 100) + "%", f),
-    );
+    try{
+     await uploadFile(id, file, (f) =>
+      progress("Uploading " + file.name + " · " + Math.round(f * 100) + "%", f),signal);
+     signal?.throwIfAborted();
+    }catch(error){if(signal?.aborted)await api.deleteBlob(id).catch(()=>{});throw error}
     progress("Saving " + file.name);
-  }
+  }else signal?.throwIfAborted();
   try {
     item.version = (await write(item)).version;
   } catch (e) {
@@ -257,7 +270,7 @@ export async function upload(
 const PART = 8 * 1024 * 1024;
 export const prefix = (user: string) => "upload:" + user + ":";
 type Pending = { id: string; sealed: Uint8Array; metadata: string; started: number };
-export async function resume(key: string, progress: (s: string, fraction?: number) => void) {
+export async function resume(key: string, progress: (s: string, fraction?: number) => void, signal?:AbortSignal) {
   const pending = await local.get<Pending>(key);
   if (!pending) throw Error("Upload no longer pending.");
   const { id, sealed, metadata } = pending;
@@ -277,12 +290,13 @@ export async function resume(key: string, progress: (s: string, fraction?: numbe
         "Uploading " + item.data.name + " · " + (i + 1) + "/" + urls.length,
         (i + 0.5) / urls.length,
       );
-      const res = await fetch(urls[i], { method: "PUT", body: sealed.slice(i * PART, (i + 1) * PART) });
+      const res = await fetch(urls[i], { signal, method: "PUT", body: sealed.slice(i * PART, (i + 1) * PART) });
       const tag = res.headers.get("etag");
       if (!res.ok || !tag) throw Error("Upload interrupted. Check your connection and bucket CORS settings.");
       tags.push(tag);
       await local.put(stateKey, { upload, tags });
     }
+    signal?.throwIfAborted();
     if (urls.length) await request("drive", endpoint, "POST", { tags });
     await api.commitBlob(id);
   } catch (e) {

@@ -1,10 +1,11 @@
-export const PRODUCT_IDS = ["notes", "drive", "docs", "sheets", "journal", "tasks"] as const;
+export const PRODUCT_IDS = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks"] as const;
 export type ProductId = (typeof PRODUCT_IDS)[number];
 
 const descriptions: Record<ProductId, string> = {
   notes: "Notes, drawings and PDFs, encrypted in your browser before they're saved.",
   drive: "Manage encrypted files, folders and attachments across prefill.",
   docs: "Write and export encrypted documents with Tiptap.",
+  books: "Read and annotate PDF and EPUB books in Drive.",
   sheets: "Edit encrypted spreadsheets with IronCalc and import or export Excel and CSV files.",
   journal: "Journals that feel like paper, encrypted in your browser before they're saved.",
   tasks: "Tasks and lists, encrypted in your browser before they're saved.",

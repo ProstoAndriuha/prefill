@@ -1,13 +1,13 @@
 // Edge routing for prefill.here.
 //
 // The apex domain belongs to this Worker: static files come from ./public and Learn has its own
-// route (prefill.here/learn*) on the prefill-learn Worker. The six apps run on the prefill VPS
+// route (prefill.here/learn*) on the prefill-learn Worker. The seven apps run on the prefill VPS
 // under their own paths. A Worker on the apex forwards those prefixes to the VPS
 // (where the shared Caddy serves each path handler) so one origin covers the home page and every
 // app, including the shared host-only sign-in cookie and same-origin service workers.
 
 const APPS = [
-  ...["drive","docs","sheets"].map(id=>({prefix:"/"+id,origin:"https://notes.prefill.here"})),
+  ...["drive","docs","sheets", "books"].map(id=>({prefix:"/"+id,origin:"https://notes.prefill.here"})),
   { prefix: "/notes", origin: "https://notes.prefill.here" },
   { prefix: "/journal", origin: "https://journal.prefill.here" },
   { prefix: "/tasks", origin: "https://tasks.prefill.here" },

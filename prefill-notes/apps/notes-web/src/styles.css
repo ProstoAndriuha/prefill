@@ -586,6 +586,7 @@ html[data-product="notes"] { --brand: #E6BE58; }
 html[data-product="drive"] { --brand: #72A8E8; }
 html[data-product="docs"] { --brand: #A48BEA; }
 html[data-product="sheets"] { --brand: #4DC5B1; }
+html[data-product="books"] { --brand: #DE8C9F; }
 html[data-product="journal"] { --brand: #E89570; }
 html[data-product="tasks"] { --brand: #69BE89; }
 html[data-accent="mono"] { --brand: var(--color-ink) !important; }

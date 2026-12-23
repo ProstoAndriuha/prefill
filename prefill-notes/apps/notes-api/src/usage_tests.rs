@@ -158,10 +158,11 @@ impl Harness {
             db,
             limits: Arc::new(Limits::new()),
             trust_proxy: false,
+            discovery: Arc::new(crate::discovery::Gateway::new(&prefill_service_config::Config::from_env()).unwrap()),
             accounts: Arc::new(Accounts::new(&format!("http://{accounts_addr}"), SECRET, "notes").unwrap()),
             store: None,
         };
-        let api = format!("http://{}", serve(crate::router(state.clone())).await);
+        let api = format!("http://{}", serve(crate::router(state.clone(), true)).await);
         Some(Self { api, http: reqwest::Client::new(), ledger, state, user })
     }
 

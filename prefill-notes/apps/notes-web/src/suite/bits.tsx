@@ -6,7 +6,7 @@ import { parseCSV } from "./grid";
 
 const PdfPreview = lazy(() => import("../screens/PdfPreview"));
 
-export type Kind = "folder" | "docs" | "sheets" | "image" | "pdf" | "csv" | "markdown" | "audio" | "video" | "archive" | "other";
+export type Kind = "folder" | "docs" | "sheets" | "image" | "pdf" | "epub" | "csv" | "markdown" | "audio" | "video" | "archive" | "other";
 
 /** What a Drive item looks like at a glance. */
 export function kindOf(item: Item): Kind {
@@ -17,6 +17,7 @@ export function kindOf(item: Item): Kind {
   const name = d.name ?? "";
   if (/\.csv$/i.test(name)) return "csv";
   if (/\.(md|markdown)$/i.test(name)) return "markdown";
+  if (/\.epub$/i.test(name) || d.mime === "application/epub+zip") return "epub";
   const k = fileKind(d.mime ?? "", name);
   if (k === "image" || k === "pdf" || k === "audio" || k === "video") return k;
   if (/\.(zip|rar|7z|tar|gz)$/i.test(name)) return "archive";
@@ -30,6 +31,7 @@ export const KIND_LABEL: Record<Kind, string> = {
   sheets: "Spreadsheet",
   image: "Image",
   pdf: "PDF",
+  epub: "EPUB",
   csv: "CSV table",
   markdown: "Text / Markdown",
   audio: "Audio",
@@ -44,6 +46,7 @@ const KIND_COLOR: Record<Kind, string> = {
   sheets: "#4DC5B1",
   image: "#72A8E8",
   pdf: "#E89570",
+  epub: "#DE8C9F",
   csv: "#4DC5B1",
   markdown: "#A48BEA",
   audio: "#E6BE58",
@@ -52,7 +55,7 @@ const KIND_COLOR: Record<Kind, string> = {
   other: "#b8b3a7",
 };
 
-const APP_LABEL: Record<string, string> = { notes: "Notes", journal: "Journal", tasks: "Tasks", drive: "Drive", docs: "Docs", sheets: "Sheets" };
+const APP_LABEL: Record<string, string> = { notes: "Notes", journal: "Journal", tasks: "Tasks", drive: "Drive", docs: "Docs", sheets: "Sheets", books: "Books" };
 export const appLabel = (id: string) => APP_LABEL[id] ?? id;
 
 /** Each file type gets its own shape and a restrained colour, so images, tables and text are told apart at a glance. */
@@ -91,6 +94,7 @@ export function FileGlyph({ kind, size = 20, tile = false }: { kind: Kind; size?
           <path d="M5 11V7l1.8 2L8.6 7v4M10.4 7v4M9.2 9.8l1.2 1.4 1.2-1.4" strokeWidth="1.3" />
         </>
       )}
+      {kind === "epub" && <path d="M8 4Q5 2 1 3v10q4-1 7 1 3-2 7-1V3q-4-1-7 1v10" />}
       {kind === "pdf" && (
         <>
           <path d="M3 2h7l3 3v9H3z" />

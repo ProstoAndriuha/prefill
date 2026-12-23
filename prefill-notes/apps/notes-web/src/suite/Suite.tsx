@@ -1,3 +1,5 @@
+import { removeReading } from "./storage";
+import { bookKey, format as bookFormat, type RecordRow } from "./books/model";
 import { AppMenuButton } from "../AppRail";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppGlyph } from "../AppMenu";
@@ -66,7 +68,7 @@ import type { SheetsApi } from "./Sheets";
 import "./suite.css";
 
 const Sheets = lazy(() => import("./Sheets"));
-const app = APP_ID === "notes" ? "drive" : APP_ID;
+const app = APP_ID === "notes" || APP_ID === "books" ? "drive" : APP_ID;
 type Props = {
   me: Me;
   onOpenSecurity: (section?: string) => void;
@@ -79,6 +81,7 @@ const labelFor = (v: string) => (v === "My files" ? (app === "docs" ? "Documents
 const SMART_FOLDERS: [string, IconName][] = [
   ["Images", "image"],
   ["PDFs", "file"],
+  ["Books", "file"],
   ["Large files", "disk"],
   ["Recently modified", "undo"],
   ["Duplicates", "copy"],
@@ -632,6 +635,7 @@ export default function Suite(props: Props) {
   const [bulkMove, setBulkMove] = useState(false);
   const [status, say] = useState("Opening…");
   const [error, fail] = useState("");
+  const [readings, setReadings] = useState<RecordRow[]>([]);
   const [selected, pick] = useState("");
   const [moreMenu, setMoreMenu] = useState(false);
   const [move, moving] = useState(false);
@@ -725,6 +729,7 @@ export default function Suite(props: Props) {
           return;
         }
         cursors.current.set(sources[i], r.value.since);
+        if (sources[i] === "drive") setReadings(r.value.readings);
         all.push(...r.value.items);
         for (const [k, value] of r.value.names) names.current.set(k, value);
         for (const [id, ns] of r.value.refs) map.set(id, [...(map.get(id) ?? []), ...ns]);
@@ -1016,6 +1021,7 @@ export default function Suite(props: Props) {
         return isFile(i) && (i.source !== "drive" || usedIn(i).length > 0) && (!source || i.source === source || usedIn(i).some((v) => v.app === source));
       if (view === "Starred") return d.star;
       if (view === "Images") return kindOf(i) === "image";
+      if (view === "Books") return readings.some((r) => !r.data.hidden && r.data.file === bookKey(i));
       if (view === "PDFs") return kindOf(i) === "pdf";
       if (view === "Large files") return itemBytes(i) > 1024 * 1024;
       if (view === "Recently modified") return Date.now() - (d.updated ?? d.created) <= 7 * 86400000 && isFile(i);
@@ -1025,10 +1031,11 @@ export default function Suite(props: Props) {
         if (typeFilter === "images" && kindOf(i) !== "image") return false;
         if (typeFilter === "documents" && !["docs", "markdown"].includes(kindOf(i))) return false;
         if (typeFilter === "spreadsheets" && !["sheets", "csv"].includes(kindOf(i))) return false;
+        if (typeFilter === "epub" && kindOf(i) !== "epub") return false;
         if (typeFilter === "pdf" && kindOf(i) !== "pdf") return false;
         if (typeFilter === "audio" && kindOf(i) !== "audio") return false;
         if (typeFilter === "video" && kindOf(i) !== "video") return false;
-        if (typeFilter === "other" && ["image", "docs", "markdown", "sheets", "csv", "pdf", "audio", "video"].includes(kindOf(i))) return false;
+        if (typeFilter === "other" && ["image", "docs", "markdown", "sheets", "csv", "pdf", "epub", "audio", "video"].includes(kindOf(i))) return false;
       }
       return app !== "drive" || search || view !== "My files" || (folders.some((f) => f.id === d.parent) ? d.parent : "") === folder;
     })
@@ -1595,6 +1602,7 @@ export default function Suite(props: Props) {
                         <option value="documents">Documents</option>
                         <option value="spreadsheets">Spreadsheets</option>
                         <option value="pdf">PDFs</option>
+                        <option value="epub">EPUBs</option>
                         <option value="audio">Audio</option>
                         <option value="video">Video</option>
                         <option value="other">Other</option>
@@ -2056,8 +2064,14 @@ export default function Suite(props: Props) {
           onRestore={() => act(() => trash(file, false))}
           onDeleteForever={(askFirst) =>
             act(async () => {
-              if (askFirst && !(await askConfirm("Permanently delete " + file.data.name + " everywhere? This cannot be undone.", "Delete permanently"))) return;
+              if (askFirst && !(await askConfirm("Permanently delete " + file.data.name + " everywhere? " + (bookFormat(file) ? "Reading notes will also be deleted. " : "") + "This cannot be undone.", "Delete permanently"))) return;
               await remove(file);
+              for (const row of readings.filter((r) => r.data.file === bookKey(file))) {
+                await removeReading(row);
+                await local.remove("books:" + me.user.id + ":" + row.id);
+              }
+              await local.remove("books:" + me.user.id + ":download:" + bookKey(file));
+              await local.remove("books:" + me.user.id + ":download:" + bookKey(file)+":meta");
               generation.current++;
               list((old) => old.filter((i) => i.id !== file.id));
               closeFile();
@@ -2344,6 +2358,7 @@ function FileDialog({
           ) : (
             <>
               {primary}
+              {bookFormat(item) && <button type="button" onClick={() => void handOffTo("books", "/books/read/" + bookKey(item))}>Open in Books</button>}
               {isFile(item) && (
                 <button type="button" onClick={onDownload}>
                   Download

@@ -84,3 +84,12 @@ button.app-menu-button:active { background: var(--color-hair); }
 @media (max-height: 500px) {
   #prefill-apps .app-rail-item { height: 44px; flex-direction: row; }
 }
+/* Home and seven products fit in two rows. */
+#prefill-apps nav { grid-template-columns: repeat(4, minmax(0,1fr)); }
+#prefill-apps nav .app-rail-home { grid-column:auto; height:auto; flex-direction:column; }
+@media (max-width:360px) {
+  #prefill-apps nav .app-rail-item { font-size:12px; }
+}
+@media (max-height:500px) {
+  #prefill-apps nav .app-rail-item { flex-direction:column; height:54px; }
+}

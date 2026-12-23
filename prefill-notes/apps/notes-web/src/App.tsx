@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, SESSION_ENDED, type Me } from "./api";
-import { appPath, routePath } from "./base";
+import { APP_ID, appPath, routePath } from "./base";
 import { vault } from "./crypto/client";
 import { handedKey } from "./handoff";
 import { Legal } from "./screens/legal-routes";
@@ -69,6 +69,7 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
   useEffect(() => {
     const ended = () => {
       void vault.lock();
+      void import("./suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
       localStorage.removeItem("prefill-notes-layout");
       history.replaceState(null, "", appPath("/login"));
       setPage("login");
@@ -81,9 +82,17 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
 
   const load = useCallback(() => {
     setState({ kind: "loading" });
-    api.me().then(
+    api.me().catch(async error=>{
+      if(APP_ID!=="books" || error.status!==0)throw error;
+      const cached=await (await import("./suite/books/offline")).offlineProfile();
+      if(!cached)throw error;
+      return cached;
+    }).then(
       async (me) => {
-        if (!me) return setState({ kind: "anon" });
+        if (!me) {
+          if(APP_ID==="books")await import("./suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
+          return setState({kind:"anon"});
+        }
         if (await vault.isUnlocked()) return setState({ kind: "ready", me });
         // Coming from another prefill app in this tab: it handed its unlocked account key over.
         const key = handedKey();
@@ -116,6 +125,7 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
   };
 
   const logout = async () => {
+    await import("./suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
     await vault.lock();
     await api.logout().catch(() => {});
     history.replaceState(null, "", appPath("/login"));
@@ -140,7 +150,7 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
       );
     case "anon": {
       const done = (me: Me) => {
-        history.replaceState(null, "", appPath("/"));
+        if (!location.pathname.startsWith("/books/read/")) history.replaceState(null, "", appPath("/"));
         setState({ kind: "ready", me });
       };
       if (page === "signup") return <Signup onDone={done} goLogin={() => go("login")} />;
