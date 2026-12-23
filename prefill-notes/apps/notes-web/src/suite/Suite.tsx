@@ -1,7 +1,7 @@
 import { removeReading } from "./storage";
 import { bookKey, format as bookFormat, type RecordRow } from "./books/model";
 import { AppMenuButton } from "../AppRail";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppGlyph } from "../AppMenu";
 import { AppRail } from "../AppRail";
 import { Icon, type IconName } from "../icons";
@@ -66,8 +66,50 @@ import { FOLDER_COLORS, PIXEL_ICON_NAMES, PixelIcon } from "../screens/PageBits"
 import { parseCSV } from "./grid";
 import type { SheetsApi } from "./Sheets";
 import "./suite.css";
+import "./file-home.css";
+import "./editors.css";
 
 const Sheets = lazy(() => import("./Sheets"));
+/** Icons used in the file browser, with a consistent stroke at toolbar sizes. */
+function BrowserIcon({ name }: { name: "search" | "plus" | "list" | "grid" | "star" | "more" }) {
+  const paths = {
+    search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></>,
+    plus: <path d="M12 4v16M4 12h16" />,
+    list: <><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3 6h1M3 12h1M3 18h1" /></>,
+    grid: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
+    star: <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.5 6.3-.9z" />,
+    more: <><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></>,
+  };
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+function BrowserNavIcon({ name }: { name: IconName }) {
+  const paths: Partial<Record<IconName, ReactNode>> = {
+    file: <><path d="M6 3h8l5 5v13H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M14 3v6h5" /></>,
+    folder: <path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+    archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v12h14V8M9 12h6" /></>,
+    undo: <><path d="M4 11a8 8 0 1 1 3 7M4 5v6h6" /><path d="M12 7v5l3 2" /></>,
+    pin: <><path d="m8 3 8 0-1 7 4 4H5l4-4zM12 14v7" /></>,
+    trash: <><path d="M4 6h16M9 6V3h6v3M7 6l1 15h8l1-15M10 10v7M14 10v7" /></>,
+    image: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8" cy="9" r="1.5" /><path d="m4 17 5-5 3 3 3-4 5 6" /></>,
+    disk: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 14h18M16 17h2" /></>,
+    copy: <><rect x="8" y="7" width="13" height="14" rx="2" /><path d="M16 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
+  };
+  const path = paths[name];
+  return path ? <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{path}</svg> : <Icon name={name} />;
+}
+
+function BrowserFileIcon({ kind }: { kind: ReturnType<typeof kindOf> }) {
+  if (kind === "folder") return <svg className="browser-file-icon" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path fill="#e5a823" d="M3 7a3 3 0 0 1 3-3h7l3 4h10a3 3 0 0 1 3 3v15a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" /><path fill="#f9c65a" d="M3 12a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v14a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" /></svg>;
+  const color = kind === "docs" ? "#4285e8" : kind === "sheets" || kind === "csv" ? "#21965b" : kind === "pdf" ? "#d64b45" : kind === "image" ? "#7c6ac8" : "#748394";
+  return <svg className="browser-file-icon" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+    <path fill={color} d="M7 2h12l8 8v17a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3z" />
+    <path fill="#fff" opacity=".42" d="M19 2v6a2 2 0 0 0 2 2h6z" />
+    {kind === "sheets" || kind === "csv" ? <path d="M9 14h13v11H9zM9 19h13M15.5 14v11" fill="none" stroke="white" strokeWidth="1.5" /> :
+      kind === "image" ? <path d="m8 24 5-6 4 4 3-3 4 5z" fill="white" /> :
+      <path d="M9 15h13M9 19h13M9 23h9" fill="none" stroke="white" strokeWidth="1.7" strokeLinecap="round" />}
+  </svg>;
+}
 const app = APP_ID === "notes" || APP_ID === "books" ? "drive" : APP_ID;
 type Props = {
   me: Me;
@@ -459,10 +501,7 @@ function DocsHome({ docs, onOpen, onCreate, onTemplate }: { docs: Item[]; onOpen
     <div className="app-home">
       <section aria-labelledby="docs-recent">
         <div className="home-row-head">
-          <h2 id="docs-recent">Continue writing</h2>
-          <button type="button" className="home-row-action" onClick={onCreate}>
-            ＋ New document
-          </button>
+          <h2 id="docs-recent">Recent documents</h2>
         </div>
         {recent.length === 0 ? (
           <p className="home-empty">No documents yet. Start from a blank page or pick a template below.</p>
@@ -473,7 +512,7 @@ function DocsHome({ docs, onOpen, onCreate, onTemplate }: { docs: Item[]; onOpen
               return (
                 <button key={i.id} type="button" className="recent-card" onClick={() => onOpen(i)}>
                   <span className="recent-card-top">
-                    <FileGlyph kind="docs" size={16} />
+                    <BrowserFileIcon kind="docs" />
                     <strong className="truncate">{i.data.name}</strong>
                   </span>
                   <span className="recent-doc-page" aria-hidden>
@@ -492,10 +531,14 @@ function DocsHome({ docs, onOpen, onCreate, onTemplate }: { docs: Item[]; onOpen
       </section>
       <section aria-labelledby="docs-templates">
         <div className="home-row-head">
-          <h2 id="docs-templates">Templates</h2>
-          <span className="font-mono text-[11px] text-muted">A head start, still encrypted</span>
+          <h2 id="docs-templates">Start a new document</h2>
+          <span className="template-label">Template gallery</span>
         </div>
         <div className="template-grid">
+          <button type="button" className="template-card blank-template" onClick={onCreate}>
+            <span className="template-blank" aria-hidden="true"><BrowserIcon name="plus" /></span>
+            <strong>Blank document</strong>
+          </button>
           {DOC_TEMPLATES.map((t) => (
             <button key={t.id} type="button" className="template-card" onClick={() => onTemplate(t)}>
               <TemplatePreview t={t} />
@@ -553,9 +596,6 @@ function SheetsHome({ sheets, onOpen, onCreate, onTemplate }: { sheets: Item[]; 
       <section aria-labelledby="sheets-recent">
         <div className="home-row-head">
           <h2 id="sheets-recent">Recent spreadsheets</h2>
-          <button type="button" className="home-row-action" onClick={onCreate}>
-            ＋ New spreadsheet
-          </button>
         </div>
         {recent.length === 0 ? (
           <p className="home-empty">No spreadsheets yet. Start blank or pick a template below.</p>
@@ -564,7 +604,7 @@ function SheetsHome({ sheets, onOpen, onCreate, onTemplate }: { sheets: Item[]; 
             {recent.map((i) => (
               <button key={i.id} type="button" className="recent-card" onClick={() => onOpen(i)}>
                 <span className="recent-card-top">
-                  <FileGlyph kind="sheets" size={16} />
+                  <BrowserFileIcon kind="sheets" />
                   <strong className="truncate">{i.data.name}</strong>
                 </span>
                 <span className="recent-sheet-page">
@@ -581,10 +621,14 @@ function SheetsHome({ sheets, onOpen, onCreate, onTemplate }: { sheets: Item[]; 
       </section>
       <section aria-labelledby="sheets-templates">
         <div className="home-row-head">
-          <h2 id="sheets-templates">Templates</h2>
-          <span className="font-mono text-[11px] text-muted">Personal finance, planning and tracking</span>
+          <h2 id="sheets-templates">Start a new spreadsheet</h2>
+          <span className="template-label">Template gallery</span>
         </div>
         <div className="template-grid">
+          <button type="button" className="template-card blank-template" onClick={onCreate}>
+            <span className="template-blank" aria-hidden="true"><BrowserIcon name="plus" /></span>
+            <strong>Blank spreadsheet</strong>
+          </button>
           {previews.map(({ t, rows }) => (
             <button key={t.id} type="button" className="template-card" onClick={() => onTemplate(t)}>
               <span className="template-sheet" aria-hidden>
@@ -643,6 +687,26 @@ export default function Suite(props: Props) {
   const [picker, choose] = useState(false);
   const [source, filter] = useState("");
   const [menu, toggle] = useState(false);
+  const [newMenu, setNewMenu] = useState(false);
+  const newMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!newMenu) return;
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !newMenuRef.current?.contains(e.target)) setNewMenu(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setNewMenu(false);
+        newMenuRef.current?.querySelector("button")?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [newMenu]);
   const [settings, setSettings] = useState(false);
   const [sharing, setSharing] = useState("");
   const [storageOpen, setStorageOpen] = useState(false);
@@ -1160,8 +1224,8 @@ export default function Suite(props: Props) {
     } else if (item.data.type === "folder") home(item.id);
     else pick(item.id);
   };
-  const primaryAction = () => (app === "drive" ? trigger() : act(() => create(app)));
-  const primaryLabel = app === "drive" ? "Upload" : app === "docs" ? "New document" : "New spreadsheet";
+  const primaryAction = () => (app === "drive" ? (toggle(true), setNewMenu(true)) : act(() => create(app)));
+  const primaryLabel = app === "drive" ? "New" : app === "docs" ? "New document" : "New spreadsheet";
   const openHomeItem = (item: Item) => {
     if (item.data.type === "docs" || item.data.type === "sheets") {
       if (item.data.type === app) void edit(item);
@@ -1186,13 +1250,19 @@ export default function Suite(props: Props) {
       <input aria-label="Title" className="title" value={current.data.name} onChange={(e) => change(current, { ...current.data, name: e.target.value })} />
     )
   ) : (
-    <input ref={query} className="search" aria-label="Search files" placeholder={phone ? "Search files" : `Search files      ${modKey} K`} value={search} onChange={(e) => find(e.target.value)} />
+    <label className="file-search">
+      <BrowserIcon name="search" />
+      <input ref={query} className="search" aria-label="Search files" placeholder="Search files" value={search} onChange={(e) => find(e.target.value)} />
+      {search ? <button type="button" aria-label="Clear search" onClick={() => (find(""), query.current?.focus())}>×</button> : !phone && <kbd>{modKey} K</kbd>}
+    </label>
   );
 
   return (
     <main
       className="suite suite--rail"
       data-product={view === "Home" && !current ? "home" : app}
+      data-screen={current ? "editor" : view === "Home" ? "dashboard" : "library"}
+      data-editing={current?.data.type === "docs" || current?.data.type === "sheets" ? current.data.type : undefined}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -1252,29 +1322,8 @@ export default function Suite(props: Props) {
         <span className="status" aria-live="polite" key={status}>
           {status}
         </span>
-        {current && !phone && currentIsSheet && (
-          <div className="mast-menu-wrap">
-            <button type="button" className="mast-menu-btn" aria-haspopup="menu" aria-expanded={moreMenu} onClick={() => setMoreMenu((v) => !v)}>
-              File ▾
-            </button>
-            {moreMenu && (
-              <div className="doc-menu mast-menu" role="menu" aria-label="File">
-                <button type="button" role="menuitem" onClick={() => (setMoreMenu(false), sheetsApi.current?.exportFile("xlsx"))}>
-                  Export XLSX
-                </button>
-                <button type="button" role="menuitem" onClick={() => (setMoreMenu(false), sheetsApi.current?.exportFile("csv"))}>
-                  Export values · CSV
-                </button>
-                <div className="doc-menu-sep" />
-                <button type="button" role="menuitem" onClick={() => (setMoreMenu(false), sheetsApi.current?.openVisualize())}>
-                  Visualize selection…
-                </button>
-              </div>
-            )}
-          </div>
-        )}
         {current && (
-          <button type="button" className="mast-action max-sm:hidden" onClick={() => setSharing(current.id)} title="Share a read-only link">
+          <button type="button" className="mast-action editor-share" onClick={() => setSharing(current.id)} title="Share a read-only link">
             Share
           </button>
         )}
@@ -1292,7 +1341,7 @@ export default function Suite(props: Props) {
         )}
         {!current && view !== "Home" && (
           <button type="button" className="mast-primary mobile" aria-label={primaryLabel} title={primaryLabel} onClick={() => { toggle(false); primaryAction(); }}>
-            <span aria-hidden>{app === "drive" ? "↑" : "＋"}</span><span className="primary-label">{app === "drive" ? "Upload" : "New"}</span>
+            <BrowserIcon name="plus" /><span className="primary-label">New</span>
           </button>
         )}
         {current && phone ? (
@@ -1462,23 +1511,24 @@ export default function Suite(props: Props) {
               <Icon name="x" />
               <span>Close</span>
             </button>
-            <button
-              className="solid"
-              onClick={() => {
-                toggle(false);
-                if (app === "drive") trigger();
-                else act(() => create(app));
-              }}
-            >
-              {app === "drive" ? "↑  Upload files" : app === "docs" ? "＋  New document" : "＋  New spreadsheet"}
-            </button>
             {app === "drive" ? (
-              <div className="new">
-                <button onClick={() => act(() => create("folder"))}>＋ Folder</button>
-                <button onClick={() => act(() => create("docs"))}>Doc</button>
-                <button onClick={() => act(() => create("sheets"))}>Sheet</button>
+              <div ref={newMenuRef} className="browser-new-wrap" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setNewMenu(false); }}>
+                <button className="solid browser-new" type="button" aria-expanded={newMenu} onClick={() => setNewMenu((v) => !v)}>
+                  <BrowserIcon name="plus" /> New
+                </button>
+                {newMenu && <div className="browser-new-menu">
+                  <button onClick={() => { setNewMenu(false); toggle(false); act(() => create("folder")); }}>New folder</button>
+                  <button onClick={() => { setNewMenu(false); toggle(false); trigger(); }}>File upload</button>
+                  <button onClick={() => { setNewMenu(false); toggle(false); act(() => create("docs")); }}>Document</button>
+                  <button onClick={() => { setNewMenu(false); toggle(false); act(() => create("sheets")); }}>Spreadsheet</button>
+                </div>}
               </div>
             ) : (
+              <button className="solid browser-new" onClick={() => { toggle(false); act(() => create(app)); }}>
+                <BrowserIcon name="plus" /> {app === "docs" ? "New document" : "New spreadsheet"}
+              </button>
+            )}
+            {app !== "drive" && (
               <button onClick={() => { toggle(false); trigger(); }}>↑ Import {app === "docs" ? "Markdown" : "CSV or XLSX"}</button>
             )}
             <nav aria-label="Library">
@@ -1499,12 +1549,13 @@ export default function Suite(props: Props) {
                 <button
                   key={v}
                   data-on={view === v && !folder}
+                  aria-current={view === v && !folder ? "page" : undefined}
                   onClick={() => {
                     home("", v);
                     toggle(false);
                   }}
                 >
-                  <Icon name={icon} />
+                  <BrowserNavIcon name={icon} />
                   {labelFor(v)}
                 </button>
               ))}
@@ -1521,7 +1572,7 @@ export default function Suite(props: Props) {
                       toggle(false);
                     }}
                   >
-                    <Icon name={icon} />
+                    <BrowserNavIcon name={icon} />
                     {v}
                     {v === "Duplicates" && dupGroups ? <span className="rail-count">{dupIds.size}</span> : null}
                   </button>
@@ -1546,7 +1597,7 @@ export default function Suite(props: Props) {
                       </span>
                     ) : (
                       <span style={f.data.color ? { color: f.data.color } : undefined} className="folder-ico">
-                        <Icon name="folder" />
+                        <BrowserNavIcon name="folder" />
                       </span>
                     )}
                     {parents(f.id)
@@ -1625,10 +1676,10 @@ export default function Suite(props: Props) {
                     </select>
                     <div className="layout-toggle" role="group" aria-label="Layout">
                       <button type="button" aria-pressed={layout === "list"} title="List view" aria-label="List view" onClick={() => setLayout("list")}>
-                        ☰
+                        <BrowserIcon name="list" />
                       </button>
                       <button type="button" aria-pressed={layout === "grid"} title="Grid view" aria-label="Grid view" onClick={() => setLayout("grid")}>
-                        ▦
+                        <BrowserIcon name="grid" />
                       </button>
                     </div>
                   </div>
@@ -1710,7 +1761,7 @@ export default function Suite(props: Props) {
                                 {t === "docs" || t === "sheets" ? (
                                   <a href={"/" + t + "/#" + i.id} onClick={linkOpen} className="listing-main">
                                     <span className="row-thumb">
-                                      {kind === "image" && !privateMode ? <ImageThumb item={i} /> : <FileGlyph kind={kind} size={20} tile />}
+                                      {kind === "image" && !privateMode ? <ImageThumb item={i} /> : <BrowserFileIcon kind={kind} />}
                                     </span>
                                     <span className="row-text">
                                       <b>{d.name || "Untitled"}</b>
@@ -1722,7 +1773,7 @@ export default function Suite(props: Props) {
                                   </a>
                                 ) : (
                                   <button type="button" className="listing-main" onClick={() => (t === "folder" && !d.driveTrash ? home(i.id) : pick(i.id))}>
-                                    <span className="row-thumb">{kind === "image" && !privateMode ? <ImageThumb item={i} /> : <FileGlyph kind={kind} size={20} tile />}</span>
+                                    <span className="row-thumb">{kind === "image" && !privateMode ? <ImageThumb item={i} /> : <BrowserFileIcon kind={kind} />}</span>
                                     <span className="row-text">
                                       <b>{d.name || "Untitled"}</b>
                                       <small>
@@ -1747,10 +1798,10 @@ export default function Suite(props: Props) {
                                   act(() => save({ ...i, data: { ...d, star: !d.star } }));
                                 }}
                               >
-                                {d.star ? "★" : "☆"}
+                                <BrowserIcon name="star" />
                               </button>
                               <button type="button" className="more-btn" aria-label={"Manage " + d.name} onClick={() => pick(i.id)}>
-                                •••
+                                <BrowserIcon name="more" />
                               </button>
                             </div>
                           );
@@ -1811,7 +1862,7 @@ export default function Suite(props: Props) {
                                   ) : privateMode ? (
                                     <span className="card-concealed">Hidden in Private mode</span>
                                   ) : (
-                                    <FileGlyph kind={kind} size={34} tile />
+                                    <BrowserFileIcon kind={kind} />
                                   )}
                                 </span>
                                 <span className="card-name">{d.name || "Untitled"}</span>
@@ -1828,10 +1879,10 @@ export default function Suite(props: Props) {
                                     act(() => save({ ...i, data: { ...d, star: !d.star } }));
                                   }}
                                 >
-                                  {d.star ? "★" : "☆"}
+                                  <BrowserIcon name="star" />
                                 </button>
                                 <button type="button" className="more-btn" aria-label={"Manage " + d.name} onClick={() => pick(i.id)}>
-                                  •••
+                                  <BrowserIcon name="more" />
                                 </button>
                               </div>
                             </div>
@@ -1875,9 +1926,9 @@ export default function Suite(props: Props) {
           {phone && view !== "Home" && !checked.size && (
             <nav className="library-tabs" aria-label="Library shortcuts">
               {(["My files", "Recent", "Starred", "Trash"] as const).map((v, i) => (
-                <button type="button" key={v} aria-current={view === v && !folder && !search ? "page" : undefined} onClick={() => home("", v)}>
-                  <Icon name={([ "file", "undo", "pin", "trash" ] as const)[i]} />
-                  {v === "My files" && app === "drive" ? "Files" : labelFor(v)}
+                <button type="button" key={v} aria-label={labelFor(v)} aria-current={view === v && !folder && !search ? "page" : undefined} onClick={() => home("", v)}>
+                  <BrowserNavIcon name={([ "file", "undo", "pin", "trash" ] as const)[i]} />
+                  {v === "My files" ? (app === "drive" ? "Files" : app === "docs" ? "Docs" : "Sheets") : v}
                 </button>
               ))}
             </nav>

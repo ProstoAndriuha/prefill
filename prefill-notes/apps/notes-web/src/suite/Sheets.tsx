@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IronCalc, init, darkThemeVariables } from "@ironcalc/workbook";
 import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
+import { EditorGlyph } from "./EditorGlyph";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
 import { col, csv, selectionSummary } from "./grid";
 import { MAX_CHART_CELLS, populatedBlock, readSelection, selectionFromRange, vizFrom, type Selection } from "./viz";
@@ -19,13 +20,14 @@ export type SheetsApi = {
 function palette() {
   const style = getComputedStyle(document.documentElement);
   const token = (name: string) => style.getPropertyValue("--" + name).trim();
-  const ink = token("color-ink"),
-    paper = token("color-paper"),
-    side = token("color-side"),
-    line = token("color-hair"),
-    brand = style.getPropertyValue("--brand").trim() || ink;
+  const dark = style.colorScheme === "dark";
+  const ink = dark ? token("color-ink") : "#202124",
+    paper = dark ? token("color-paper") : "#ffffff",
+    side = dark ? token("color-side") : "#f8f9fa",
+    line = dark ? token("color-hair") : "#dadce0",
+    brand = dark ? "#81c995" : "#188038";
   return {
-    ...(style.colorScheme === "dark" ? darkThemeVariables : {}),
+    ...(dark ? darkThemeVariables : {}),
     "--typography-font-family": token("font-sans"),
     "--typography-font-size": "13px",
     "--palette-common-white": paper,
@@ -43,14 +45,14 @@ function palette() {
     "--palette-sheet-header-border-color": line,
     "--palette-sheet-header-selected-background": brand,
     "--palette-sheet-header-full-selected-background": brand,
-    "--palette-sheet-header-selected-color": "#0b0b0b",
+    "--palette-sheet-header-selected-color": dark ? "#202124" : "#ffffff",
     "--palette-sheet-grid-color": line,
     "--palette-sheet-default-text-color": ink,
     "--palette-sheet-outline-color": ink,
     "--palette-sheet-outline-editing-color": ink,
-    "--palette-sheet-outline-background-color": ink + "12",
+    "--palette-sheet-outline-background-color": dark ? "#81c99522" : "#18803812",
     "--palette-sheet-default-cell-font-family": token("font-sans"),
-    "--palette-sheet-header-font": "12px " + token("font-mono"),
+    "--palette-sheet-header-font": "12px " + token("font-sans"),
   };
 }
 
@@ -926,13 +928,24 @@ export default function Sheets({
   const menuBtn = (id: string, label: string) => (
     <div className="sheet-menu-wrap">
       <button type="button" className="sheet-menu-btn" aria-haspopup="menu" aria-expanded={menu === id} onClick={() => { setFormatOpen(false); setMenu((m) => (m === id ? null : id)); }}>
-        {label} <span aria-hidden>▾</span>
+        {label}
       </button>
       {menu === id && menus(id)}
     </div>
   );
   const menus = (id: string) =>
-    id === "format" ? (
+    id === "file" ? (
+      <div className="doc-menu sheet-menu" role="menu" aria-label="File">
+        <div className="doc-menu-label">Download</div>
+        <button type="button" role="menuitem" onClick={() => { exportFile("xlsx"); setMenu(null); }}>Excel (.xlsx)</button>
+        <button type="button" role="menuitem" onClick={() => { exportFile("csv"); setMenu(null); }}>CSV (.csv)</button>
+      </div>
+    ) : id === "edit" ? (
+      <div className="doc-menu sheet-menu" role="menu" aria-label="Edit">
+        <button type="button" role="menuitem" onClick={() => { try { model.undo(); refresh((r) => r + 1); commit(); } catch { /* ignore */ } setMenu(null); }}>Undo</button>
+        <button type="button" role="menuitem" onClick={() => { try { model.redo(); refresh((r) => r + 1); commit(); } catch { /* ignore */ } setMenu(null); }}>Redo</button>
+      </div>
+    ) : id === "format" ? (
       <div className="doc-menu sheet-menu" role="menu" aria-label="Format">
         <button type="button" role="menuitemcheckbox" aria-checked={!!font?.b} onClick={() => applyStyle("font.b", String(!font?.b))}><b>B</b> Bold</button>
         <button type="button" role="menuitemcheckbox" aria-checked={!!font?.i} onClick={() => applyStyle("font.i", String(!font?.i))}><i>I</i> Italic</button>
@@ -992,12 +1005,22 @@ export default function Sheets({
         </div>
       )}
       {!phone && mobileView === "grid" && (
+        <div className="editor-menubar sheet-menubar" role="group" aria-label="Spreadsheet menus">
+          {menuBtn("file", "File")}
+          {menuBtn("edit", "Edit")}
+          {menuBtn("view", "View")}
+          {menuBtn("insert", "Insert")}
+          {menuBtn("format", "Format")}
+          {menuBtn("data", "Data")}
+        </div>
+      )}
+      {!phone && mobileView === "grid" && (
         <div className="tools sheet-toolbar" role="toolbar" aria-label="Spreadsheet tools">
           <button type="button" className="sheet-ico" aria-label="Undo" title="Undo" onClick={() => { try { model.undo(); refresh((r) => r + 1); commit(); } catch { /* ignore */ } }}>
-            ↶
+            <EditorGlyph name="undo" />
           </button>
           <button type="button" className="sheet-ico" aria-label="Redo" title="Redo" onClick={() => { try { model.redo(); refresh((r) => r + 1); commit(); } catch { /* ignore */ } }}>
-            ↷
+            <EditorGlyph name="redo" />
           </button>
           <span className="doc-sep" />
           <span className="doc-quick" role="group" aria-label="Common formatting">
@@ -1007,10 +1030,6 @@ export default function Sheets({
             <button type="button" aria-label="Percent format" title="Percent" aria-pressed={numFmt === FMT.percent} onClick={() => applyStyle("num_fmt", FMT.percent)}>%</button>
           </span>
           <span className="doc-sep" />
-          {menuBtn("format", "Format")}
-          {menuBtn("insert", "Insert")}
-          {menuBtn("data", "Data")}
-          {menuBtn("view", "View")}
           <span className="ml-auto" />
           <button type="button" className="sheet-menu-btn" onClick={() => { setMobileView("grid"); save.current(encode(model)); }} hidden>
             Save

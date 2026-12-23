@@ -1,0 +1,395 @@
+/* The editors share a neutral workspace and retain their own accent colors. */
+.suite:has(.paperdesk),
+.suite:has(.sheet-stage) {
+  --edit-workspace: #f0f4f9;
+  --edit-page: #fff;
+  --edit-ink: #202124;
+  --edit-muted: #5f6368;
+  --edit-line: #dadce0;
+  --edit-accent: #0b57d0;
+  --edit-tint: #d3e3fd;
+  --edit-hover: #e1e7ef;
+}
+.suite:has(.sheet-stage) {
+  --edit-workspace: #f6f8fc;
+  --edit-accent: #137333;
+  --edit-tint: #ceead6;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite:is(:has(.paperdesk), :has(.sheet-stage)) {
+  --edit-workspace: var(--color-side);
+  --edit-page: var(--color-paper);
+  --edit-ink: var(--color-ink);
+  --edit-muted: var(--color-muted);
+  --edit-line: var(--color-hair);
+  --edit-accent: #8ab4f8;
+  --edit-tint: color-mix(in srgb, #8ab4f8 22%, var(--color-paper));
+  --edit-hover: color-mix(in srgb, var(--color-ink) 9%, var(--color-paper));
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite:has(.sheet-stage) {
+  --edit-accent: #81c995;
+  --edit-tint: color-mix(in srgb, #81c995 22%, var(--color-paper));
+}
+.suite:is(:has(.paperdesk), :has(.sheet-stage)) .mast {
+  background: var(--edit-page);
+  border-bottom: 0;
+  color: var(--edit-ink);
+}
+.suite:is(:has(.paperdesk), :has(.sheet-stage)) .mast .title {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--edit-ink);
+  border-radius: 5px;
+}
+.suite:is(:has(.paperdesk), :has(.sheet-stage)) .mast .title:focus {
+  border-color: var(--edit-accent);
+}
+.suite[data-editing] .mast .editor-share {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 20px;
+  background: #c2e7ff;
+  color: #001d35;
+  font: 600 14px var(--font-sans);
+}
+.suite[data-editing] .mast .editor-share:hover {
+  background: #abd8f5;
+}
+.suite .editor-menubar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px 5px;
+  flex: none;
+  min-height: 32px;
+  color: var(--edit-ink);
+  background: var(--edit-page);
+  position: relative;
+  z-index: 25;
+}
+.suite .editor-menubar .doc-menu-btn,
+.suite .editor-menubar .sheet-menu-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--edit-ink);
+  font: 500 13px var(--font-sans);
+}
+.suite .editor-menubar button:hover,
+.suite .editor-menubar button[aria-expanded="true"] {
+  background: var(--edit-hover);
+}
+.suite :is(.doc-menubar, .sheet-menubar) .doc-menu {
+  top: calc(100% + 5px);
+}
+.suite :is(.doc-menubar, .sheet-menubar) .doc-menu,
+.suite :is(.doc-tools, .sheet-toolbar) .doc-menu {
+  padding: 6px;
+  border: 1px solid var(--edit-line);
+  border-radius: 10px;
+  background: var(--edit-page);
+  box-shadow: 0 4px 16px #0002;
+  color: var(--edit-ink);
+}
+.suite :is(.doc-menubar, .sheet-menubar, .doc-tools, .sheet-toolbar) .doc-menu button {
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 10px;
+  text-align: left;
+}
+.suite :is(.doc-menubar, .sheet-menubar, .doc-tools, .sheet-toolbar) .doc-menu button:hover {
+  background: var(--edit-hover);
+}
+.suite :is(.doc-menubar, .sheet-menubar, .doc-tools, .sheet-toolbar) .doc-menu button:is(.on, [aria-checked="true"]) {
+  background: var(--edit-tint);
+  color: var(--edit-ink);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) {
+  flex: none;
+  gap: 3px;
+  min-height: 40px;
+  margin: 0 12px 8px;
+  padding: 4px 10px !important;
+  border: 0;
+  border-radius: 22px;
+  background: var(--edit-workspace);
+  color: var(--edit-ink);
+  position: relative;
+  z-index: 20;
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) > button,
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-quick button,
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-menu-btn {
+  min-height: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 16px;
+  margin: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--edit-ink);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) > button,
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-quick button {
+  width: 32px;
+  min-width: 32px;
+  padding: 0 !important;
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-menu-btn {
+  width: auto;
+  padding: 0 10px;
+  font: 500 13px var(--font-sans);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) button:hover:not(:disabled) {
+  background: var(--edit-hover);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) button[aria-pressed="true"] {
+  background: var(--edit-tint);
+  color: var(--edit-accent);
+  box-shadow: none;
+}
+.suite :is(.doc-tools, .sheet-toolbar) .doc-sep {
+  background: var(--edit-line);
+}
+.suite .doc-style-select select {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--edit-muted);
+  padding: 0 6px;
+}
+.suite .sheet-toolbar .sheet-viz-btn {
+  width: auto !important;
+  padding: 0 10px !important;
+  border: 0 !important;
+  background: var(--edit-tint);
+  color: var(--edit-accent);
+}
+.suite .paperdesk {
+  min-height: 0;
+  background: var(--edit-workspace);
+  border-top: 1px solid var(--edit-line);
+}
+.suite .paperdesk .doc-sheet {
+  flex: none;
+  width: min(816px, calc(100% - 36px));
+  min-width: 0;
+  margin: 0 auto;
+  padding-bottom: 32px;
+}
+.suite .paperdesk .doc-sheet > article {
+  width: 100%;
+  max-width: none;
+  min-height: 1056px;
+  margin: 0;
+  padding: 96px;
+  border: 1px solid var(--edit-line);
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  box-shadow: 0 1px 3px #0002;
+}
+.suite .doc-ruler {
+  height: 25px;
+  display: flex;
+  align-items: stretch;
+  color: var(--edit-muted);
+  font: 10px var(--font-sans);
+  user-select: none;
+}
+.suite .doc-ruler-margin {
+  width: 96px;
+  background: color-mix(in srgb, var(--edit-line) 50%, transparent);
+}
+.suite .doc-ruler-scale {
+  flex: 1;
+  position: relative;
+  background: repeating-linear-gradient(to right, var(--edit-line) 0 1px, transparent 1px 12px) left bottom / 100% 5px no-repeat;
+}
+.suite .doc-ruler-scale span {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+}
+.suite .doc-ruler-scale span:nth-child(1) { left: 15.38%; }
+.suite .doc-ruler-scale span:nth-child(2) { left: 30.77%; }
+.suite .doc-ruler-scale span:nth-child(3) { left: 46.15%; }
+.suite .doc-ruler-scale span:nth-child(4) { left: 61.54%; }
+.suite .doc-ruler-scale span:nth-child(5) { left: 76.92%; }
+.suite .doc-ruler-scale span:nth-child(6) { left: 92.31%; }
+.suite .doc-sheet .page-body {
+  min-height: 820px;
+  overflow-wrap: break-word;
+}
+.suite .doc-sheet article.doc-style-minimal .page-body {
+  font: 15px/1.5 Arial, Helvetica, sans-serif;
+}
+.suite .doc-sheet .page-body p {
+  margin: 0 0 0.7em;
+}
+.suite .doc-sheet .page-body h1 {
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1.25;
+  margin: 1em 0 0.45em;
+}
+.suite .doc-sheet .page-body h2 {
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.3;
+  margin: 1em 0 0.45em;
+}
+.suite .doc-sheet .page-body h3 {
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.35;
+  margin: 1em 0 0.45em;
+}
+.suite .doc-sheet .page-body > :first-child {
+  margin-top: 0;
+}
+.suite .paperdesk .docoutline {
+  background: var(--edit-workspace);
+  color: var(--edit-muted);
+  border: 0;
+  padding: 16px 12px;
+}
+.suite .docoutline button {
+  border-radius: 6px;
+  text-align: left;
+}
+.suite .doc-sheet .doc-footer {
+  border-top: 1px solid var(--edit-line);
+  font: 12px var(--font-sans);
+}
+body.doc-focus .suite .paperdesk .doc-sheet {
+  width: min(816px, 100%);
+}
+body.doc-focus .suite .paperdesk .doc-sheet > article {
+  border: 0;
+  box-shadow: none;
+  padding-top: 10dvh;
+}
+.suite .sheet-stage {
+  border-top: 1px solid var(--edit-line);
+  background: var(--edit-page);
+}
+.suite .sheet-canvas .ic-formula-bar-root {
+  border-top: 0;
+  border-bottom: 1px solid var(--edit-line);
+  min-height: 32px;
+}
+.suite .sheet-canvas .ic-formula-bar-address {
+  color: var(--edit-ink);
+  font: 500 13px var(--font-sans);
+}
+.suite .sheet-canvas .ic-formula-bar-divider {
+  margin: 0 10px;
+}
+.suite .sheet-canvas .ic-sheet-tab-bar-container {
+  border-top: 1px solid var(--edit-line);
+  background: var(--edit-page);
+}
+.suite .sheet-canvas .ic-sheet-tab {
+  margin-right: 4px;
+  padding: 0 10px;
+  border-radius: 5px 5px 0 0;
+}
+.suite .sheet-canvas .ic-sheet-tab--selected {
+  background: var(--edit-tint);
+  color: var(--edit-accent);
+  border-bottom-color: var(--edit-accent);
+}
+.suite .sheet-canvas .ic-sheet-tab-name {
+  font: inherit;
+  font-size: 13px;
+}
+.suite .sheet-stats {
+  min-height: 28px;
+  padding: 3px 12px;
+  border-top: 1px solid var(--edit-line);
+  background: var(--edit-page);
+  color: var(--edit-muted);
+}
+.suite .sheet-stats-nums,
+.suite .sheet-stats-hint,
+.suite .sheet-toast {
+  font: 12px var(--font-sans);
+}
+.suite .sheet-stats-hint:empty,
+.suite .sheet-toast:empty {
+  display: none;
+}
+.suite .sheet-mobile-bar .sheet-mobile-fit,
+.suite .sheet-mobile-bar .sheet-mobile-viz {
+  border-color: transparent !important;
+  border-radius: 18px;
+  background: var(--edit-workspace);
+  color: var(--edit-muted);
+}
+.suite .sheet-mobile-bar .sheet-mobile-fit[aria-pressed="true"] {
+  background: var(--edit-tint) !important;
+  color: var(--edit-accent);
+}
+@media (width < 60rem) {
+  .suite .paperdesk {
+    background: var(--edit-page);
+  }
+  .suite[data-editing] .mast .editor-share {
+    min-height: 36px;
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+  .suite .paperdesk .doc-sheet {
+    width: 100%;
+    padding: 0;
+  }
+  .suite .paperdesk .doc-sheet > article {
+    min-height: 80dvh;
+    padding: clamp(20px, 5vw, 42px);
+    border: 0;
+    box-shadow: none;
+  }
+  .suite .doc-sheet .page-body {
+    min-height: 65dvh;
+  }
+  .suite .doc-tools-compact {
+    background: var(--edit-workspace);
+    color: var(--edit-ink);
+    border-top: 1px solid var(--edit-line);
+  }
+  .suite .sheet-mobile-bar {
+    background: var(--edit-page);
+    border-bottom-color: var(--edit-line);
+  }
+  .suite .sheet-mobile-bar button[aria-selected="true"] {
+    background: var(--edit-tint);
+    border-color: transparent;
+    color: var(--edit-accent);
+  }
+}
+@media print {
+  .suite .editor-menubar,
+  .suite .doc-ruler {
+    display: none !important;
+  }
+  .suite .paperdesk .doc-sheet {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+  .suite .paperdesk .doc-sheet > article {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+}

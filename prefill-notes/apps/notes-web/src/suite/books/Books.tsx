@@ -8,7 +8,7 @@ import { handOffTo } from "../../cross";
 import { setTheme, THEMES, useTheme, type ThemeId } from "../../theme";
 import { upload, write, type Item } from "../storage";
 import { Library } from "./library";
-import { Discover, EditionCover, PixelReadingRoom, cachedCover, rememberCover } from "./Discover";
+import { Discover, EditionCover, LibraryIllustration, cachedCover, rememberCover } from "./Discover";
 import { BookCoverImage } from "./CoverArt";
 import { freeBooks } from "./free-books";
 import { sameWork, type DiscoveryBook } from "./catalog";
@@ -16,8 +16,23 @@ import { BASE } from "../../base";
 import { title, tags, progress, format, bookKey, initial, type Reading } from "./model";
 import { Notebook } from "./Notebook";
 import "./books.css";
+import "./library-polish.css";
 const Reader = lazy(() => import("./Reader"));
 const route = () => location.pathname.split("/books/read/")[1] || "";
+function ShelfGlyph({ name }: { name: "library" | "reading" | "finished" | "notebook" | "discover" | "collection" | "settings" | "search" }) {
+  return (
+    <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {name === "library" && <><rect x="3.5" y="4.5" width="4" height="15" rx="1" /><rect x="9.5" y="4.5" width="4" height="15" rx="1" /><path d="m15 6 3.8-.8 3 14.5-3.8.8z" /></>}
+      {name === "reading" && <><path d="M12 6.5c-2.4-2-5.5-2.8-9-2v13c3.5-.8 6.6 0 9 2 2.4-2 5.5-2.8 9-2v-13c-3.5-.8-6.6 0-9 2z" /><path d="M12 6.5v13" /></>}
+      {name === "finished" && <><circle cx="12" cy="12" r="8.5" /><path d="m8 12 2.7 2.7 5.5-5.5" /></>}
+      {name === "notebook" && <><rect x="5" y="3.5" width="14" height="17" rx="2" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4" /></>}
+      {name === "discover" && <><circle cx="12" cy="12" r="8.5" /><path d="m15.8 8.2-2.1 5.5-5.5 2.1 2.1-5.5z" /></>}
+      {name === "collection" && <path d="M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />}
+      {name === "settings" && <><path d="m9.5 4 .7-1h3.6l.7 2 1.8 1.1 2.1-.4 1.8 3.1-1.4 1.6v2.2l1.4 1.6-1.8 3.1-2.1-.4-1.8 1.1-.7 2h-3.6l-.7-2-1.8-1.1-2.1.4-1.8-3.1 1.4-1.6v-2.2L3.8 8.8l1.8-3.1 2.1.4z" /><circle cx="12" cy="11.5" r="3" /></>}
+      {name === "search" && <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" /></>}
+    </svg>
+  );
+}
 // Preserve Unicode titles while keeping the encrypted Drive filename bounded.
 function safeBookFilename(title: string) {
   const encoder = new TextEncoder();
@@ -39,7 +54,7 @@ function Dialog({ name, close, children }: { name: string; close: () => void; ch
   return (
     <dialog
       ref={ref}
-      className="bk-dialog"
+      className={"bk-dialog " + (name === "Book details" ? "bk-book-dialog" : name === "Free edition" ? "bk-edition-dialog" : "")}
       onCancel={close}
       aria-label={name}
       onClick={(e) => {
@@ -183,6 +198,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
     );
   const recent =
     view === "Library" && !query && sort === "Recent" ? shown.find((i) => !data(i).finished && data(i).total) : undefined;
+  const remainingBooks = shown.filter((i) => i !== recent);
   async function receive(batch: File[], options?: { edition: DiscoveryBook; read: boolean; cover?: string }) {
     close();
     stop.current = false;
@@ -339,30 +355,45 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
     pick(item);
     setPanel("Book details");
   }
+  const navButton = (s: string, icon: Parameters<typeof ShelfGlyph>[0]["name"]) => (
+    <button
+      key={s}
+      aria-current={s === view ? "page" : undefined}
+      onClick={() => {
+        setView(s);
+        search("");
+        close();
+      }}
+    >
+      <ShelfGlyph name={icon} />
+      {s}
+    </button>
+  );
   const nav = (
     <nav className="bk-nav" aria-label="Books">
-      {["Library", "Reading", "Finished", "Notebook", "Discover", ...shelves].map((s, n) => (
-        <button
-          key={n}
-          aria-current={s === view ? "page" : undefined}
-          onClick={() => {
-            setView(s);
-            search("");
-            close();
-          }}
-        >
-          <span aria-hidden>
-            {n < 4 ? <Icon name={(["grid", "file", "check", "sticky"] as const)[n]} /> : s === "Discover" ? "✦" : "#"}
-          </span>
-          {s}
+      <div className="bk-nav-group">
+        <p>Your library</p>
+        {navButton("Library", "library")}
+        {navButton("Reading", "reading")}
+        {navButton("Finished", "finished")}
+        {navButton("Notebook", "notebook")}
+      </div>
+      <div className="bk-nav-group">
+        <p>Explore</p>
+        {navButton("Discover", "discover")}
+      </div>
+      {!!shelves.length && (
+        <div className="bk-nav-group">
+          <p>Collections</p>
+          {shelves.map((s) => navButton(s, "collection"))}
+        </div>
+      )}
+      <div className="bk-nav-group bk-nav-settings">
+        <button onClick={() => setPanel("Settings")}>
+          <ShelfGlyph name="settings" />
+          Settings
         </button>
-      ))}
-      <button onClick={() => setPanel("Settings")}>
-        <span>
-          <Icon name="settings" />
-        </span>
-        Settings
-      </button>
+      </div>
     </nav>
   );
   const [online, connect] = useState(navigator.onLine);
@@ -395,26 +426,13 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
         <button className="bk-open" onClick={() => open(i)}>
           <Cover item={i} b={b} />
           <div>
-            {hero && <small>Continue reading</small>}
             <h3>{title(i, b)}</h3>
             {b.author && <p>{b.author}</p>}
             <small>
-              {format(i)}
-              {b.finished
-                ? " · Finished"
-                : b.total
-                  ? " · " +
-                    (format(i) === "PDF" ? "Page " : "Section ") +
-                    (b.page + 1) +
-                    " of " +
-                    b.total +
-                    " · " +
-                    progress(b) +
-                    "%"
-                  : ""}
+              {b.finished ? "Finished" : b.total ? progress(b) + "% read" : format(i)}
             </small>
             {!!b.total && <progress value={progress(b)} max="100" />}
-            {hero && <span className="bk-resume">Resume →</span>}
+            {hero && <span className="bk-resume">Resume</span>}
           </div>
         </button>
         <button className="bk-more" aria-label={"Options for " + title(i, b)} onClick={() => details(i)}>
@@ -522,14 +540,17 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                   <h1>{view}</h1>
                   {view !== "Notebook" && !!members.length && (
                     <>
-                      <input
-                        ref={input}
-                        type="search"
-                        aria-label="Search books"
-                        placeholder="Search books"
-                        value={query}
-                        onChange={(e) => search(e.target.value)}
-                      />
+                      <label className="bk-search">
+                        <ShelfGlyph name="search" />
+                        <input
+                          ref={input}
+                          type="search"
+                          aria-label="Search books"
+                          placeholder="Search books"
+                          value={query}
+                          onChange={(e) => search(e.target.value)}
+                        />
+                      </label>
                       <select aria-label="Sort by" value={sort} onChange={(e) => order(e.target.value)}>
                         {["Recent", "Title", "Author"].map((o) => (
                           <option key={o}>{o}</option>
@@ -562,7 +583,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                 <Notebook items={members} lib={lib} jump={open} />
               ) : !members.length ? (
                 <section className="bk-empty">
-                  <PixelReadingRoom />
+                  <LibraryIllustration />
                   <h2>Your reading library</h2>
                   <p>Read PDFs and EPUBs, highlight passages and keep notes alongside your books.</p>
                   <div className="bk-empty-actions">
@@ -583,11 +604,30 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                   </div>
                 </section>
               ) : !shown.length ? (
-                <p className="bk-center">No books here yet.</p>
+                <section className="bk-no-books">
+                  <h2>{query ? "No matching books" : "No books here yet"}</h2>
+                  <p>{query ? "Try another title or author." : "Books will appear here when you add them to this list."}</p>
+                  {query && <button onClick={() => search("")}>Clear search</button>}
+                </section>
               ) : (
                 <>
-                  {recent && card(recent, true)}
-                  <div className={list ? "bk-list" : "bk-grid"}>{shown.filter((i) => i !== recent).map((i) => card(i))}</div>
+                  {recent && (
+                    <section className="bk-continue" aria-label="Continue reading">
+                      <h2 className="bk-section-title">Continue reading</h2>
+                      {card(recent, true)}
+                    </section>
+                  )}
+                  {!!remainingBooks.length && (
+                    <section aria-label={view === "Library" ? (recent ? "More books" : "All books") : view}>
+                      {view === "Library" && (
+                        <div className="bk-section-heading">
+                          <h2 className="bk-section-title">{recent ? "More books" : "All books"}</h2>
+                          <small>{remainingBooks.length} {remainingBooks.length === 1 ? "book" : "books"}</small>
+                        </div>
+                      )}
+                      <div className={list ? "bk-list" : "bk-grid"}>{remainingBooks.map((i) => card(i))}</div>
+                    </section>
+                  )}
                 </>
               )}
             </main>
@@ -766,17 +806,30 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
           )}
           {panel === "Book details" && selected && (
             <>
-              <p>{selected.data.name}</p>
-              {(["title", "author", "collections"] as const).map((k) => (
-                <label key={k}>
-                  {k === "collections" ? "Collections (comma separated)" : k === "title" ? "Title" : "Author"}
-                  <input
-                    value={data(selected)[k] ?? ""}
-                    onChange={(e) => lib.update(bookKey(selected), { [k]: e.target.value })}
-                  />
-                </label>
-              ))}
-              <button
+              <div className="bk-detail-identity">
+                <Cover item={selected} b={data(selected)} />
+                <div>
+                  <small>{format(selected)}</small>
+                  <h3>{title(selected, data(selected))}</h3>
+                  {data(selected).author && <p>{data(selected).author}</p>}
+                  <button className="bk-primary" onClick={() => open(selected)}>Read book</button>
+                </div>
+              </div>
+              <div className="bk-detail-fields">
+                <h3>Book information</h3>
+                {(["title", "author", "collections"] as const).map((k) => (
+                  <label key={k}>
+                    {k === "collections" ? "Collections (comma separated)" : k === "title" ? "Title" : "Author"}
+                    <input
+                      value={data(selected)[k] ?? ""}
+                      onChange={(e) => lib.update(bookKey(selected), { [k]: e.target.value })}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="bk-detail-actions">
+                <h3>Reading options</h3>
+                <button
                 onClick={() => {
                   lib.update(bookKey(selected), { finished: !data(selected).finished });
                   close();
@@ -784,7 +837,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
               >
                 {data(selected).finished ? "Mark unfinished" : "Mark finished"}
               </button>
-              <small>Read offline on this device. Use your password to unlock downloads, even after restarting.</small>
+              <small>Use your password to unlock downloaded books on this device.</small>
               <button
                 onClick={() =>
                   run(async () => {
@@ -814,6 +867,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                 Remove from library
               </button>
               <button
+                className="bk-danger"
                 onClick={() => {
                   if (confirm("Clear all notes, bookmarks and progress for this book?")) {
                     lib.update(bookKey(selected), {
@@ -834,7 +888,8 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
               >
                 Clear reading data
               </button>
-              <button className="bk-primary" onClick={close}>
+              </div>
+              <button className="bk-primary bk-detail-done" onClick={close}>
                 Done
               </button>
             </>

@@ -16,26 +16,20 @@ import { freeBooks } from "./free-books";
 import { BookCoverImage } from "./CoverArt";
 import "./discover.css";
 
-// A small, grid drawn shelf used in the empty library and featured shelf.
-export function PixelReadingRoom() {
+export function LibraryIllustration() {
   return (
-    <svg className="bkd-pixel-room" viewBox="0 0 112 84" shapeRendering="crispEdges" aria-hidden="true">
-      <g fill="var(--color-hair)">
-        <path d="M8 73h96v2H8zM14 77h84v2H14z" />
-        <path d="M16 12h2v2h-2zM94 9h2v2h-2zM101 25h2v2h-2zM10 33h2v2h-2z" />
+    <svg className="bkd-library-art" viewBox="0 0 180 126" aria-hidden="true">
+      <ellipse cx="90" cy="112" rx="69" ry="7" fill="var(--color-hair)" opacity=".55" />
+      <g transform="rotate(-12 55 70)">
+        <rect x="35" y="25" width="32" height="81" rx="4" fill="var(--brand)" />
+        <path d="M42 35h18M42 40h13M42 94h18" stroke="var(--brand-ink)" strokeWidth="2" strokeLinecap="round" opacity=".65" />
       </g>
-      <path fill="var(--color-ink)" d="M22 8h68v2h2v60h-2v2H22v-2h-2V10h2z" />
-      <path fill="var(--color-side)" d="M23 11h66v55H23z" />
-      <path fill="var(--color-ink)" d="M23 36h66v3H23zM23 64h66v3H23z" />
-      <path fill="var(--brand)" d="M27 16h8v20h-8zM46 14h9v22h-9zM68 18h8v18h-8z" />
-      <path fill="var(--color-muted)" d="M37 19h7v17h-7zM57 18h8v18h-8zM78 14h7v22h-7z" />
-      <path fill="var(--color-paper)" d="M29 19h4v2h-4zM48 18h5v2h-5zM70 21h4v2h-4zM39 22h3v2h-3zM80 17h3v2h-3z" />
-      <path fill="var(--color-ink)" d="M27 44h16v2h3v15H27zM47 47h16v2h3v12H47zM69 42h14v19H69z" />
-      <path fill="var(--brand)" d="M29 46h12v2h3v11H29zM49 49h12v2h3v8H49zM71 44h10v15H71z" />
-      <path fill="var(--color-paper)" d="M31 49h8v2h-8zM51 52h8v2h-8zM73 47h6v2h-6z" />
-      <path fill="var(--color-ink)" d="M16 68h80v3H16zM24 71h3v3h-3zM85 71h3v3h-3z" />
-      <path fill="var(--brand)" d="M23 69h66v1H23z" />
-      <path fill="var(--color-ink)" d="M7 14h2v3h3v2H9v3H7v-3H4v-2h3zM100 42h2v3h3v2h-3v3h-2v-3h-3v-2h3z" />
+      <rect x="64" y="15" width="38" height="91" rx="5" fill="var(--color-muted)" />
+      <path d="M72 27h22M72 32h16M72 94h22" stroke="var(--color-paper)" strokeWidth="2" strokeLinecap="round" opacity=".7" />
+      <g transform="rotate(12 122 75)">
+        <rect x="104" y="34" width="33" height="72" rx="4" fill="var(--color-hair)" />
+        <path d="M111 45h19M111 51h13M111 94h19" stroke="var(--color-muted)" strokeWidth="2" strokeLinecap="round" opacity=".65" />
+      </g>
     </svg>
   );
 }
@@ -419,11 +413,30 @@ export function Discover({ select, interests = [] }: { select: (book: DiscoveryB
     <div className="bkd">
       <div className="bkd-intro">
         <div>
-          <p className="bkd-eyebrow">FREE LIBRARIES</p>
           <h1>Discover books</h1>
           <p>Search public catalogs and add available editions to your private library.</p>
         </div>
       </div>
+      <form className="bkd-search" onSubmit={submit}>
+        <input
+          type="search"
+          aria-label="Search free ebooks"
+          aria-describedby="bkd-search-help"
+          placeholder="Title or author"
+          value={draft}
+          maxLength={160}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button className="bk-primary" type="submit" aria-label="Search libraries">
+          <span className="bkd-search-full">Search libraries</span>
+          <span className="bkd-search-short" aria-hidden>
+            Search
+          </span>
+        </button>
+      </form>
+      <p id="bkd-search-help" className="bkd-help">
+        Search is sent to the selected libraries when you choose Search libraries.
+      </p>
       {featured && !draft && !genre && source === "all" && !language && sort === "popular" && (
         <section className="bkd-feature" aria-label="Featured edition">
           <div className="bkd-feature-copy">
@@ -436,37 +449,16 @@ export function Discover({ select, interests = [] }: { select: (book: DiscoveryB
             </button>
           </div>
           <div className="bkd-feature-art">
-            <PixelReadingRoom />
+            <EditionCover book={featured} />
           </div>
         </section>
       )}
       <section aria-labelledby="bkd-shelf-title">
         <div className="bkd-heading">
           <div>
-            <p className="bkd-eyebrow">LIBRARY CATALOGS</p>
             <h2 id="bkd-shelf-title">Free ebooks</h2>
           </div>
         </div>
-        <form className="bkd-search" onSubmit={submit}>
-          <input
-            type="search"
-            aria-label="Search free ebooks"
-            aria-describedby="bkd-search-help"
-            placeholder="Title or author"
-            value={draft}
-            maxLength={160}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <button className="bk-primary" type="submit" aria-label="Search libraries">
-            <span className="bkd-search-full">Search libraries</span>
-            <span className="bkd-search-short" aria-hidden>
-              Search
-            </span>
-          </button>
-        </form>
-        <p id="bkd-search-help" className="bkd-help">
-          Search is sent to the selected libraries when you choose Search libraries.
-        </p>
         <button
           className="bkd-filter-toggle"
           type="button"

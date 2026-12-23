@@ -17,14 +17,14 @@ import { Notebook } from "./Notebook";
 const styles = ["Highlight", "Underline", "Strike", "Wavy"];
 const defaults = {
   theme: "System",
-  font: "Prefill Sans",
+  font: "Georgia",
   publisher: false,
   hyphens: true,
   boldness: 400,
   tracking: 0,
-  size: 19,
-  spacing: 1.65,
-  margin: 6,
+  size: 20,
+  spacing: 1.6,
+  margin: 8,
   zoom: 1,
   fit: false,
   crop: false,
@@ -37,11 +37,21 @@ const defaults = {
   transition: "Slide",
 };
 const readingPresets = [
-  { name: "Paper", theme: "Sepia", font: "Georgia", size: 19, spacing: 1.65, margin: 6 },
+  { name: "Paper", theme: "System", font: "Georgia", size: 20, spacing: 1.6, margin: 8 },
   { name: "Quiet", theme: "Light", font: "Prefill Sans", size: 18, spacing: 1.7, margin: 8 },
   { name: "Night", theme: "Dark", font: "Georgia", size: 19, spacing: 1.65, margin: 6 },
   { name: "Large Print", theme: "Light", font: "Georgia", size: 26, spacing: 1.75, margin: 5 },
 ] as const;
+function ReaderGlyph({ name }: { name: "back" | "contents" | "search" | "bookmark" }) {
+  return (
+    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {name === "back" && <path d="m15 5-7 7 7 7" />}
+      {name === "contents" && <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h1M4 12h1M4 18h1" /></>}
+      {name === "search" && <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 4.5 4.5" /></>}
+      {name === "bookmark" && <path d="M6.5 20V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v15L12 16z" />}
+    </svg>
+  );
+}
 export default function Reader({
   item,
   lib,
@@ -119,6 +129,7 @@ export default function Reader({
     bookRef = useRef(book);
   bookRef.current = book;
   const marks = useMemo(() => book.marks.filter((m) => !m.deleted), [book.marks]);
+  const bookmark = marks.find((m) => m.kind === "Bookmark" && m.page === page);
   const placed = useMemo(() => marks.filter((m) => !m.review).concat(match ? [match] : []), [marks, match]);
   const active = marks.find((m) => m.id === editing);
   const total = source?.labels.length || 0;
@@ -745,6 +756,7 @@ export default function Reader({
       </button>
     </>
   );
+  const previewSection = preview ?? page;
   return (
     <section
       onPointerMove={(e) => {
@@ -755,23 +767,30 @@ export default function Reader({
     >
       <header className="bk-head">
         <button onClick={back} aria-label="Back to library">
-          <Icon name="chevron-left" /> <span>Library</span>
+          <ReaderGlyph name="back" /> <span>Library</span>
         </button>
         <strong title={title(item, book)}>{title(item, book)}</strong>
         {sync}
-        <button onClick={() => pane("Find")} aria-label="Find in book" title="Find in book">
-          <Icon name="search" />
-        </button>
-        <button aria-label="Reading settings" title="Reading settings" onClick={() => pane("Layout")}>
-          {pdf ? <Icon name="fit" /> : "Aa"}
-        </button>
-        <button aria-label="Bookmark" title="Bookmark" onClick={() => add("Bookmark", true)}>
-          <svg width="16" height="18" viewBox="0 0 16 18" shapeRendering="crispEdges">
-            <path fill="currentColor" d="M3 2h10v14h-2v-2H9v-2H7v2H5v2H3V2zm2 2v9h2v-2h2v2h2V4H5z" fillRule="evenodd" />
-            {marks.some((m) => m.kind === "Bookmark" && m.page === page) && <path fill="currentColor" d="M5 4h6v8H5z" />}
-          </svg>
-        </button>
-        <button onClick={() => pane("Tools")}>Tools</button>
+        <div className="bk-head-actions">
+          <button onClick={() => pane("Contents")} aria-label="Contents" title="Contents" aria-pressed={panel === "Contents"}>
+            <ReaderGlyph name="contents" />
+          </button>
+          <button onClick={() => pane("Find")} aria-label="Find in book" title="Find in book" aria-pressed={panel === "Find"}>
+            <ReaderGlyph name="search" />
+          </button>
+          <button aria-label="Reading settings" title="Reading settings" aria-pressed={panel === "Layout"} onClick={() => pane("Layout")}>
+            {pdf ? <Icon name="fit" /> : <span className="bk-aa">Aa</span>}
+          </button>
+          <button
+            aria-label={bookmark ? "Edit bookmark" : "Bookmark"}
+            title={bookmark ? "Edit bookmark" : "Bookmark"}
+            data-bookmarked={!!bookmark}
+            onClick={() => (bookmark ? editor(bookmark) : add("Bookmark", true))}
+          >
+            <ReaderGlyph name="bookmark" />
+          </button>
+          <button aria-pressed={panel === "Tools"} onClick={() => pane("Tools")}>Tools</button>
+        </div>
       </header>
       {error ? (
         <p className="bk-center" role="alert">
@@ -1438,7 +1457,6 @@ export default function Reader({
             </div>
           ) : (
             <footer>
-              <button onClick={() => pane("Contents")}>Contents</button>
               {previous && (
                 <button
                   aria-label="Previous location"
@@ -1453,29 +1471,31 @@ export default function Reader({
               <button aria-label="Previous page" onClick={() => turn(-1)}>
                 <Icon name="chevron-left" />
               </button>
-              <input
-                aria-label="Book position"
-                type="range"
-                min="0"
-                max={total - 1}
-                value={preview ?? page}
-                onPointerDown={() => scrub(page)}
-                onChange={(e) => (preview == null ? go(+e.target.value, 0, true) : scrub(+e.target.value))}
-                onPointerUp={(e) => {
-                  scrub(undefined);
-                  go(+e.currentTarget.value, 0, true);
-                }}
-                onPointerCancel={() => scrub(undefined)}
-              />
-              <button onClick={() => pane("Contents")} title={source.labels[preview ?? page]}>
-                {(preview ?? page) + 1} / {total}
-                {paginated && leaf[1] > 1 && (
-                  <small className="bk-leaf">
-                    {" "}
-                    · {leaf[0]} of {leaf[1]}
-                  </small>
-                )}
-              </button>
+              <div className="bk-progress">
+                <span className="bk-progress-label" aria-live="polite">
+                  {preview != null
+                    ? (pdf ? "Page " : "Section ") + (previewSection + 1) + " of " + total
+                    : paginated
+                      ? "Page " + leaf[0] + " of " + leaf[1]
+                      : (pdf ? "Page " : "Section ") + (page + 1) + " of " + total}
+                  {paginated && preview == null && <small> · Section {page + 1} of {total}</small>}
+                </span>
+                <input
+                  aria-label="Book position"
+                  aria-valuetext={(pdf ? "Page " : "Section ") + (previewSection + 1) + " of " + total}
+                  type="range"
+                  min="0"
+                  max={total - 1}
+                  value={previewSection}
+                  onPointerDown={() => scrub(page)}
+                  onChange={(e) => (preview == null ? go(+e.target.value, 0, true) : scrub(+e.target.value))}
+                  onPointerUp={(e) => {
+                    scrub(undefined);
+                    go(+e.currentTarget.value, 0, true);
+                  }}
+                  onPointerCancel={() => scrub(undefined)}
+                />
+              </div>
               <button aria-label="Next page" onClick={() => turn(1)}>
                 <Icon name="chevron-right" />
               </button>

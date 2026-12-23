@@ -6,7 +6,7 @@ import { Markdown, MarkdownManager } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import Suggestion, { type SuggestionKeyDownProps, type SuggestionProps } from "@tiptap/suggestion";
-import { Icon, type IconName } from "../icons";
+import type { IconName } from "../icons";
 import { AppGlyph } from "../AppMenu";
 import { formatBytes } from "../format";
 import { fileKind } from "../notes/files";
@@ -19,6 +19,7 @@ import { docDate } from "./docs-date";
 import { CodeBlockCopy } from "./code-block-copy";
 import { AttachmentErrorNotice, useAttachmentImage, useSheetPreview } from "./bits";
 import { Modal } from "./Modal";
+import { EditorGlyph } from "./EditorGlyph";
 
 type AttachmentRender = (id: string, opts: { editable: boolean; selected: boolean; deleteNode: () => void }) => ReactNode;
 const AttachmentContext = createContext<AttachmentRender | null>(null);
@@ -588,7 +589,7 @@ function SharedAttachmentView({ attachment, id }: { attachment?: SharedAttachmen
 function Tool({ icon, label, onClick, active, disabled }: { icon: IconName; label: string; onClick: () => void; active?: boolean; disabled?: boolean }) {
   return (
     <button type="button" title={label} aria-label={label} aria-pressed={active} disabled={disabled} onClick={onClick}>
-      <Icon name={icon} />
+      <EditorGlyph name={icon} />
     </button>
   );
 }
@@ -872,7 +873,8 @@ export function Docs({
     </div>
   );
   const exportMenu = (
-    <div className="doc-menu" role="menu" aria-label="Export">
+    <div className="doc-menu" role="menu" aria-label="File">
+      <div className="doc-menu-label">Download</div>
       <button type="button" role="menuitem" onClick={() => (download(data.name + ".docx", docxBlob(data.name, editor.getJSON())), setMenu(null))}>
         Word document (.docx)
       </button>
@@ -886,6 +888,26 @@ export function Docs({
       <button type="button" role="menuitem" onClick={() => (setFocus(true), setMenu(null))}>
         Focus writing
       </button>
+    </div>
+  );
+  const editMenu = (
+    <div className="doc-menu" role="menu" aria-label="Edit">
+      <button type="button" role="menuitem" disabled={!canUndo} onClick={() => (chain().undo().run(), setMenu(null))}>
+        Undo <kbd>{modKey} Z</kbd>
+      </button>
+      <button type="button" role="menuitem" disabled={!canRedo} onClick={() => (chain().redo().run(), setMenu(null))}>
+        Redo <kbd>{modKey} Shift Z</kbd>
+      </button>
+    </div>
+  );
+  const viewMenu = (
+    <div className="doc-menu" role="menu" aria-label="View">
+      <button type="button" role="menuitemcheckbox" aria-checked={outline} onClick={() => {
+        outlineTouched.current = true;
+        toggleOutline(!outline);
+        setMenu(null);
+      }}>Document outline {outline && <span aria-hidden>✓</span>}</button>
+      <button type="button" role="menuitem" onClick={() => (setFocus(true), setMenu(null))}>Focus writing</button>
     </div>
   );
   const formatPanel = (
@@ -936,6 +958,39 @@ export function Docs({
     <AttachmentContext.Provider value={renderAttachment}>
       <ItemsContext.Provider value={items}>
         {!focus && !phone && (
+          <div className="editor-menubar doc-menubar" role="group" aria-label="Document menus">
+            <div className="doc-menu-wrap">
+              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "export"} onClick={() => pickMenu("export")}>File</button>
+              {menu === "export" && exportMenu}
+            </div>
+            <div className="doc-menu-wrap">
+              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "edit"} onClick={() => pickMenu("edit")}>Edit</button>
+              {menu === "edit" && editMenu}
+            </div>
+            <div className="doc-menu-wrap">
+              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "view"} onClick={() => pickMenu("view")}>View</button>
+              {menu === "view" && viewMenu}
+            </div>
+            <div className="doc-menu-wrap">
+              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "insert"} onClick={() => pickMenu("insert")}>Insert</button>
+              {menu === "insert" && insertMenu}
+            </div>
+            <div className="doc-menu-wrap">
+              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "format"} onClick={() => pickMenu("format")}>Format</button>
+              {menu === "format" && formatMenu}
+            </div>
+            <span className="ml-auto" />
+            <div className="doc-style-select">
+              <label>
+                <span className="sr-only">Document style</span>
+                <select aria-label="Document style" value={docStyle} onChange={(e) => setStyle(e.target.value)}>
+                  {DOC_STYLES.map((s) => <option key={s.id} value={s.id}>Style: {s.label}</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
+        {!focus && !phone && (
           <div className="tools doc-tools" role="toolbar" aria-label="Document tools" onMouseDown={(e) => e.preventDefault()}>
             <Tool icon="sidebar" label="Outline" active={outline} onClick={() => ((outlineTouched.current = true), toggleOutline(!outline))} />
             <span className="doc-sep" />
@@ -944,15 +999,9 @@ export function Docs({
             <span className="doc-sep" />
             <div className="doc-menu-wrap">
               <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "style"} onClick={() => pickMenu("style")} title={`Text style · ${styleName}`}>
-                Text style <span aria-hidden>▾</span>
+                {styleName === "Paragraph" ? "Normal text" : styleName} <span aria-hidden>▾</span>
               </button>
               {menu === "style" && styleMenu}
-            </div>
-            <div className="doc-menu-wrap">
-              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "format"} onClick={() => pickMenu("format")}>
-                Format <span aria-hidden>▾</span>
-              </button>
-              {menu === "format" && formatMenu}
             </div>
             <span className="doc-quick" role="group" aria-label="Quick formatting">
               <Tool icon="bold" label="Bold" active={active.bold} onClick={() => chain().toggleBold().run()} />
@@ -960,34 +1009,10 @@ export function Docs({
               <Tool icon="underline" label="Underline" active={active.underline} onClick={() => chain().toggleUnderline().run()} />
             </span>
             <span className="doc-sep" />
-            <div className="doc-menu-wrap">
-              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "insert"} onClick={() => pickMenu("insert")}>
-                Insert <span aria-hidden>▾</span>
-              </button>
-              {menu === "insert" && insertMenu}
-            </div>
-            <div className="doc-menu-wrap">
-              <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "export"} onClick={() => pickMenu("export")}>
-                Export <span aria-hidden>▾</span>
-              </button>
-              {menu === "export" && exportMenu}
-            </div>
-            <span className="ml-auto" />
-            <button type="button" className="doc-menu-btn" title="Hide everything but the page" onClick={() => setFocus(true)}>
-              Focus
-            </button>
-            <div className="doc-style-select">
-              <label>
-                <span className="sr-only">Document style</span>
-                <select aria-label="Document style" value={docStyle} onChange={(e) => setStyle(e.target.value)}>
-                  {DOC_STYLES.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      Style: {s.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            <span className="doc-quick" role="group" aria-label="Lists and links">
+              <Tool icon="link" label="Insert link" active={active.link} onClick={openLink} />
+              <Tool icon="list-ul" label="Bulleted list" active={active.bullets} onClick={() => chain().toggleBulletList().run()} />
+            </span>
           </div>
         )}
         {!focus && phone && (
@@ -1073,6 +1098,14 @@ export function Docs({
               <small>{words} words</small>
             </aside>
           )}
+          <div className="doc-sheet">
+            {!focus && !phone && (
+              <div className="doc-ruler" aria-hidden="true">
+                <div className="doc-ruler-margin" />
+                <div className="doc-ruler-scale">{[1, 2, 3, 4, 5, 6].map((n) => <span key={n}>{n}</span>)}</div>
+                <div className="doc-ruler-margin" />
+              </div>
+            )}
           <article className={`doc-style-${docStyle} ${focus ? "doc-focus-article" : ""}`}>
             <EditorContent editor={editor} />
             <footer className="doc-footer">
@@ -1138,6 +1171,7 @@ export function Docs({
               )}
             </footer>
           </article>
+          </div>
         </section>
         {!focus && phone && panel && formatPanel}
       </ItemsContext.Provider>
