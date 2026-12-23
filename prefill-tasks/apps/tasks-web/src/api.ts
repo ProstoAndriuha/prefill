@@ -62,7 +62,7 @@ export type Billing = {
 
 export type DeviceSession = { id: string; device: string; created_at: string; last_seen_at: string; current: boolean };
 
-export type ServerReminder = { record_id: string; fire_at: number };
+export type ServerReminder = { record_id: string; fire_at: number; snoozed_from?: number | null };
 
 /** A browser that gets reminders. The server knows its push address and a name, nothing else. */
 export type PushDevice = { id: string; endpoint: string; label: string; paused: boolean; created_at: number; last_sent_at: number | null };
