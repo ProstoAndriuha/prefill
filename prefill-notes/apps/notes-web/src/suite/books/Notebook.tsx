@@ -1,6 +1,7 @@
 import { useState, useRef, useLayoutEffect } from "react";
 import { download, type Item } from "../storage";
 import { noteNumbers, readingOrder, bookKey, title, colors, tags, type Mark } from "./model";
+import { hasActiveNotebookFilters } from "./notebook-filters";
 import type { Library } from "./library";
 export function Notebook({
   lib,
@@ -35,6 +36,14 @@ export function Notebook({
     return () => host?.removeEventListener("scroll", keep);
   }, [scope, file, tag, page, q, kind, color]);
   const [chosen, pick] = useState<string[]>([]);
+  const hasFilters = hasActiveNotebookFilters({ file, tag, page, kind, color }, Boolean(edit));
+  function resetFilters() {
+    filter("");
+    chooseTag("");
+    choosePage("");
+    setKind("");
+    paint("");
+  }
   const all = items.flatMap((i) =>
     (lib.books.get(bookKey(i))?.marks || [])
       .filter((m) => !m.deleted)
@@ -130,6 +139,9 @@ export function Notebook({
             </option>
           ))}
         </select>
+        <button type="button" disabled={!hasFilters} onClick={resetFilters}>
+          Reset filters
+        </button>
       </div>
       {!rows.length ? (
         <p>{all.length ? "No matching marks." : "Select a passage to highlight it or add a note."}</p>
