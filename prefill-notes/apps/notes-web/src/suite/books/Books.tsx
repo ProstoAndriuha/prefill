@@ -14,6 +14,7 @@ import { freeBooks } from "./free-books";
 import { sameWork, type DiscoveryBook } from "./catalog";
 import { BASE } from "../../base";
 import { title, tags, progress, format, bookKey, initial, type Reading } from "./model";
+import { filterLibraryBooks, pickContinueReading, type BookFormatFilter } from "./library-filter";
 import { Notebook } from "./Notebook";
 import "./books.css";
 import "./library-polish.css";
@@ -93,6 +94,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
     [panel, setPanel] = useState(""),
     [view, setView] = useState("Library"),
     [query, search] = useState(""),
+    [bookFormat, setBookFormat] = useState<BookFormatFilter>(""),
     [sort, order] = useState("Recent"),
     [list, toggle] = useState(() => localStorage.getItem("books-layout") === "list");
   const uploadController = useRef<AbortController | null>(null);
@@ -178,26 +180,8 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
   }
   const members = files.filter((i) => lib.books.has(bookKey(i)) && !data(i).hidden);
   const shelves = [...new Set(members.flatMap((i) => tags(data(i).collections)))];
-  const shown = members
-    .filter((i) => {
-      const b = data(i);
-      return (
-        [i.data.name, title(i, b), b.author].join(" ").toLowerCase().includes(query.toLowerCase()) &&
-        (view === "Library" ||
-          (view === "Reading" && b.opened && !b.finished) ||
-          (view === "Finished" && b.finished) ||
-          tags(b.collections).includes(view))
-      );
-    })
-    .sort((a, b) =>
-      sort === "Title"
-        ? title(a, data(a)).localeCompare(title(b, data(b)))
-        : sort === "Author"
-          ? (data(a).author || "").localeCompare(data(b).author || "")
-          : data(b).opened - data(a).opened,
-    );
-  const recent =
-    view === "Library" && !query && sort === "Recent" ? shown.find((i) => !data(i).finished && data(i).total) : undefined;
+  const shown = filterLibraryBooks(members, data, { query, view, bookFormat, sort });
+  const recent = pickContinueReading(shown, data, { view, query, sort });
   const remainingBooks = shown.filter((i) => i !== recent);
   async function receive(batch: File[], options?: { edition: DiscoveryBook; read: boolean; cover?: string }) {
     close();
@@ -551,6 +535,15 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                           onChange={(e) => search(e.target.value)}
                         />
                       </label>
+                      <select
+                        aria-label="Format"
+                        value={bookFormat}
+                        onChange={(e) => setBookFormat(e.target.value as BookFormatFilter)}
+                      >
+                        <option value="">All formats</option>
+                        <option value="PDF">PDF</option>
+                        <option value="EPUB">EPUB</option>
+                      </select>
                       <select aria-label="Sort by" value={sort} onChange={(e) => order(e.target.value)}>
                         {["Recent", "Title", "Author"].map((o) => (
                           <option key={o}>{o}</option>
@@ -605,9 +598,26 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                 </section>
               ) : !shown.length ? (
                 <section className="bk-no-books">
-                  <h2>{query ? "No matching books" : "No books here yet"}</h2>
-                  <p>{query ? "Try another title or author." : "Books will appear here when you add them to this list."}</p>
-                  {query && <button onClick={() => search("")}>Clear search</button>}
+                  <h2>{query || bookFormat ? "No matching books" : "No books here yet"}</h2>
+                  <p>
+                    {query && bookFormat
+                      ? `No ${bookFormat} books match your search.`
+                      : bookFormat
+                        ? `No ${bookFormat} books in this list.`
+                        : query
+                          ? "Try another title or author."
+                          : "Books will appear here when you add them to this list."}
+                  </p>
+                  {bookFormat && (
+                    <button type="button" onClick={() => setBookFormat("")}>
+                      Clear format filter
+                    </button>
+                  )}
+                  {query && (
+                    <button type="button" onClick={() => search("")}>
+                      Clear search
+                    </button>
+                  )}
                 </section>
               ) : (
                 <>
