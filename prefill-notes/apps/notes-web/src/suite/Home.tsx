@@ -4,17 +4,13 @@ import { handOffTo } from "../cross";
 import { modKey } from "../platform";
 import type { Me } from "../api";
 import { docText, excerpt, fmtWhen, kindOf, SheetThumb, ImageThumb, FileGlyph } from "./bits";
+import { persistTaskToggle, planTaskToggle, type HomeTaskRec as TaskRec } from "./home-tasks";
 import { loadPrivacy, savePrivacy, type HomePrivacy } from "./privacy";
 import { readAll, write, isFile, type Item } from "./storage";
 
 type AppId = "notes" | "journal" | "tasks" | "drive" | "docs" | "sheets" | "books";
 type NoteRec = { id: string; version: number; data: { title?: string; body?: string; updated?: number; created?: number; icon?: string; starred?: boolean } };
 type JournalRec = { id: string; version: number; data: { day?: string; body?: string; updated?: number; journal?: string; starred?: boolean } };
-type TaskRec = {
-  id: string;
-  version: number;
-  data: { type?: string; title?: string; done?: number | null; due?: string | null; priority?: number; list?: string; time?: string | null; updated?: number; created?: number };
-};
 type WidgetId = "today" | "capture" | "continue" | "favorites";
 type Widgets = { journal: boolean; tasks: boolean; capture: boolean; layout: WidgetId[] };
 
@@ -308,11 +304,21 @@ export function HomeDashboard({ me, items, onOpenItem, search = "" }: { me: Me; 
 
   async function toggleTask(t: TaskRec) {
     const nowMs = Date.now();
-    const next = { ...t.data, done: typeof t.data.done === "number" ? null : nowMs, updated: nowMs };
+    const { next } = planTaskToggle(t, nowMs, today);
+    setError("");
     setTasks((all) => all.map((x) => (x.id === t.id ? { ...x, data: next } : x)));
     try {
-      const res = await write({ id: t.id, source: "tasks", version: t.version, data: next as unknown as Item["data"] });
-      setTasks((all) => all.map((x) => (x.id === t.id ? { ...x, version: res.version, data: next } : x)));
+      const { updated, created } = await persistTaskToggle(
+        t,
+        (item) => write({ ...item, data: item.data as unknown as Item["data"] }),
+        nowMs,
+        today,
+      );
+      setTasks((all) => {
+        const mapped = all.map((x) => (x.id === t.id ? updated : x));
+        if (!created) return mapped;
+        return [created, ...mapped.filter((x) => x.id !== created.id)];
+      });
     } catch {
       setTasks((all) => all.map((x) => (x.id === t.id ? t : x)));
       setError("Could not update the task. Try again.");

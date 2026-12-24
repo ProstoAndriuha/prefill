@@ -1,6 +1,7 @@
 // The task model's pure parts, run with Node's test runner: `pnpm --filter @prefill/tasks-web test`.
 import { diff, needsReminderRefresh, syncReminders, wanted } from "./remindPlan.ts";
 import { followingDue, nextDue, parseWhen, remindAt, repeatLabel } from "./when.ts";
+import { nextOccurrence } from "./recurrence.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, parseDay, timeLabel } from "./dates.ts";
@@ -557,4 +558,36 @@ test("snoozed reminder survives fresh sync at 9:05 for 10:00 delivery, and cance
   });
   assert.deepEqual(rescheduleCalls, [[openTask.id, at11am]]);
   assert.deepEqual(serverReschedule.get(openTask.id), { fireAt: at11am, snoozedFrom: null });
+});
+
+test("nextOccurrence builds the following task, pins monthDay, resets subtasks and respects until", () => {
+  const daily = newTask({
+    title: "Journal",
+    due: "2026-12-23",
+    repeat: { every: 1, unit: "day" },
+    subtasks: [{ id: "s1", title: "Step", done: true }],
+    files: [{ id: "f1", name: "a.txt", size: 4, added: 1, mime: "text/plain" }],
+  });
+  const nextDaily = nextOccurrence(daily, "2026-12-23");
+  assert.ok(nextDaily);
+  assert.equal(nextDaily.due, "2026-12-24");
+  assert.equal(nextDaily.done, null);
+  assert.deepEqual(nextDaily.repeat, { every: 1, unit: "day" });
+  assert.deepEqual(nextDaily.subtasks, [{ id: "s1", title: "Step", done: false }]);
+  assert.equal(nextDaily.files.length, 1);
+
+  const monthly = newTask({ title: "Rent", due: "2027-01-31", repeat: { every: 1, unit: "month" } });
+  const feb = nextOccurrence(monthly, "2027-01-31");
+  assert.ok(feb);
+  assert.equal(feb.due, "2027-02-28");
+  assert.equal(feb.repeat?.monthDay, 31);
+  const mar = nextOccurrence(feb, "2027-02-28");
+  assert.equal(mar?.due, "2027-03-31");
+
+  const undated = newTask({ title: "Water plants", due: null, repeat: { every: 2, unit: "day" } });
+  assert.equal(nextOccurrence(undated, "2026-12-23")?.due, "2026-12-25");
+
+  assert.equal(nextOccurrence({ ...daily, done: 12345 }, "2026-12-23"), null);
+  assert.equal(nextOccurrence({ ...daily, repeat: null }, "2026-12-23"), null);
+  assert.equal(nextOccurrence({ ...daily, repeat: { every: 1, unit: "day", until: "2026-12-23" } }, "2026-12-23"), null);
 });
