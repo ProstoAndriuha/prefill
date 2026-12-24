@@ -2,6 +2,7 @@ import { PdfCopy } from "./PdfCopy";
 import "./reader-polish.css";
 import { reattach } from "./anchors";
 import { transformGroup } from "./geometry";
+import { resolveReaderShortcut } from "./shortcuts";
 import { firstVisible, atOffset } from "./position";
 import { Contents } from "./Contents";
 import { Sketch } from "./Sketch";
@@ -618,52 +619,40 @@ export default function Reader({
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        close();
-        return;
-      }
-      if ((e.target as Element)?.closest("input,textarea,select,[contenteditable]")) return;
-      if (tool === "Lasso" && grouped.length && e.key.startsWith("Arrow")) {
-        e.preventDefault();
-        batch(
-          transformGroup(
-            grouped,
-            e.key === "ArrowRight" ? 5 : e.key === "ArrowLeft" ? -5 : 0,
-            e.key === "ArrowDown" ? 5 : e.key === "ArrowUp" ? -5 : 0,
-          ),
-        );
-        return;
-      }
-      if (e.key === "Tab") hide(false);
-      if ((e.metaKey || e.ctrlKey) && e.key === "f") {
-        e.preventDefault();
-        pane("Find");
-        return;
-      }
-      if (selected.length && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        add("Highlight", true);
-        return;
-      }
-      if (selected.length && e.key.toLowerCase() === "h") {
-        e.preventDefault();
-        add("Highlight");
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        changeHistory(e.shiftKey);
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (e.key === "Home" || e.key === "End") {
-        e.preventDefault();
-        go(e.key === "Home" ? 0 : total - 1);
-        return;
-      }
-      if (["ArrowLeft", "ArrowRight", "PageDown", "PageUp"].includes(e.key)) {
-        e.preventDefault();
-        turn((["ArrowLeft", "PageUp"].includes(e.key) ? -1 : 1) * (source?.epub?.rtl && e.key.startsWith("Arrow") ? -1 : 1));
+      const action = resolveReaderShortcut(e, {
+        inEditable: !!(e.target as Element)?.closest("input,textarea,select,[contenteditable]"),
+        tool,
+        hasGrouped: grouped.length > 0,
+        hasSelection: selected.length > 0,
+        rtl: !!source?.epub?.rtl,
+      });
+      if (!action) return;
+      if (action.preventDefault) e.preventDefault();
+      switch (action.type) {
+        case "close":
+          close();
+          return;
+        case "lassoMove":
+          batch(transformGroup(grouped, action.dx, action.dy));
+          return;
+        case "revealChrome":
+          hide(false);
+          return;
+        case "find":
+          pane("Find");
+          return;
+        case "history":
+          changeHistory(action.redo);
+          return;
+        case "highlight":
+          add("Highlight", action.withNote);
+          return;
+        case "jump":
+          go(action.target === "start" ? 0 : total - 1);
+          return;
+        case "turn":
+          turn(action.dir);
+          return;
       }
     }
     window.addEventListener("keydown", keys);
