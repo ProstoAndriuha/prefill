@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "node --test src/suite/books/model.test.ts src/suite/books/catalog.test.ts src/suite/grid.test.ts src/suite/home-tasks.test.ts src/suite/selection-summary.test.ts src/suite/docx.test.ts src/suite/move.test.ts src/suite/trash.test.ts src/suite/docs-date.test.ts src/suite/code-block-copy.test.ts src/suite/share-snapshot.test.ts src/download.test.ts src/crypto/vault.test.ts src/notes/text.test.ts src/notes/tree.test.ts src/notes/workspace.test.ts src/notes/write-retry.test.ts src/notes/draw.test.ts src/notes/importer.test.ts src/notes/links.test.ts src/icons.test.ts src/report.test.ts"
+    "test": "node --test src/suite/books/model.test.ts src/suite/books/catalog.test.ts src/suite/books/notebook-export.test.ts src/suite/grid.test.ts src/suite/home-tasks.test.ts src/suite/selection-summary.test.ts src/suite/docx.test.ts src/suite/move.test.ts src/suite/trash.test.ts src/suite/docs-date.test.ts src/suite/code-block-copy.test.ts src/suite/share-snapshot.test.ts src/download.test.ts src/crypto/vault.test.ts src/notes/text.test.ts src/notes/tree.test.ts src/notes/workspace.test.ts src/notes/write-retry.test.ts src/notes/draw.test.ts src/notes/importer.test.ts src/notes/links.test.ts src/icons.test.ts src/report.test.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",

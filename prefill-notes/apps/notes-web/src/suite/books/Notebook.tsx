@@ -1,6 +1,7 @@
 import { useState, useRef, useLayoutEffect } from "react";
 import { download, type Item } from "../storage";
 import { noteNumbers, readingOrder, bookKey, title, colors, tags, type Mark } from "./model";
+import { buildNotebookExport, describeExportSelection } from "./notebook-export";
 import type { Library } from "./library";
 export function Notebook({
   lib,
@@ -51,34 +52,19 @@ export function Notebook({
         [name, m.note, m.quote, m.tags, m.page + 1].join(" ").toLowerCase().includes(q.toLowerCase()),
     )
     .sort((a, b) => (edit ? readingOrder(a.m, b.m) : b.m.updated - a.m.updated));
+  const exportRows = rows.map(({ m, name, i }) => ({ m, name, bookKey: bookKey(i) }));
+  const selectionState = describeExportSelection(exportRows, chosen);
   function save(json: boolean) {
-    const entries = rows
-      .filter(({ m }) => !chosen.length || chosen.includes(m.id))
-      .map(({ m, name, i }) => ({
-        ...m,
-        before: undefined,
-        segments: m.segments?.map(({ before: _before, after: _after, ...rest }) => rest),
-        note: notes ? m.note : undefined,
-        sketch: notes ? m.sketch : undefined,
-        title: name,
-        url: location.origin + "/books/read/" + bookKey(i) + "#" + m.id,
-      }));
-    const text = json
-      ? JSON.stringify(entries, null, 2)
-      : entries
-          .map(
-            (e) =>
-              "### [" +
-              e.title +
-              " · " +
-              (e.page + 1) +
-              "](" +
-              e.url +
-              ")\n\n" +
-              [e.kind, e.quote && "> " + e.quote, e.note, e.tags].filter(Boolean).join("\n\n"),
-          )
-          .join("\n\n");
-    download("Notebook." + (json ? "json" : "md"), new Blob([text], { type: json ? "application/json" : "text/markdown" }));
+    const built = buildNotebookExport(exportRows, chosen, {
+      json,
+      includeNotes: notes,
+      origin: location.origin,
+    });
+    if (!built) return;
+    download(
+      "Notebook." + (json ? "json" : "md"),
+      new Blob([built.text], { type: json ? "application/json" : "text/markdown" }),
+    );
   }
   return (
     <div className="bk-notebook" ref={el}>
@@ -136,13 +122,26 @@ export function Notebook({
       ) : (
         <>
           <details>
-            <summary>Export {chosen.length ? rows.filter((x) => chosen.includes(x.m.id)).length : rows.length} entries</summary>
-            <small>Choose individual entries below or leave all unchecked for the filtered notebook.</small>
+            <summary>Export {selectionState.exportableCount} entries</summary>
+            {selectionState.statusText ? (
+              <small>
+                {selectionState.statusText}{" "}
+                <button type="button" onClick={() => pick([])}>
+                  Clear selection
+                </button>
+              </small>
+            ) : (
+              <small>Choose individual entries below or leave all unchecked for the filtered notebook.</small>
+            )}
             <label>
               <input type="checkbox" checked={notes} onChange={(e) => include(e.target.checked)} /> Include private notes
             </label>
-            <button onClick={() => save(false)}>Markdown</button>
-            <button onClick={() => save(true)}>JSON</button>
+            <button type="button" disabled={!selectionState.canExport} onClick={() => save(false)}>
+              Markdown
+            </button>
+            <button type="button" disabled={!selectionState.canExport} onClick={() => save(true)}>
+              JSON
+            </button>
           </details>
           {rows.map(({ i, m, name }) => (
             <article key={m.id} style={{ borderInlineStart: "4px solid " + m.color }}>
