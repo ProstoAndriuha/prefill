@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type JSONContent, type NodeViewProps, type Range, type ReactNodeViewProps } from "@tiptap/react";
-import { Extension, Node } from "@tiptap/core";
+import { Extension, getTextBetween, getTextSerializersFromSchema, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown, MarkdownManager } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
@@ -15,7 +15,7 @@ import { modKey } from "../platform";
 import { base64ToBytes, type SharedAttachment } from "./share";
 import { bytes, download, isFile, type Data, type Item } from "./storage";
 import { docxBlob, type DocxEmbed } from "./docx";
-import { countWords, formatWordCount } from "./word-count";
+import { countCharacters, countWords, formatWordCount } from "./word-count";
 import { docDate } from "./docs-date";
 import { CodeBlockCopy } from "./code-block-copy";
 import { AttachmentErrorNotice, useAttachmentImage, useSheetPreview } from "./bits";
@@ -689,6 +689,7 @@ export function Docs({
   const [headingsCount, setHeadingsCount] = useState(0);
   const [words, setWords] = useState(0);
   const [selectedWords, setSelectedWords] = useState(0);
+  const [characters, setCharacters] = useState(0);
   const latest = useRef(data);
   latest.current = data;
   const changeRef = useRef(change);
@@ -728,16 +729,27 @@ export function Docs({
 
   useEffect(() => {
     if (!editor) return;
+    const textOptions = { blockSeparator: "\n", textSerializers: getTextSerializersFromSchema(editor.schema) };
+    let countedDoc: typeof editor.state.doc | undefined;
+    let totalCharacters = 0;
     const update = () => {
       refresh((n) => n + 1);
-      setWords(countWords(editor.getText()));
-      const { from, to, empty } = editor.state.selection;
-      setSelectedWords(empty ? 0 : countWords(editor.state.doc.textBetween(from, to, " ")));
-      let n = 0;
-      editor.state.doc.descendants((node) => {
-        if (node.type.name === "heading" && node.attrs.level <= 3) n++;
-      });
-      setHeadingsCount(n);
+      const { doc, selection } = editor.state;
+      // Moving the cursor should not segment the entire document again.
+      if (doc !== countedDoc) {
+        countedDoc = doc;
+        const text = editor.getText(textOptions);
+        setWords(countWords(text));
+        totalCharacters = countCharacters(text);
+        let n = 0;
+        doc.descendants((node) => {
+          if (node.type.name === "heading" && node.attrs.level <= 3) n++;
+        });
+        setHeadingsCount(n);
+      }
+      const selected = selection.empty ? "" : getTextBetween(doc, selection, textOptions);
+      setSelectedWords(countWords(selected));
+      setCharacters(selection.empty ? totalCharacters : countCharacters(selected));
     };
     update();
     editor.on("transaction", update);
@@ -1181,7 +1193,8 @@ export function Docs({
             <EditorContent editor={editor} />
             <footer className="doc-footer">
               <span>
-                {formatWordCount(words, selectedWords)} · {readMin} min read
+                {formatWordCount(words, selectedWords)} · {characters} {characters === 1 ? "character" : "characters"}
+                {editor.state.selection.empty ? "" : " selected"} · {readMin} min read
               </span>
               {goal > 0 ? (
                 <span className="doc-goal" title={`Writing goal: ${goal} words`}>
