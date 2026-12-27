@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { vault } from "./crypto/client";
 import { APP_ID } from "./base";
 
@@ -77,6 +77,11 @@ export function DrivePicker({ pick, disabled }: { pick: (f: File) => void; disab
   const [items, set] = useState<Choice[] | null>(null),
     [status, say] = useState(""),
     [q, search] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const query = q.toLowerCase();
+  const matches = items?.filter((item) => item.meta.name.toLowerCase().includes(query)) ?? [];
+  const noMatches = !!items?.length && matches.length === 0;
+
   async function load() {
     say("Opening Drive…");
     const results = await Promise.allSettled(sources.map(choices));
@@ -103,25 +108,45 @@ export function DrivePicker({ pick, disabled }: { pick: (f: File) => void; disab
       {status && <p role="status">{status}</p>}
       {items && (
         <div className="max-h-52 overflow-auto border border-hair p-2">
-          <input className="w-full p-1" value={q} placeholder="Search files" onChange={(e) => search(e.target.value)} />
-          {items
-            .filter((i) => i.meta.name.toLowerCase().includes(q.toLowerCase()))
-            .map((item) => (
+          <input
+            ref={input}
+            className="w-full p-1"
+            value={q}
+            aria-label="Search files"
+            placeholder="Search files"
+            onChange={(e) => search(e.target.value)}
+          />
+          <div className="flex flex-wrap items-center justify-between">
+            <p role="status" className="px-1 text-muted">{noMatches ? "No matching files" : ""}</p>
+            {noMatches && (
               <button
                 type="button"
-                className="block w-full truncate p-2 text-left hover:bg-side"
-                key={item.id}
+                className="p-2 underline hover:bg-side"
                 onClick={() => {
-                  const f = new File([], item.meta.name, { type: item.meta.mime });
-                  references.set(f, item);
-                  set(null);
-                  say("");
-                  pick(f);
+                  search("");
+                  input.current?.focus();
                 }}
               >
-                {item.meta.name} · {item.source === APP_ID ? "This app" : item.source}
+                Clear search
               </button>
-            ))}
+            )}
+          </div>
+          {matches.map((item) => (
+            <button
+              type="button"
+              className="block w-full truncate p-2 text-left hover:bg-side"
+              key={item.id}
+              onClick={() => {
+                const f = new File([], item.meta.name, { type: item.meta.mime });
+                references.set(f, item);
+                set(null);
+                say("");
+                pick(f);
+              }}
+            >
+              {item.meta.name} · {item.source === APP_ID ? "This app" : item.source}
+            </button>
+          ))}
         </div>
       )}
     </div>
