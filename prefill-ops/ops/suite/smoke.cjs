@@ -204,6 +204,12 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
     await click("Add task");
     await click("Sample task");
     await click("Choose from Drive");
+    const search = p.getByRole("textbox", { name: "Search files", exact: true });
+    await search.fill("missing-sample-file");
+    await p.getByText("No matching files", { exact: true }).waitFor();
+    await p.getByRole("button", { name: "Clear search" }).press("Enter");
+    if (!(await search.evaluate((el) => el.value === "" && el === document.activeElement)))
+      throw Error("Clearing Drive search should empty and refocus the field");
     await p.click('button:has-text("Data.txt")');
     await p.waitForSelector('[aria-label="Remove Data.txt"]');
     await p.setInputFiles("input[type=file]", {
