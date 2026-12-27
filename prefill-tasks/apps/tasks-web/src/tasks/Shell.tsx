@@ -287,6 +287,8 @@ export function TasksApp({
       if (quick || picker || extra || e.defaultPrevented || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       const k = e.key.toLowerCase();
+      // Preserve native keyboard activation of focused buttons such as Clear search.
+      if ((k === "enter" || k === " ") && e.target instanceof HTMLButtonElement) return;
       if (Date.now() - pendingG.current < 1200) {
         pendingG.current = 0;
         const to: Record<string, View> = { i: { kind: "inbox" }, t: { kind: "today" }, u: { kind: "upcoming" }, l: { kind: "logbook" }, c: { kind: "calendar" } };
