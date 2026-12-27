@@ -141,6 +141,10 @@ fn cookie() -> String {
 
 impl Harness {
     async fn new(limit: i64, elsewhere: i64) -> Option<Self> {
+        Self::with_store(limit, elsewhere, None).await
+    }
+
+    async fn with_store(limit: i64, elsewhere: i64, store: Option<Arc<crate::s3::ObjectStore>>) -> Option<Self> {
         let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
             eprintln!("TEST_DATABASE_URL not set; skipping");
             return None;
@@ -160,7 +164,7 @@ impl Harness {
             trust_proxy: false,
             discovery: Arc::new(crate::discovery::Gateway::new(&prefill_service_config::Config::from_env()).unwrap()),
             accounts: Arc::new(Accounts::new(&format!("http://{accounts_addr}"), SECRET, "notes").unwrap()),
-            store: None,
+            store,
         };
         let api = format!("http://{}", serve(crate::router(state.clone(), true)).await);
         Some(Self { api, http: reqwest::Client::new(), ledger, state, user })
@@ -401,3 +405,6 @@ async fn cleanup_rejects_stale_items_and_removes_only_the_selected_record() {
     }
     assert_eq!(h.stored().await, 100);
 }
+
+#[path = "../../../../prefill-api/tests/support/upload_cleanup.rs"]
+mod upload_cleanup;
