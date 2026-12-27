@@ -3,6 +3,7 @@ import "pdfjs-dist/web/pdf_viewer.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fileBytes, parsePdf, serializePdf, type PdfMark } from "../notes/files";
 import type { Entry, FileRec, Page } from "../notes/types";
+import { PdfPageNumber } from "./PdfPageNumber";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
 
@@ -133,15 +134,7 @@ export function PdfReader({ page, files, onChange }: { page: Entry<Page>; files:
         <Swatches label={tool === "pen" ? "Pen colour" : "Highlight colour"} colors={tool === "pen" ? INKS : COLORS} value={tool === "pen" ? ink : color} onPick={tool === "pen" ? setInk : setColor} />
         <span className="mx-1 hidden h-5 w-px bg-hair sm:block" />
         <label className="flex items-center gap-1 font-mono text-[12px]">
-          <input
-            aria-label="Page"
-            type="number"
-            min={1}
-            max={pdf.numPages}
-            value={current}
-            onChange={(e) => go(Math.min(pdf.numPages, Math.max(1, Number(e.target.value) || 1)))}
-            className="w-12 border border-hair bg-transparent px-1 py-0.5 text-center"
-          />
+          <PdfPageNumber current={current} numPages={pdf.numPages} go={go} />
           / {pdf.numPages}
         </label>
         <div className="flex items-center gap-1 font-mono text-[12px]">
