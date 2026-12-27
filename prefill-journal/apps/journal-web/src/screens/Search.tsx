@@ -1,7 +1,7 @@
 import { entryText } from "../journal/entries";
 import { fileKind, fileUrl } from "../journal/files";
 import type { FileRec } from "../journal/types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { matches, pageDate, parseDay, searchTerms, snippet } from "../journal/look";
 import type { Journals } from "../journal/store";
 import type { Entry, Page } from "../journal/types";
@@ -33,6 +33,8 @@ export function Search({
   const [kind, setKind] = useState(initial);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const invalidRange = Boolean(from && to && from > to);
+  const dateErrorId = useId();
   const text = (p: Page) => entryText(p, (id) => store.files.get(id)?.data.name ?? "");
   const photos = (p: Page) =>
     (p.prints ?? []).filter((x) => {
@@ -59,6 +61,7 @@ export function Search({
   const day = parseDay(q, today);
   const hits = useMemo(() => {
     const out: Entry<Page>[] = [];
+    if (invalidRange) return out;
     for (const p of store.pages) {
       const j = journals.get(p.data.journal);
       if (!j || (series !== "all" && seriesOf(j) !== series)) continue;
@@ -75,7 +78,7 @@ export function Search({
     return out.sort((a, b) => b.data.day.localeCompare(a.data.day) || a.id.localeCompare(b.id));
     // terms is derived from q
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, kind, from, to, series, store.pages, journals, store.files]);
+  }, [q, kind, from, to, invalidRange, series, store.pages, journals, store.files]);
 
   const shown = Math.min(hits.length, limit);
   const hasMore = shown < hits.length;
@@ -251,6 +254,8 @@ export function Search({
               {name}
               <input
                 type="date"
+                aria-invalid={invalidRange || undefined}
+                aria-describedby={invalidRange ? dateErrorId : undefined}
                 aria-label={`${name} date`}
                 className="block h-9 w-full min-w-0 border border-hair bg-sheet px-1"
                 value={i ? to : from}
@@ -262,8 +267,13 @@ export function Search({
             </label>
           ))}
         </div>
+        {invalidRange && (
+          <p id={dateErrorId} role="alert" className="border-l-2 border-ink pl-2 text-[13px]">
+            Choose a start date on or before the end date.
+          </p>
+        )}
       </div>
-      {!rows.length && <p className="p-4 text-sm text-muted">No entries match these filters.</p>}
+      {!invalidRange && !rows.length && <p className="p-4 text-sm text-muted">No entries match these filters.</p>}
       <ul ref={list} id="search-results" role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto">
         {rows.map((r, i) => (
           <li
@@ -280,7 +290,7 @@ export function Search({
           </li>
         ))}
       </ul>
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-hair px-4 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+      <div hidden={invalidRange} className="flex shrink-0 items-center justify-between gap-3 border-t border-hair px-4 py-2 pb-[max(8px,env(safe-area-inset-bottom))]">
         <p role="status" className="font-mono text-[11.5px] text-muted">
           {hasMore
             ? `Showing ${shown} of ${hits.length} pages · searched on this device`
