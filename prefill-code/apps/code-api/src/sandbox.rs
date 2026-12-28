@@ -276,21 +276,20 @@ pub fn daemon_launch_command(
 ) -> String {
     let mut parts = vec![
         format!(
-            "if ! command -v ruy >/dev/null 2>&1; then curl -fsSL '{public_origin}/api/bin/ruy' -o /usr/local/bin/ruy && chmod +x /usr/local/bin/ruy; fi"
+            "mkdir -p \"$HOME/.local/bin\" \"$HOME/workspace\" && if [ ! -x \"$HOME/.local/bin/ruy\" ]; then curl -fsSL '{public_origin}/api/bin/ruy' -o \"$HOME/.local/bin/ruy\" && chmod +x \"$HOME/.local/bin/ruy\"; fi"
         ),
-        "mkdir -p /workspace".to_string(),
     ];
     if let Some(repo) = repo_full_name.filter(|r| !r.trim().is_empty()) {
         let target_branch = branch_name.unwrap_or("ruy/work");
         parts.push(format!(
-            "if [ ! -d /workspace/.git ]; then if [ -n \"$GIT_CLONE_AUTH\" ]; then git -c \"http.extraheader=AUTHORIZATION: basic $GIT_CLONE_AUTH\" clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace; else git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace; fi && cd /workspace && git checkout -B '{target_branch}'; fi"
+            "if [ ! -d \"$HOME/workspace/.git\" ]; then if [ -n \"$GIT_CLONE_AUTH\" ]; then git -c \"http.extraheader=AUTHORIZATION: basic $GIT_CLONE_AUTH\" clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; else git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; fi && cd \"$HOME/workspace\" && git checkout -B '{target_branch}'; fi"
         ));
     }
     if let Some(script) = setup_script.filter(|s| !s.trim().is_empty()) {
-        parts.push(format!("(cd /workspace && {script})"));
+        parts.push(format!("(cd \"$HOME/workspace\" && {script})"));
     }
     parts.push(format!(
-        "nohup ruy daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace /workspace --provider '{provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{permission_mode}' >/tmp/ruy-daemon.log 2>&1 &"
+        "nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{permission_mode}' >/tmp/ruy-daemon.log 2>&1 &"
     ));
     parts.join(" && ")
 }
@@ -422,13 +421,23 @@ pub async fn wake_thread(
         let basic = STANDARD.encode(format!("x-access-token:{gh_tok}"));
         exec_env.push(("GIT_CLONE_AUTH".into(), basic));
     }
-    provider
+    let exec_out = provider
         .exec(&sandbox_id, &cmd, exec_env)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, sandbox_id = %sandbox_id, "agent37 exec failed");
             ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed")
         })?;
+    if exec_out.exit_code != 0 {
+        tracing::error!(
+            sandbox_id = %sandbox_id,
+            exit_code = exec_out.exit_code,
+            stdout = %exec_out.stdout,
+            stderr = %exec_out.stderr,
+            "sandbox bootstrap exited non-zero"
+        );
+        return Err(ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed"));
+    }
 
     sqlx::query(
         "UPDATE threads SET sandbox_state = 'running', last_active_at = now(), updated_at = now()
@@ -527,7 +536,7 @@ mod tests {
             Some("ruy/demo"),
             Some("pnpm install"),
         );
-        assert!(cmd.contains("ruy daemon"));
+        assert!(cmd.contains("/ruy\" daemon"));
         assert!(cmd.contains("/api/bin/ruy"));
         assert!(cmd.contains("github.com/sahil0x01/prefill.git"));
         assert!(cmd.contains("pnpm install"));

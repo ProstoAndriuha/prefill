@@ -203,7 +203,7 @@ pub async fn prepare(
         .var("AGENT37_DEFAULT_TEMPLATE")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "agent37-ubuntu".into());
+        .unwrap_or_else(|| "agent37-base".into());
     let sandbox: Option<Arc<dyn sandbox::SandboxProvider>> = config
         .var("AGENT37_API_KEY")
         .ok()
