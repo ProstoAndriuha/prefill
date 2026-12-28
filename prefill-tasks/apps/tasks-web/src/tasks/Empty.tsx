@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
  * one clear headline and at most two actions. Keeps every
  * empty Inbox, list, Today, Upcoming and Logbook screen feeling like part of the same desk.
  */
-export function Empty({ art, title, text, action }: { art: ReactNode; title: string; text: string; action?: ReactNode }) {
+export function Empty({ title, text, action }: { art: ReactNode; title: string; text: string; action?: ReactNode }) {
   return (
     <div className="task-empty relative shrink-0 overflow-hidden px-6 py-12 text-center max-md:mx-4 max-md:px-3 max-md:py-9">
       <div
@@ -13,8 +13,11 @@ export function Empty({ art, title, text, action }: { art: ReactNode; title: str
         className="pointer-events-none absolute inset-0 opacity-70 [background-image:radial-gradient(var(--color-hair)_1px,transparent_1.2px)] [background-size:14px_14px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_76%)]"
       />
       <div className="relative mx-auto flex max-w-[440px] flex-col items-center">
-        <div aria-hidden="true" className="mb-5 flex h-[112px] w-[196px] items-center justify-center">
-          {art}
+        <div aria-hidden="true" className="task-empty-symbol mb-5 flex items-center justify-center">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="4" y="3" width="16" height="18" rx="2" />
+            <path d="m7 9 1.5 1.5L11 8m2 2h4m-10 5 1.5 1.5L11 14m2 2h4" />
+          </svg>
         </div>
         <h2 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.035em] text-ink max-md:text-[24px]">{title}</h2>
         <p className="mt-2.5 max-w-[360px] text-[14.5px] leading-[1.6] text-muted">{text}</p>

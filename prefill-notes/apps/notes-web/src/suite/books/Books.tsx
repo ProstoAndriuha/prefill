@@ -672,6 +672,24 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
               )}
             </main>
           </div>
+          <nav className="bk-library-tabs" aria-label="Books shortcuts">
+            {([
+              ["Library", "library"],
+              ["Reading", "reading"],
+              ["Notebook", "notebook"],
+              ["Discover", "discover"],
+            ] as const).map(([name, icon]) => (
+              <button
+                key={name}
+                type="button"
+                aria-current={isSameView({ kind: "builtin", name }, view) ? "page" : undefined}
+                onClick={() => { setView({ kind: "builtin", name }); search(""); close(); }}
+              >
+                <ShelfGlyph name={icon} />
+                {name}
+              </button>
+            ))}
+          </nav>
         </>
       )}
       {edition && (

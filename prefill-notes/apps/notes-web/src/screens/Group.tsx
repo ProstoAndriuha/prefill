@@ -1,4 +1,5 @@
 import { AppMenuButton } from "../AppRail";
+import { Logo } from "../ui";
 import type {LibraryView} from "./Library";
 import { lazy, Suspense, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { useContextMenu, type MenuItem } from "../ContextMenu";
@@ -14,7 +15,6 @@ import type { Doc } from "../notes/draw";
 const PdfReader = lazy(() => import("./PdfReader").then((m) => ({ default: m.PdfReader })));
 import { isCanvas, isPdfPage } from "../notes/page";
 import { backlinks } from "../notes/links";
-import { NotesArt } from "./EmptyArt";
 import { DrawingThumb, PageGlyph, excerptOf, whenLabel } from "./PageBits";
 
 export type GroupCtx = {
@@ -277,8 +277,10 @@ export function Group({ leaf, index, ctx }: { leaf: Leaf; index: number; ctx: Gr
         </div>
       ) : ctx.phone ? (
         <div className="note-nav flex h-12 shrink-0 items-center border-b border-hair px-2">
-          <button type="button" onClick={ctx.onBack} className="flex h-11 items-center gap-1 pr-2 text-[16px] font-medium">
-            <Icon name="chevron-left" /> Notes
+          {!ctx.focusMode && <AppMenuButton />}
+          {!ctx.focusMode && <Logo />}
+          <button type="button" onClick={ctx.onBack} aria-label="Back to notes" className="flex h-11 items-center gap-1 pr-2 text-[16px] font-medium">
+            <Icon name="chevron-left" />
           </button>
           <button className="ml-auto flex h-11 items-center gap-1.5 px-2 text-sm" onClick={() => ctx.library("Open pages")} aria-label={`Open pages, ${leaf.tabs.length} tabs`}>
             <Icon name="file" /> {leaf.tabs.length}
@@ -299,7 +301,6 @@ export function Group({ leaf, index, ctx }: { leaf: Leaf; index: number; ctx: Gr
               ]);
             }}
           />
-          {!ctx.focusMode && <AppMenuButton />}
         </div>
       ) : (
         <div className="flex h-10 shrink-0 items-center border-b border-hair bg-side pointer-coarse:h-12">
@@ -506,13 +507,15 @@ function HomeStart({ ctx }: { ctx: GroupCtx }) {
   );
   if (!recent.length) {
     return (
-      <div className="relative flex h-full min-h-[520px] items-center justify-center overflow-hidden px-6 py-12 text-muted">
+      <div className="notes-welcome relative flex h-full min-h-[520px] items-center justify-center overflow-hidden px-6 py-12 text-muted">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-80 [background-image:radial-gradient(var(--color-hair)_1px,transparent_1.2px)] [background-size:16px_16px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_74%)]"
         />
         <div className="relative flex w-full max-w-[540px] flex-col items-center text-center">
-          <NotesArt className="mb-6 h-auto w-[232px] max-w-full text-ink drop-shadow-[5px_5px_0_var(--color-hair)]" />
+          <span className="welcome-symbol" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+          </span>
           <p className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Notes · a fresh page</p>
           <h2 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.035em] text-ink max-md:text-[24px]">What would you like to create?</h2>
           <p className="mt-3 max-w-[400px] text-[14.5px] leading-[1.65] text-muted">

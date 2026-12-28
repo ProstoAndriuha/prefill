@@ -68,6 +68,7 @@ import {
 } from "./bits";
 import { FOLDER_COLORS, PIXEL_ICON_NAMES, PixelIcon } from "../screens/PageBits";
 import { parseCSV } from "./grid";
+import { documentAccept, spreadsheetAccept, validateWorkspaceFile, workspaceFileType } from "./import-formats";
 import type { SheetsApi } from "./Sheets";
 import "./suite.css";
 import "./file-home.css";
@@ -690,15 +691,34 @@ export default function Suite(props: Props) {
   const [menu, toggle] = useState(false);
   const [newMenu, setNewMenu] = useState(false);
   const newMenuRef = useRef<HTMLDivElement>(null);
+  const [fileMenu, setFileMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const fileMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!fileMenu) return;
+    fileMenuRef.current?.querySelector("button")?.focus();
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !fileMenuRef.current?.contains(e.target)) setFileMenu(null);
+    };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setFileMenu(null); };
+    const close = () => setFileMenu(null);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", close);
+    };
+  }, [fileMenu]);
   useEffect(() => {
     if (!newMenu) return;
     const outside = (e: PointerEvent) => {
-      if (e.target instanceof Node && !newMenuRef.current?.contains(e.target)) setNewMenu(false);
+      if (e.target instanceof Element && !e.target.closest("[data-new-menu]")) setNewMenu(false);
     };
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setNewMenu(false);
-        newMenuRef.current?.querySelector("button")?.focus();
+        Array.from(document.querySelectorAll<HTMLButtonElement>("[data-new-menu] button[aria-expanded=true]")).find((b) => b.offsetWidth > 0)?.focus();
       }
     };
     document.addEventListener("pointerdown", outside, true);
@@ -751,6 +771,7 @@ export default function Suite(props: Props) {
   }
   const input = useRef<HTMLInputElement>(null);
   const query = useRef<HTMLInputElement>(null);
+  const selectionAnchor = useRef("");
   const docsInsert = useRef<((id: string) => void) | null>(null);
   const pending = useRef<Item | null>(null);
   const saving = useRef<Promise<void> | null>(null);
@@ -932,13 +953,28 @@ export default function Suite(props: Props) {
     return next;
   }
   async function create(type: Data["type"], f?: File, template?: DocTemplate | SheetTemplate) {
+    if (f && (type === "docs" || type === "sheets")) {
+      validateWorkspaceFile(f, type);
+      if (/\.(docx|odt|html|htm|ods|xlsx)$/i.test(f.name)) {
+        const warning = /\.ods$/i.test(f.name)
+          ? "ODS imports cell values and basic formulas. Styles, charts and other advanced features may differ. Export as XLSX for the best results."
+          : /\.(docx|odt|html|htm)$/i.test(f.name)
+            ? "This creates an editable copy of the text, basic formatting, lists and tables. Images, page layout, tracked changes and complex formatting may be omitted."
+            : "This creates an editable copy. Some advanced formatting and embedded objects may differ.";
+        if (!(await askConfirm(warning + " The original stays unchanged.", "Import copy"))) return;
+      }
+    }
     const name =
       template?.name ??
       f?.name.replace(/\.[^.]+$/, "") ??
       (type === "folder" ? (await ask("New folder", "", "Create"))?.trim() : type === "docs" ? "Untitled document" : type === "sheets" ? "Untitled spreadsheet" : "");
     if (!name) return;
     const data: Data = { type, name, created: Date.now(), parent: folder };
-    if (type === "docs") data.body = template ? (template as DocTemplate).body : f ? await f.text() : "";
+    if (type === "docs") {
+      if (f && /\.(md|markdown)$/i.test(f.name)) data.body = await f.text();
+      else if (f) data.document = await (await import("./document-import")).importDocument(f);
+      else data.body = template ? (template as DocTemplate).body : "";
+    }
     if (type === "sheets") {
       const wb = await import("./workbook");
       if (template) {
@@ -990,7 +1026,7 @@ export default function Suite(props: Props) {
       for (const f of files) {
         say("Reading " + f.name);
         if (!current && app !== "drive") {
-          if (f.size > 10 * 1024 * 1024 || !(app === "docs" ? /\.(md|txt)$/i : /\.(csv|xlsx)$/i).test(f.name)) throw Error("Choose a supported import under 10 MB.");
+          validateWorkspaceFile(f, app);
           await create(app, f);
           say("");
           return;
@@ -1056,13 +1092,26 @@ export default function Suite(props: Props) {
   const extraCopies = dupGroups?.reduce((total, group) => total + group.length - 1, 0) ?? 0;
   const dupIds = useMemo(() => new Set((dupGroups ?? []).flat().map((i) => i.id)), [dupGroups]);
 
+  const matchesType = (i: Item) => {
+    const kind = kindOf(i);
+    switch (typeFilter) {
+      case "images": return kind === "image";
+      case "documents": return ["docs", "markdown"].includes(kind);
+      case "spreadsheets": return ["sheets", "csv"].includes(kind);
+      case "epub": case "pdf": case "audio": case "video": return kind === typeFilter;
+      case "other": return !["image", "docs", "markdown", "sheets", "csv", "pdf", "epub", "audio", "video"].includes(kind);
+      default: return true;
+    }
+  };
   const visible = items
     .filter((i) => {
       const d = i.data;
       if (app !== "drive" && d.type !== app) return false;
       if (!!d.driveTrash !== (view === "Trash")) return false;
       if (view === "Home") return false;
-      if (!d.name.toLowerCase().includes(search.toLowerCase())) return false;
+      const needle = search.trim().toLowerCase();
+      if (!d.name.toLowerCase().includes(needle)) return false;
+      if (needle) return app !== "drive" || view === "Trash" || matchesType(i);
       if (view === "Attachments")
         return isFile(i) && (i.source !== "drive" || usedIn(i).length > 0) && (!source || i.source === source || usedIn(i).some((v) => v.app === source));
       if (view === "Starred") return d.star;
@@ -1073,16 +1122,7 @@ export default function Suite(props: Props) {
       if (view === "Recently modified") return Date.now() - (d.updated ?? d.created) <= 7 * 86400000 && isFile(i);
       if (view === "Duplicates") return dupIds.has(i.id);
       if (view === "Recent") return true;
-      if (typeFilter !== "all") {
-        if (typeFilter === "images" && kindOf(i) !== "image") return false;
-        if (typeFilter === "documents" && !["docs", "markdown"].includes(kindOf(i))) return false;
-        if (typeFilter === "spreadsheets" && !["sheets", "csv"].includes(kindOf(i))) return false;
-        if (typeFilter === "epub" && kindOf(i) !== "epub") return false;
-        if (typeFilter === "pdf" && kindOf(i) !== "pdf") return false;
-        if (typeFilter === "audio" && kindOf(i) !== "audio") return false;
-        if (typeFilter === "video" && kindOf(i) !== "video") return false;
-        if (typeFilter === "other" && ["image", "docs", "markdown", "sheets", "csv", "pdf", "epub", "audio", "video"].includes(kindOf(i))) return false;
-      }
+      if (app === "drive" && !matchesType(i)) return false;
       return app !== "drive" || search || view !== "My files" || (folders.some((f) => f.id === d.parent) ? d.parent : "") === folder;
     })
     .sort((a, b) =>
@@ -1094,6 +1134,19 @@ export default function Suite(props: Props) {
             ? itemBytes(b) - itemBytes(a)
             : (b.data.updated ?? b.data.created) - (a.data.updated ?? a.data.created),
     );
+  const selectRow = (id: string, e: React.MouseEvent) => {
+    if (e.shiftKey && selectionAnchor.current) {
+      const a = visible.findIndex((i) => i.id === selectionAnchor.current);
+      const b = visible.findIndex((i) => i.id === id);
+      if (a >= 0 && b >= 0) {
+        setChecked(new Set(visible.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.id)));
+        return;
+      }
+    }
+    selectionAnchor.current = id;
+    if (e.metaKey || e.ctrlKey) checkOne(id);
+    else setChecked(new Set([id]));
+  };
   const account = (fn: () => void) =>
     act(async () => {
       await flush();
@@ -1115,6 +1168,7 @@ export default function Suite(props: Props) {
       return n;
     });
   const checkedItems = items.filter((i) => checked.has(i.id) && !i.data.driveTrash);
+  const checkedTrash = items.filter((i) => checked.has(i.id) && !!i.data.driveTrash);
   const checkedFiles = checkedItems.filter(isFile);
   const fileBytes = APP_ID === "drive" ? selectedFileBytes(checkedFiles.map((i) => i.data.size)) : null;
   const allStarred = checkedItems.length > 0 && checkedItems.every((i) => i.data.star);
@@ -1208,8 +1262,23 @@ export default function Suite(props: Props) {
     } else if (item.data.type === "folder") home(item.id);
     else pick(item.id);
   };
-  const primaryAction = () => (app === "drive" ? (toggle(true), setNewMenu(true)) : act(() => create(app)));
   const primaryLabel = app === "drive" ? "New" : app === "docs" ? "New document" : "New spreadsheet";
+  const showFileMenu = (id: string, x: number, y: number) => setFileMenu({
+    id, x: Math.max(8, Math.min(x, window.innerWidth - 220)), y: Math.max(8, Math.min(y, window.innerHeight - 244)),
+  });
+  const menuFor = fileMenu && items.find((i) => i.id === fileMenu.id);
+  const newMenuOptions = (
+    <div className="browser-new-menu" aria-label="Create or import">
+      {app === "drive" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); act(() => create("folder")); }}>New folder</button>}
+      {app === "drive" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); trigger(); }}>File upload</button>}
+      {app !== "sheets" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); act(() => create("docs")); }}>Blank document</button>}
+      {app !== "docs" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); act(() => create("sheets")); }}>Blank spreadsheet</button>}
+      {app !== "drive" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); trigger(); }}>
+        Open from computer… <small>{app === "docs" ? "DOCX, ODT, HTML, MD, TXT" : "XLSX, ODS, CSV, TSV"}</small>
+      </button>}
+      {app !== "drive" && <p className="import-help">Google {app === "docs" ? "Docs" : "Sheets"}: use File → Download → {app === "docs" ? "Microsoft Word (.docx)" : "Microsoft Excel (.xlsx)"}.</p>}
+    </div>
+  );
   const openHomeItem = (item: Item) => {
     if (item.data.type === "docs" || item.data.type === "sheets") {
       if (item.data.type === app) void edit(item);
@@ -1236,7 +1305,7 @@ export default function Suite(props: Props) {
   ) : (
     <label className="file-search">
       <BrowserIcon name="search" />
-      <input ref={query} className="search" aria-label="Search files" placeholder={phone ? "Search" : "Search files"} value={search} onChange={(e) => find(e.target.value)} />
+      <input ref={query} className="search" type="search" aria-label={`Search ${app === "drive" ? "files" : app === "docs" ? "documents" : "spreadsheets"}`} placeholder={phone ? "Search" : `Search ${app === "drive" ? "files" : app === "docs" ? "documents" : "spreadsheets"}`} value={search} onChange={(e) => { find(e.target.value); setChecked(new Set()); }} />
       {search ? <button type="button" aria-label="Clear search" onClick={() => (find(""), query.current?.focus())}>×</button> : !phone && <kbd>{modKey} K</kbd>}
     </label>
   );
@@ -1267,7 +1336,7 @@ export default function Suite(props: Props) {
         type="file"
         ref={input}
         multiple={!current && app === "drive"}
-        accept={current || app === "drive" ? undefined : app === "docs" ? ".md,.txt" : ".csv,.xlsx"}
+        accept={current || app === "drive" ? undefined : app === "docs" ? documentAccept : spreadsheetAccept}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
@@ -1320,9 +1389,12 @@ export default function Suite(props: Props) {
           </button>
         )}
         {!current && view !== "Home" && (
-          <button type="button" className="mast-primary mobile" aria-label={primaryLabel} title={primaryLabel} onClick={() => { toggle(false); primaryAction(); }}>
-            <BrowserIcon name="plus" /><span className="primary-label">New</span>
-          </button>
+          <div className="mobile-new-wrap" data-new-menu>
+            <button type="button" className="mast-primary mobile" aria-label={primaryLabel} title={primaryLabel} aria-expanded={newMenu} onClick={() => setNewMenu((v) => !v)}>
+              <BrowserIcon name="plus" /><span className="primary-label">New</span>
+            </button>
+            {phone && newMenu && newMenuOptions}
+          </div>
         )}
         {current && phone ? (
           <button type="button" className="mast-more" aria-label="More actions" onClick={() => setMoreMenu(true)}>
@@ -1491,26 +1563,12 @@ export default function Suite(props: Props) {
               <Icon name="x" />
               <span>Close</span>
             </button>
-            {app === "drive" ? (
-              <div ref={newMenuRef} className="browser-new-wrap" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setNewMenu(false); }}>
-                <button className="solid browser-new" type="button" aria-expanded={newMenu} onClick={() => setNewMenu((v) => !v)}>
+              <div ref={newMenuRef} data-new-menu className="browser-new-wrap" onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setNewMenu(false); }}>
+                <button className="solid browser-new" type="button" aria-expanded={newMenu} onClick={() => { if (phone) { toggle(false); setNewMenu(true); } else setNewMenu((v) => !v); }}>
                   <BrowserIcon name="plus" /> New
                 </button>
-                {newMenu && <div className="browser-new-menu">
-                  <button onClick={() => { setNewMenu(false); toggle(false); act(() => create("folder")); }}>New folder</button>
-                  <button onClick={() => { setNewMenu(false); toggle(false); trigger(); }}>File upload</button>
-                  <button onClick={() => { setNewMenu(false); toggle(false); act(() => create("docs")); }}>Document</button>
-                  <button onClick={() => { setNewMenu(false); toggle(false); act(() => create("sheets")); }}>Spreadsheet</button>
-                </div>}
+                {!phone && newMenu && newMenuOptions}
               </div>
-            ) : (
-              <button className="solid browser-new" onClick={() => { toggle(false); act(() => create(app)); }}>
-                <BrowserIcon name="plus" /> {app === "docs" ? "New document" : "New spreadsheet"}
-              </button>
-            )}
-            {app !== "drive" && (
-              <button onClick={() => { toggle(false); trigger(); }}>↑ Import {app === "docs" ? "Markdown" : "CSV or XLSX"}</button>
-            )}
             <nav aria-label="Library">
               {((app === "drive"
                 ? ([
@@ -1611,12 +1669,20 @@ export default function Suite(props: Props) {
             ) : (
               <>
                 <div className="crumb">
-                  {folder && (
+                  {folder && app !== "drive" && (
                     <button aria-label="Back to parent folder" onClick={() => home(folderItem?.data.parent ?? "")}>
                       ←
                     </button>
                   )}
                   <div className="crumb-title">
+                    {folder && app === "drive" && !search && (
+                      <nav className="folder-breadcrumbs" aria-label="Folder path">
+                        <button type="button" onClick={() => home()}>My files</button>
+                        {parents(folder).slice(0, -1).map((p) => (
+                          <span key={p.id}><span aria-hidden>›</span><button type="button" onClick={() => home(p.id)}>{p.data.name}</button></span>
+                        ))}
+                      </nav>
+                    )}
                     <h1>{search ? "Search results" : folder ? (folderItem?.data.name ?? "Folder") : labelFor(view)}</h1>
                     <span className="crumb-sub">
                       {view === "Duplicates"
@@ -1684,6 +1750,32 @@ export default function Suite(props: Props) {
 
                 {!(view === "My files" && !search && !folder && app !== "drive" && visible.length === 0) && (
                   <>
+          {checked.size > 0 && (
+            <div className="bulk-bar" role="region" aria-label="Bulk actions">
+              {APP_ID === "drive" ? <BulkSelectionSummary count={checked.size} fileBytes={fileBytes} /> : <b>{checked.size} selected</b>}
+              {view === "Trash" ? (
+                <button type="button" onClick={() => act(async () => { for (const i of checkedTrash) await trash(i, false); setChecked(new Set()); })}>Restore</button>
+              ) : <>
+              <button type="button" onClick={() => act(bulkStar)}>
+                {allStarred ? "★ Unstar" : "☆ Star"}
+              </button>
+              {checkedFiles.length > 0 && (
+                <button type="button" onClick={() => act(bulkDownload)}>
+                  ↓ Download
+                </button>
+              )}
+              <button type="button" onClick={() => setBulkMove(true)}>
+                Move…
+              </button>
+              <button type="button" className="danger" onClick={() => act(bulkTrash)}>
+                Move to Trash
+              </button>
+              </>}
+              <button type="button" className="bulk-clear" aria-label="Clear selection" onClick={() => setChecked(new Set())}>
+                ×
+              </button>
+            </div>
+          )}
                     <div className="listing-head">
                       <label className="check-wrap">
                         <input type="checkbox" aria-label="Select all visible items" checked={allVisibleChecked} onChange={toggleAll} />
@@ -1702,10 +1794,10 @@ export default function Suite(props: Props) {
                       <>
                         <div className={`listing labels${app !== "drive" ? " no-size" : ""}`}>
                           <span />
-                          <span>Name</span>
+                          <span><button type="button" onClick={() => order("Name")} aria-label="Sort by name">Name {sort === "Name" && "↓"}</button></span>
                           <span>{app === "docs" ? "Words" : app === "sheets" ? "Sheets" : "App"}</span>
                           {app === "drive" && <span>Size</span>}
-                          <span>Updated</span>
+                          <span><button type="button" onClick={() => order("Updated")} aria-label="Sort by last modified">Last modified {sort === "Updated" && "↓"}</button></span>
                           <span />
                           <span />
                         </div>
@@ -1738,13 +1830,25 @@ export default function Suite(props: Props) {
                             <div
                               key={i.id}
                               className={`listing${on ? " is-checked" : ""}${app !== "drive" ? " no-size" : ""}`}
+                              onClickCapture={(e) => {
+                                if (app === "drive" && !phone && (e.target as Element).closest(".listing-main")) {
+                                  e.preventDefault(); e.stopPropagation(); selectRow(i.id, e);
+                                }
+                              }}
+                              onDoubleClickCapture={(e) => {
+                                if (app === "drive" && !phone && (e.target as Element).closest(".listing-main")) {
+                                  e.preventDefault(); e.stopPropagation(); paletteOpenItem(i);
+                                }
+                              }}
+                              onContextMenu={(e) => { e.preventDefault(); showFileMenu(i.id, e.clientX, e.clientY); }}
                               tabIndex={0}
                               onFocus={() => undefined}
                               onKeyDown={(e) => {
                                 if (e.key === " " && e.target === e.currentTarget) {
                                   e.preventDefault();
-                                  pick(i.id);
+                                  checkOne(i.id);
                                 }
+                                if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); paletteOpenItem(i); }
                               }}
                             >
                               <label className="check-wrap" onClick={(e) => e.stopPropagation()}>
@@ -1794,7 +1898,7 @@ export default function Suite(props: Props) {
                               >
                                 <BrowserIcon name="star" />
                               </button>
-                              <button type="button" className="more-btn" aria-label={"Manage " + d.name} onClick={() => pick(i.id)}>
+                              <button type="button" className="more-btn" aria-label={"Actions for " + d.name} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); showFileMenu(i.id, r.right - 210, r.bottom + 4); }}>
                                 <BrowserIcon name="more" />
                               </button>
                             </div>
@@ -1836,7 +1940,11 @@ export default function Suite(props: Props) {
                                   ? `Spreadsheet · ${fmtWhen(d.updated ?? d.created)}`
                                   : `${linksFor[0] ? `${appLabel(linksFor[0].app)} · ${linkLabel(linksFor[0].name)}` : `${appLabel(i.source)} file`} · ${fmtWhen(d.updated ?? d.created)}`;
                           return (
-                            <div key={i.id} className={`file-card${on ? " is-checked" : ""}`} tabIndex={0} onKeyDown={(e) => e.key === " " && e.target === e.currentTarget && (e.preventDefault(), pick(i.id))}>
+                            <div key={i.id} className={`file-card${on ? " is-checked" : ""}`} tabIndex={0}
+                              onClickCapture={(e) => { if (app === "drive" && !phone && (e.target as Element).closest(".card-open")) { e.preventDefault(); e.stopPropagation(); selectRow(i.id, e); } }}
+                              onDoubleClickCapture={(e) => { if (app === "drive" && !phone && (e.target as Element).closest(".card-open")) { e.preventDefault(); e.stopPropagation(); paletteOpenItem(i); } }}
+                              onContextMenu={(e) => { e.preventDefault(); showFileMenu(i.id, e.clientX, e.clientY); }}
+                              onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === " ") { e.preventDefault(); checkOne(i.id); } if (e.target === e.currentTarget && e.key === "Enter") { e.preventDefault(); paletteOpenItem(i); } }}>
                               <label className="check-wrap card-check">
                                 <input type="checkbox" aria-label={`Select ${d.name || "Untitled"}`} checked={on} onChange={() => checkOne(i.id)} />
                                 <span aria-hidden className="pixel-check" />
@@ -1875,7 +1983,7 @@ export default function Suite(props: Props) {
                                 >
                                   <BrowserIcon name="star" />
                                 </button>
-                                <button type="button" className="more-btn" aria-label={"Manage " + d.name} onClick={() => pick(i.id)}>
+                                <button type="button" className="more-btn" aria-label={"Actions for " + d.name} aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); showFileMenu(i.id, r.right - 210, r.bottom + 4); }}>
                                   <BrowserIcon name="more" />
                                 </button>
                               </div>
@@ -1929,28 +2037,30 @@ export default function Suite(props: Props) {
               ))}
             </nav>
           )}
-          {checked.size > 0 && (
-            <div className="bulk-bar" role="region" aria-label="Bulk actions">
-              {APP_ID === "drive" ? <BulkSelectionSummary count={checked.size} fileBytes={fileBytes} /> : <b>{checked.size} selected</b>}
-              <button type="button" onClick={() => act(bulkStar)}>
-                {allStarred ? "★ Unstar" : "☆ Star"}
-              </button>
-              {checkedFiles.length > 0 && (
-                <button type="button" onClick={() => act(bulkDownload)}>
-                  ↓ Download
-                </button>
-              )}
-              <button type="button" onClick={() => setBulkMove(true)}>
-                Move…
-              </button>
-              <button type="button" className="danger" onClick={() => act(bulkTrash)}>
-                Move to Trash
-              </button>
-              <button type="button" className="bulk-clear" aria-label="Clear selection" onClick={() => setChecked(new Set())}>
-                ×
-              </button>
-            </div>
-          )}
+
+        </div>
+      )}
+      {fileMenu && menuFor && (
+        <div ref={fileMenuRef} className="browser-file-menu" role="menu" aria-label={`Actions for ${menuFor.data.name}`} style={{ left: fileMenu.x, top: fileMenu.y }}
+          onKeyDown={(e) => {
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+            e.preventDefault();
+            const buttons = Array.from(e.currentTarget.querySelectorAll("button"));
+            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+            buttons[next]?.focus();
+          }}>
+          {menuFor.data.driveTrash ? (
+            <button role="menuitem" onClick={() => { setFileMenu(null); act(() => trash(menuFor, false)); }}>Restore</button>
+          ) : <>
+            <button role="menuitem" onClick={() => { setFileMenu(null); if (menuFor.data.type === "folder") home(menuFor.id); else paletteOpenItem(menuFor); }}>Open</button>
+            <button role="menuitem" onClick={() => { setFileMenu(null); act(async () => { const name = (await ask("Rename", menuFor.data.name, "Rename"))?.trim(); if (name) await save({ ...menuFor, data: { ...menuFor.data, name } }); }); }}>Rename…</button>
+            <button role="menuitem" onClick={() => { setFileMenu(null); pick(menuFor.id); moving(true); }}>Move to…</button>
+            {(isFile(menuFor) || menuFor.data.type === "docs" || menuFor.data.type === "sheets") && <button role="menuitem" onClick={() => { setFileMenu(null); setSharing(menuFor.id); }}>Share</button>}
+            <button role="menuitem" onClick={() => { setFileMenu(null); act(() => save({ ...menuFor, data: { ...menuFor.data, star: !menuFor.data.star } })); }}>{menuFor.data.star ? "Remove from starred" : "Add to starred"}</button>
+            <button role="menuitem" className="danger" onClick={() => { setFileMenu(null); act(() => trash(menuFor)); }}>Move to Trash…</button>
+          </>}
+          <button role="menuitem" onClick={() => { setFileMenu(null); pick(menuFor.id); }}>File details</button>
         </div>
       )}
       {bulkMove && (
@@ -2101,9 +2211,12 @@ export default function Suite(props: Props) {
           onDownload={() => act(async () => download(file.data.name, new Blob([(await bytes(file)) as BlobPart])))}
           onOpenAsCopy={() =>
             act(async () => {
+              if ((file.data.size ?? 0) > 10 * 1024 * 1024) throw Error("Import limit is 10 MB.");
               const data = await bytes(file);
               if (data.length > 10 * 1024 * 1024) throw Error("Import limit is 10 MB.");
-              await create(/\.(csv|xlsx)$/i.test(file.data.name) ? "sheets" : "docs", new File([data as BlobPart], file.data.name));
+              const type = workspaceFileType(file.data.name);
+              if (!type) throw Error("This file cannot be opened as a document or spreadsheet.");
+              await create(type, new File([data as BlobPart], file.data.name));
             })
           }
           onSwitchDoc={(appId, id) => {
@@ -2282,7 +2395,7 @@ function FileDialog({
   const [more, setMore] = useState(false);
   const [folderIcon, setFolderIcon] = useState(d.icon ?? "");
   const [folderColor, setFolderColor] = useState(d.color ?? "");
-  const canOpenIn = !trash && isFile(item) && /\.(csv|xlsx)$/i.test(d.name) ? "sheets" : !trash && isFile(item) && /\.(md|txt)$/i.test(d.name) ? "docs" : !trash && (d.type === "docs" || d.type === "sheets") ? d.type : null;
+  const canOpenIn = trash ? null : isFile(item) ? workspaceFileType(d.name) : d.type === "docs" || d.type === "sheets" ? d.type : null;
   const appName = canOpenIn === "sheets" ? "Sheets" : canOpenIn === "docs" ? "Docs" : "";
   const docAccent = (() => {
     if (d.type === "docs") return "A48BEA";
@@ -2342,6 +2455,9 @@ function FileDialog({
           <div className="fd-preview">
             <FilePreview item={item} image={isImg ? image : undefined} onDownload={isFile(item) ? onDownload : undefined} onOpenApp={canOpenIn ? () => (isFile(item) ? onOpenAsCopy() : onSwitchDoc(canOpenIn as "docs" | "sheets", item.id)) : undefined} />
           </div>
+        )}
+        {!trash && isFile(item) && /\.(gdoc|gsheet|doc|xls)$/i.test(d.name) && (
+          <p className="preview-note">Export the original as Word (.docx) or Excel (.xlsx) to open an editable copy here.</p>
         )}
         {!trash && usedIn.length > 0 && (
           <div className="fd-usedin">
@@ -2429,7 +2545,7 @@ function FileDialog({
               )}
               <div className="fd-more-wrap">
                 <button type="button" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore((v) => !v)} className="fd-more-btn">
-                  More ▾
+                  More <span className="dropdown-indicator" aria-hidden>▾</span>
                 </button>
                 {more && (
                   <div className="doc-menu fd-more" role="menu" aria-label="More actions">
@@ -2441,9 +2557,9 @@ function FileDialog({
                         Move to…
                       </button>
                     )}
-                    {isFile(item) && /\.(md|txt|csv|xlsx)$/i.test(d.name) && (
+                    {isFile(item) && workspaceFileType(d.name) && (
                       <button type="button" role="menuitem" onClick={() => (setMore(false), onOpenAsCopy())}>
-                        {/\.(csv|xlsx)$/i.test(d.name) ? "Open as a copy in Sheets" : "Open as a copy in Docs"}
+                        {workspaceFileType(d.name) === "sheets" ? "Open as a copy in Sheets" : "Open as a copy in Docs"}
                       </button>
                     )}
                     {used && (

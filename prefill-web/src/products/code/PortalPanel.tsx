@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { codeApi, type PortalInfo } from "./api";
 
 export function PortalPanel({
@@ -12,29 +12,36 @@ export function PortalPanel({
   const [activePort, setActivePort] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const request = useRef(0);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
+    const id = ++request.current;
     setLoading(true);
     setErr(null);
     try {
       const res = await codeApi.getPortals(threadId);
+      if (id !== request.current) return;
       setPortals(res.portals);
-      if (res.portals.length > 0 && activePort === null) {
-        setActivePort(res.portals[0].port);
-      }
+      setActivePort((port) => res.portals.some((p) => p.port === port) ? port : res.portals[0]?.port ?? null);
     } catch (e) {
+      if (id !== request.current) return;
       setErr(e instanceof Error ? e.message : "Failed to discover ports");
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
-  }
-
-  useEffect(() => {
-    void refresh();
   }, [threadId]);
 
   useEffect(() => {
+    setPortals([]);
+    setActivePort(null);
+    void refresh();
+    return () => { ++request.current; };
+  }, [refresh]);
+
+  useEffect(() => {
     function handleMsg(e: MessageEvent) {
+      if (e.source !== frame.current?.contentWindow || e.origin !== window.location.origin) return;
       const data = e.data as {
         type?: string;
         selector?: string;
@@ -72,13 +79,14 @@ export function PortalPanel({
             <span style={{ fontSize: 12, color: "var(--color-muted)" }}>No listening dev servers detected</span>
           )}
         </div>
-        <button type="button" className="code-btn" onClick={() => void refresh()}>
+        <button type="button" className="code-btn" disabled={loading} onClick={() => void refresh()}>
           {loading ? "Scanning..." : "Scan Ports"}
         </button>
       </div>
       {err && <div className="code-card approval" style={{ margin: 10 }}>{err}</div>}
       {active ? (
         <iframe
+          ref={frame}
           key={`${threadId}-${active.port}`}
           src={active.url}
           title={`Portal :${active.port}`}

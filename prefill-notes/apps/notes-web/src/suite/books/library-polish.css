@@ -661,7 +661,7 @@
 }
 .bk:not(:has(.bk-reader)) .bk-nav .suite-nav-item[aria-current="page"] {
   background: color-mix(in srgb, var(--color-ink) 11%, var(--color-side));
-  box-shadow: inset 3px 0 0 var(--color-ink);
+  box-shadow: none;
   font-weight: 600;
 }
 .bk:not(:has(.bk-reader)) .bk-nav .suite-nav-item:focus-visible {
@@ -727,4 +727,95 @@
   .bk:not(:has(.bk-reader)) .bk-head .suite-wordmark { gap: 4px; }
   .bk:not(:has(.bk-reader)) .bk-head .suite-wordmark-name { display: none; }
   .bk:not(:has(.bk-reader)) .bk-head .suite-wordmark-product { padding-left: 4px; }
+}
+
+/* Match the library chrome to the other workspaces. */
+.bk:not(:has(.bk-reader)) .bk-head {
+  min-height: 52px;
+  padding: 0 16px;
+  gap: 10px;
+  border-bottom: 1px solid var(--color-hair);
+  background: var(--color-paper);
+}
+.bk:not(:has(.bk-reader)) .bk-head-add,
+.bk:not(:has(.bk-reader)) :is(.bk-primary, .bk-upload, .bk-search, .bk-dialog) {
+  border-radius: 8px;
+}
+.bk:not(:has(.bk-reader)) .bk-work > aside,
+.bk:not(:has(.bk-reader)) .bk-nav {
+  background: color-mix(in srgb, var(--color-side) 75%, var(--color-paper));
+}
+.bk:not(:has(.bk-reader)) .bk-nav button {
+  min-height: 38px;
+  border-radius: 8px;
+  font: 500 14px/1.35 var(--font-sans);
+}
+.bk:not(:has(.bk-reader)) .bk-nav button[aria-current="page"] {
+  background: color-mix(in srgb, var(--color-ink) 9%, var(--color-side));
+  font-weight: 600;
+}
+.bk:not(:has(.bk-reader)) .bk-toolbar h1 {
+  font: 650 clamp(25px, 2.5vw, 34px)/1.16 var(--font-sans);
+  letter-spacing: -.045em;
+}
+.bk:not(:has(.bk-reader)) :is(.bk-card, .bk-hero, .bk-cover, .bk-dialog) {
+  border-radius: 12px;
+  border: 1px solid var(--color-hair);
+  box-shadow: none;
+  overflow: hidden;
+}
+.bk:not(:has(.bk-reader)) .bk-dialog { overflow: auto; box-shadow: 0 8px 28px color-mix(in srgb, var(--color-ink) 13%, transparent); }
+.bk:not(:has(.bk-reader)) .bk-empty {
+  border: 1px solid var(--color-hair);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-side) 60%, var(--color-paper));
+}
+@media (max-width: 59.99rem) {
+  .bk:not(:has(.bk-reader)) .bk-head { padding-inline: 8px; gap: 6px; }
+  .bk:not(:has(.bk-reader)) .bk-work main { padding: 20px 14px 28px; }
+}
+.bk-library-tabs { display: none; }
+@media (max-width: 59.99rem) {
+  .bk-library-tabs {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--color-hair);
+    background: var(--color-paper);
+  }
+  .bk-library-tabs button {
+    flex: 1;
+    min-height: 56px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border-radius: 12px;
+    color: var(--color-muted);
+    font: 500 12px/1.2 var(--font-sans);
+  }
+  .bk-library-tabs button[aria-current] {
+    background: color-mix(in srgb, var(--color-ink) 8%, var(--color-paper));
+    color: var(--color-ink);
+    font-weight: 650;
+  }
+}
+@media (max-width: 59.99rem) {
+  .bk .bk-library-tabs button {
+    min-height: 48px;
+    border: 0;
+    border-radius: 20px;
+    clip-path: none;
+    box-shadow: none;
+    background: transparent;
+    color: var(--color-muted);
+  }
+  .bk .bk-library-tabs button[aria-current] {
+    background: color-mix(in srgb, var(--color-ink) 8%, var(--color-side));
+    color: var(--color-ink);
+    font-weight: 600;
+  }
 }

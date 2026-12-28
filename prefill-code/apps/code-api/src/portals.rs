@@ -1,7 +1,7 @@
 use axum::{
     body::{Body, Bytes},
     extract::{Path, State},
-    http::{header, HeaderMap, Method, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode, Uri},
     response::Response,
     Json,
 };
@@ -95,10 +95,11 @@ pub async fn proxy_root(
     state: State<AppState>,
     headers: HeaderMap,
     method: Method,
+    uri: Uri,
     Path((thread_id, port)): Path<(Uuid, u16)>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    proxy_inner(state.0, headers, method, thread_id, port, String::new(), body).await
+    proxy_inner(state.0, headers, method, thread_id, port, String::new(), uri.query(), body).await
 }
 
 /// Auth-gated Portal reverse proxy (`ANY /code/portal/{id}/{port}/{*rest}`).
@@ -106,10 +107,11 @@ pub async fn proxy_path(
     state: State<AppState>,
     headers: HeaderMap,
     method: Method,
+    uri: Uri,
     Path((thread_id, port, rest)): Path<(Uuid, u16, String)>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    proxy_inner(state.0, headers, method, thread_id, port, rest, body).await
+    proxy_inner(state.0, headers, method, thread_id, port, rest, uri.query(), body).await
 }
 
 async fn proxy_inner(
@@ -119,6 +121,7 @@ async fn proxy_inner(
     thread_id: Uuid,
     port: u16,
     rest: String,
+    query: Option<&str>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let user = session_user(&state, &headers).await?;
@@ -144,7 +147,7 @@ async fn proxy_inner(
         return Err(ApiError(StatusCode::NOT_FOUND, "portal_unavailable"));
     };
 
-    let target = if rest.trim_start_matches('/').is_empty() {
+    let mut target = if rest.trim_start_matches('/').is_empty() {
         base
     } else if let Some((prefix, query)) = base.split_once('?') {
         format!(
@@ -159,6 +162,10 @@ async fn proxy_inner(
             rest.trim_start_matches('/')
         )
     };
+    if let Some(query) = query.filter(|q| !q.is_empty()) {
+        target.push(if target.contains('?') { '&' } else { '?' });
+        target.push_str(query);
+    }
     let mut req = state.http.request(method, &target).body(body);
     if let Some(ct) = headers.get(header::CONTENT_TYPE) {
         req = req.header(header::CONTENT_TYPE, ct);
