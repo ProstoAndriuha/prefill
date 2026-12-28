@@ -80,7 +80,7 @@ export function ReviewPanel({
   return (
     <div className="code-review-wrap">
       <div className="code-review-toolbar">
-        <span style={{ fontSize: 12, color: "#8b949e" }}>
+        <span style={{ fontSize: 12, color: "var(--color-muted)" }}>
           {files.length} changed file{files.length === 1 ? "" : "s"}
         </span>
         <div className="code-row">
@@ -114,7 +114,7 @@ export function ReviewPanel({
 
       {draftTarget && (
         <div className="code-review-draft">
-          <div style={{ fontSize: 11, color: "#8b949e", marginBottom: 4 }}>
+          <div style={{ fontSize: 11, color: "var(--color-muted)", marginBottom: 4 }}>
             Comment on <code>{draftTarget.file}</code>: <code>{draftTarget.line.slice(0, 60)}</code>
           </div>
           <div className="code-row">
@@ -159,7 +159,7 @@ export function ReviewPanel({
 
       <div className="code-diff-body">
         {!activeFile ? (
-          <span style={{ color: "#8b949e" }}>
+          <span style={{ color: "var(--color-muted)" }}>
             Click &ldquo;Refresh Diff&rdquo; to inspect working-tree changes. Click any diff line to leave an inline review comment for ruy.
           </span>
         ) : (

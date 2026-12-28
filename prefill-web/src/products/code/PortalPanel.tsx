@@ -69,7 +69,7 @@ export function PortalPanel({
             </button>
           ))}
           {portals.length === 0 && !loading && (
-            <span style={{ fontSize: 12, color: "#8b949e" }}>No listening dev servers detected</span>
+            <span style={{ fontSize: 12, color: "var(--color-muted)" }}>No listening dev servers detected</span>
           )}
         </div>
         <button type="button" className="code-btn" onClick={() => void refresh()}>
@@ -86,7 +86,7 @@ export function PortalPanel({
           sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
         />
       ) : (
-        <div style={{ padding: 16, fontSize: 12, color: "#8b949e", lineHeight: 1.5 }}>
+        <div style={{ padding: 16, fontSize: 12, color: "var(--color-muted)", lineHeight: 1.5 }}>
           Start a dev server inside this thread (e.g. <code>pnpm dev</code> or <code>npm run dev</code>), then click <strong>Scan Ports</strong>. Once loaded, click <strong>Annotate UI</strong> inside the preview to leave visual comments directly on elements for <code>ruy</code>.
         </div>
       )}

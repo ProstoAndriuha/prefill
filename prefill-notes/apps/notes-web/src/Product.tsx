@@ -28,3 +28,8 @@ const Books = lazy(() => import("./suite/books/Books"));
 export function BooksProduct() {
   return <Crashed><App Shell={Books} /></Crashed>;
 }
+
+const Code = lazy(() => import("../../../../prefill-web/src/products/code/CodeApp").then((m) => ({ default: m.CodeApp })));
+export function CodeProduct() {
+  return <Crashed><App Shell={Code} /></Crashed>;
+}

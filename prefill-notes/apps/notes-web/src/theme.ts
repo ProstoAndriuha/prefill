@@ -22,6 +22,7 @@ export const PRODUCT_ACCENTS: Record<string, { hex: string; label: string }> = {
   docs: { hex: "#A48BEA", label: "Docs violet" },
   books: { hex: "#DE8C9F", label: "Books rose" },
   sheets: { hex: "#4DC5B1", label: "Sheets teal" },
+  code: { hex: "#56C2FF", label: "Code blue" },
 };
 
 export type AccentMode = "product" | "mono";

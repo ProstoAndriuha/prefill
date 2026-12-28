@@ -114,7 +114,7 @@ function BrowserFileIcon({ kind }: { kind: ReturnType<typeof kindOf> }) {
       <path d="M9 15h13M9 19h13M9 23h9" fill="none" stroke="white" strokeWidth="1.7" strokeLinecap="round" />}
   </svg>;
 }
-const app = APP_ID === "notes" || APP_ID === "books" ? "drive" : APP_ID;
+const app = APP_ID === "notes" || APP_ID === "books" || APP_ID === "code" ? "drive" : APP_ID;
 type Props = {
   me: Me;
   onOpenSecurity: (section?: string) => void;
