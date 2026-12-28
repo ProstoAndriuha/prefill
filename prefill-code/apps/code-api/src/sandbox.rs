@@ -53,6 +53,11 @@ pub trait SandboxProvider: Send + Sync {
         command: &str,
         env: Vec<(String, String)>,
     ) -> BoxFuture<'_, anyhow::Result<ExecOutput>>;
+    fn signed_url(
+        &self,
+        sandbox_id: &str,
+        port: u16,
+    ) -> BoxFuture<'_, anyhow::Result<Option<String>>>;
 }
 
 /// Agent37 (`api.agent37.com/v1`) implementation of `SandboxProvider`.
@@ -79,22 +84,28 @@ impl SandboxProvider for Agent37Provider {
         let url = format!("{}/instances", self.base_url);
         let key = self.api_key.clone();
         Box::pin(async move {
+            let memory_gb = (spec.memory_mb / 1024).max(1);
             let resp = http
                 .post(&url)
                 .bearer_auth(&key)
                 .json(&json!({
-                    "name": spec.name,
                     "template": spec.template,
                     "resources": {
                         "cpu": spec.vcpu,
-                        "memory": spec.memory_mb,
-                        "disk": 10240,
+                        "memory": memory_gb,
+                        "disk": 10,
                     },
+                    "auto_sleep": true,
+                    "idle_timeout_seconds": 300,
                 }))
                 .send()
-                .await?
-                .error_for_status()?;
-            let val: Value = resp.json().await?;
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("agent37 create HTTP {status}: {text}");
+            }
+            let val: Value = serde_json::from_str(&text)?;
             let id = val
                 .get("id")
                 .and_then(Value::as_str)
@@ -108,7 +119,8 @@ impl SandboxProvider for Agent37Provider {
                     .unwrap_or("running")
                     .to_string(),
                 preview_url: val
-                    .get("preview_url")
+                    .get("url")
+                    .or_else(|| val.get("preview_url"))
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             })
@@ -178,22 +190,31 @@ impl SandboxProvider for Agent37Provider {
         env: Vec<(String, String)>,
     ) -> BoxFuture<'_, anyhow::Result<ExecOutput>> {
         let http = self.http.clone();
-        let url = format!("{}/instances/{sandbox_id}/exec", self.base_url);
+        let url = format!("https://sandbox.agent37.app/v1/instances/{sandbox_id}/exec");
         let key = self.api_key.clone();
-        let cmd = command.to_string();
-        Box::pin(async move {
-            let env_map: serde_json::Map<String, Value> = env
+        let full_cmd = if env.is_empty() {
+            command.to_string()
+        } else {
+            let exports = env
                 .into_iter()
-                .map(|(k, v)| (k, Value::String(v)))
-                .collect();
+                .map(|(k, v)| format!("export {k}='{}'", v.replace('\'', "'\\''")))
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!("{exports}; {command}")
+        };
+        Box::pin(async move {
             let resp = http
                 .post(&url)
-                .bearer_auth(&key)
-                .json(&json!({ "command": cmd, "env": env_map }))
+                .header("X-Agent37-Key", &key)
+                .json(&json!({ "command": full_cmd }))
                 .send()
-                .await?
-                .error_for_status()?;
-            let val: Value = resp.json().await?;
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("agent37 exec HTTP {status}: {text}");
+            }
+            let val: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
             Ok(ExecOutput {
                 exit_code: val.get("exit_code").and_then(Value::as_i64).unwrap_or(0) as i32,
                 stdout: val
@@ -207,6 +228,29 @@ impl SandboxProvider for Agent37Provider {
                     .unwrap_or("")
                     .to_string(),
             })
+        })
+    }
+
+    fn signed_url(
+        &self,
+        sandbox_id: &str,
+        port: u16,
+    ) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
+        let http = self.http.clone();
+        let url = format!("{}/instances/{sandbox_id}/signed-url", self.base_url);
+        let key = self.api_key.clone();
+        Box::pin(async move {
+            let resp = http
+                .post(&url)
+                .bearer_auth(&key)
+                .json(&json!({ "port": port, "ttl_seconds": 300 }))
+                .send()
+                .await?;
+            if !resp.status().is_success() {
+                return Ok(None);
+            }
+            let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            Ok(val.get("url").and_then(Value::as_str).map(ToOwned::to_owned))
         })
     }
 }

@@ -13,10 +13,26 @@ import {
   type UsageSummary,
 } from "./api";
 import { MarkdownView } from "./MarkdownView";
-import { OnboardingFlow } from "./OnboardingFlow";
+import { defaultModelForProvider, OnboardingFlow } from "./OnboardingFlow";
 import { PortalPanel } from "./PortalPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import "./code.css";
+
+function friendlyError(raw: string): string {
+  if (raw.includes("runner_offline")) {
+    return "Sandbox is still starting or sleeping — click Wake Sandbox (or start ruy runner locally) and try again.";
+  }
+  if (raw.includes("sandbox_create_failed") || raw.includes("sandbox_start_failed") || raw.includes("sandbox_exec_failed")) {
+    return "Could not boot the cloud sandbox. Click Wake Sandbox to retry.";
+  }
+  if (raw.includes("provider_key_not_configured")) {
+    return "No API key saved for this provider. Add one in Settings & keys.";
+  }
+  if (raw.includes("502")) {
+    return "Cloud sandbox service returned a temporary gateway error. Click Wake Sandbox to retry.";
+  }
+  return raw;
+}
 
 const THEME_KEY = "prefill-theme";
 const THEME_OPTIONS = ["auto", "paper", "sepia", "dark", "nord", "terminal"] as const;
@@ -136,8 +152,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [newRepoId, setNewRepoId] = useState("");
   const [newRepoSlug, setNewRepoSlug] = useState("");
   const [newBranch, setNewBranch] = useState("main");
-  const [newProvider, setNewProvider] = useState("anthropic");
-  const [newModel, setNewModel] = useState("claude-sonnet-4-5");
+  const [newProvider, setNewProvider] = useState("opencode-go");
+  const [newModel, setNewModel] = useState("deepseek-v4.1-flash");
   const [newPrompt, setNewPrompt] = useState("");
   const [creating, setCreating] = useState(false);
 
@@ -173,6 +189,12 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       setThreads(list);
       setRepos(repoList);
       setProviders(provList);
+      const savedDefault = provList.find((p) => p.provider !== "github" && p.is_default)
+        ?? provList.find((p) => p.provider !== "github");
+      if (savedDefault) {
+        setNewProvider(savedDefault.provider);
+        setNewModel(savedDefault.default_model || defaultModelForProvider(savedDefault.provider));
+      }
       if (list.length === 0) {
         setView((v) => (v === "settings" ? "settings" : "onboarding"));
       } else {
@@ -351,7 +373,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       setError(null);
       setDiff(await codeApi.getDiff(activeId));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load diff (is runner online?)");
+      setError(friendlyError(err instanceof Error ? err.message : "Could not load diff"));
     }
   }
 
@@ -362,7 +384,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       await codeApi.wakeThread(activeId);
       await refreshAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to wake sandbox");
+      setError(friendlyError(err instanceof Error ? err.message : "Failed to wake sandbox"));
     }
   }
 
@@ -990,8 +1012,16 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 />
               </div>
               <div className="code-row">
-                <select className="code-select" value={newProvider} onChange={(e) => setNewProvider(e.target.value)}>
-                  {["openrouter", "vercel", "cloudflare", "anthropic", "openai", "gemini", "deepseek", "xai", "opencode-go", "custom"].map((p) => (
+                <select
+                  className="code-select"
+                  value={newProvider}
+                  onChange={(e) => {
+                    const p = e.target.value;
+                    setNewProvider(p);
+                    setNewModel(defaultModelForProvider(p));
+                  }}
+                >
+                  {["opencode-go", "openrouter", "vercel", "cloudflare", "anthropic", "openai", "gemini", "deepseek", "xai", "custom"].map((p) => (
                     <option key={p} value={p}>{p}</option>
                   ))}
                 </select>

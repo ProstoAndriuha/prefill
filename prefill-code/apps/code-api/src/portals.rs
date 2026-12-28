@@ -122,24 +122,43 @@ async fn proxy_inner(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let user = session_user(&state, &headers).await?;
-    let preview_url: Option<String> =
-        sqlx::query_scalar("SELECT preview_url FROM threads WHERE id = $1 AND user_id = $2")
-            .bind(thread_id)
-            .bind(user.id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(db_error)?
-            .ok_or(ApiError::NOT_FOUND)?;
+    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT sandbox_id, preview_url FROM threads WHERE id = $1 AND user_id = $2",
+    )
+    .bind(thread_id)
+    .bind(user.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?;
+    let Some((sandbox_id, preview_url)) = row else {
+        return Err(ApiError::NOT_FOUND);
+    };
 
-    let Some(base) = preview_url.filter(|u| !u.trim().is_empty()) else {
+    let signed_base = if let (Some(sid), Some(provider)) = (sandbox_id.as_deref(), state.sandbox.as_ref()) {
+        provider.signed_url(sid, port).await.ok().flatten()
+    } else {
+        None
+    };
+
+    let Some(base) = signed_base.or(preview_url).filter(|u| !u.trim().is_empty()) else {
         return Err(ApiError(StatusCode::NOT_FOUND, "portal_unavailable"));
     };
 
-    let target = format!(
-        "{}/{}",
-        base.trim_end_matches('/'),
-        rest.trim_start_matches('/')
-    );
+    let target = if rest.trim_start_matches('/').is_empty() {
+        base
+    } else if let Some((prefix, query)) = base.split_once('?') {
+        format!(
+            "{}/{}?{query}",
+            prefix.trim_end_matches('/'),
+            rest.trim_start_matches('/')
+        )
+    } else {
+        format!(
+            "{}/{}",
+            base.trim_end_matches('/'),
+            rest.trim_start_matches('/')
+        )
+    };
     let mut req = state.http.request(method, &target).body(body);
     if let Some(ct) = headers.get(header::CONTENT_TYPE) {
         req = req.header(header::CONTENT_TYPE, ct);

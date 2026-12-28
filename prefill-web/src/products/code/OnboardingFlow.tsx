@@ -2,17 +2,21 @@ import { useState } from "react";
 import { codeApi, type ProviderRow, type RepoRow, type ThreadRow } from "./api";
 
 const MODEL_PROVIDERS = [
-  { id: "anthropic", label: "Anthropic", needsUrl: false },
-  { id: "openai", label: "OpenAI", needsUrl: false },
-  { id: "openrouter", label: "OpenRouter (Gateway)", needsUrl: false },
-  { id: "vercel", label: "Vercel AI Gateway", needsUrl: false },
-  { id: "cloudflare", label: "Cloudflare AI Gateway", needsUrl: true },
-  { id: "gemini", label: "Google Gemini", needsUrl: false },
-  { id: "deepseek", label: "DeepSeek", needsUrl: false },
-  { id: "xai", label: "xAI", needsUrl: false },
-  { id: "opencode-go", label: "OpenCode Go", needsUrl: false },
-  { id: "custom", label: "Custom OpenAI-Compatible", needsUrl: true },
+  { id: "opencode-go", label: "OpenCode Go", defaultModel: "deepseek-v4.1-flash", needsUrl: false },
+  { id: "openrouter", label: "OpenRouter (Gateway)", defaultModel: "anthropic/claude-sonnet-4.5", needsUrl: false },
+  { id: "vercel", label: "Vercel AI Gateway", defaultModel: "anthropic/claude-sonnet-4.5", needsUrl: false },
+  { id: "cloudflare", label: "Cloudflare AI Gateway", defaultModel: "openai/gpt-4.1", needsUrl: true },
+  { id: "anthropic", label: "Anthropic", defaultModel: "claude-sonnet-4-5", needsUrl: false },
+  { id: "openai", label: "OpenAI", defaultModel: "gpt-4.1", needsUrl: false },
+  { id: "gemini", label: "Google Gemini", defaultModel: "gemini-2.5-pro", needsUrl: false },
+  { id: "deepseek", label: "DeepSeek", defaultModel: "deepseek-chat", needsUrl: false },
+  { id: "xai", label: "xAI", defaultModel: "grok-3", needsUrl: false },
+  { id: "custom", label: "Custom OpenAI-Compatible", defaultModel: "gpt-4.1", needsUrl: true },
 ];
+
+export function defaultModelForProvider(providerId: string): string {
+  return MODEL_PROVIDERS.find((p) => p.id === providerId)?.defaultModel ?? "deepseek-v4.1-flash";
+}
 
 const STARTER_PROMPTS = [
   "Explore this repository and summarize its architecture and test setup",
@@ -34,7 +38,8 @@ export function OnboardingFlow({
   const modelProviders = providers.filter((p) => p.provider !== "github");
   const hasGithubToken = providers.some((p) => p.provider === "github");
 
-  const [provider, setProvider] = useState(modelProviders[0]?.provider ?? "openrouter");
+  const defaultProv = modelProviders.find((p) => p.is_default)?.provider ?? modelProviders[0]?.provider ?? "opencode-go";
+  const [provider, setProvider] = useState(defaultProv);
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [savingKey, setSavingKey] = useState(false);
@@ -45,7 +50,7 @@ export function OnboardingFlow({
   const [mode, setMode] = useState<"agent37" | "local">("agent37");
   const [repoSlug, setRepoSlug] = useState(repos[0]?.full_name ?? "");
   const [branch, setBranch] = useState("main");
-  const [model, setModel] = useState("anthropic/claude-sonnet-4.5");
+  const [model, setModel] = useState(() => defaultModelForProvider(defaultProv));
   const [prompt, setPrompt] = useState("");
   const [localToken, setLocalToken] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
@@ -120,12 +125,12 @@ export function OnboardingFlow({
         base_branch: branch.trim() || "main",
         runner_mode: mode,
         provider: chosenProvider,
-        model: model.trim() || "claude-sonnet-4-5",
+        model: model.trim() || defaultModelForProvider(chosenProvider),
       });
+      onThreadStarted(thread, prompt.trim());
       if (mode === "agent37") {
         await codeApi.wakeThread(thread.id);
       }
-      onThreadStarted(thread, prompt.trim());
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to launch thread");
     } finally {

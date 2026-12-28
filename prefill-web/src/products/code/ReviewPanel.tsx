@@ -159,9 +159,9 @@ export function ReviewPanel({
 
       <div className="code-diff-body">
         {!activeFile ? (
-          <span style={{ color: "var(--color-muted)" }}>
+          <div style={{ color: "var(--color-muted)", whiteSpace: "normal", lineHeight: 1.55 }}>
             Click &ldquo;Refresh Diff&rdquo; to inspect working-tree changes. Click any diff line to leave an inline review comment for ruy.
-          </span>
+          </div>
         ) : (
           activeFile.lines.map((line, i) => (
             <div
