@@ -1183,11 +1183,13 @@ export default function Sheets({
             <b>{sel?.single ? `${col(sel.left - 1)}${sel.top}` : sel ? `${selRows}×${selCols}` : "Cell"}</b>
             <span>{formatOpen ? "Done" : "Format"}</span>
           </button>
-          <span className="sheet-bottom-summary font-mono" data-incomplete={summary === "too-large" || undefined}>
+          <span className="sheet-bottom-summary font-mono" data-range={(!sel?.single && (stats || selectionHint)) ? true : undefined} data-incomplete={summary === "too-large" || undefined}>
             {sel?.single ? sel.cells[0]?.text || "Empty cell" : stats ? (
               <>
-                Sum {fmtNum(stats.sum)} · Avg {fmtNum(stats.avg)}
-                <span className="block">Median {fmtNum(stats.median)}</span>
+                <span>Numeric {formatNumericCount(stats.count, selRows * selCols)}</span>
+                <span>Sum {fmtNum(stats.sum)}</span>
+                <span>Avg {fmtNum(stats.avg)}</span>
+                <span>Median {fmtNum(stats.median)}</span>
               </>
             ) : selectionHint}
           </span>
