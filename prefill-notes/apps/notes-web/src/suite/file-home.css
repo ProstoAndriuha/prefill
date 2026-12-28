@@ -393,8 +393,8 @@
   }
   .suite[data-screen="library"] .library { border-radius: 0; padding: 18px 14px 28px; }
   .suite[data-screen="library"] .crumb { margin-bottom: 16px; }
-  .suite[data-screen="library"] .crumb-tools { width: 100%; flex-wrap: nowrap; }
-  .suite[data-screen="library"] .crumb-tools select { flex: 0 1 auto; min-width: 0; height: 36px; }
+  .suite[data-screen="library"] .crumb-tools { width: 100%; }
+  .suite[data-screen="library"] .crumb-tools select { flex: 0 0 auto; min-width: 0; height: 36px; }
   .suite[data-screen="library"] .layout-toggle { flex-shrink: 0; margin-left: auto; }
   .suite[data-screen="library"] .layout-toggle button { width: 30px; height: 28px; }
   .suite[data-screen="library"] .listing:not(.labels) { min-height: 58px; gap: 2px; }
@@ -415,12 +415,16 @@
     padding: 0 10px;
   }
 }
-@media (max-width: 30rem) {
+@media (max-width: 31rem) {
   /* Attachments adds an app filter. Keep both filters above the sort and layout controls. */
   .suite[data-screen="library"] .crumb-tools:has(> select:nth-of-type(3)) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+@media (max-width: 24rem) {
+  /* With one filter, leave the second row for sorting and switching layouts. */
+  .suite[data-screen="library"] .crumb-tools > select:first-child:nth-last-child(3) { flex-basis: 100%; }
 }
 @media (max-width: 360px) {
   .suite[data-screen="library"] .file-search > svg { display: none; }
