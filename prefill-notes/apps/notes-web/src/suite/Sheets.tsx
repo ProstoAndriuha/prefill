@@ -5,6 +5,7 @@ import "@ironcalc/workbook/style.css";
 import { EditorGlyph } from "./EditorGlyph";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
 import { col, csv, selectionCsv, selectionSummary } from "./grid";
+import { formatNumericCount } from "./sheet-stats";
 import { MAX_CHART_CELLS, populatedBlock, readSelection, selectionFromRange, vizFrom, type Selection } from "./viz";
 import { download } from "./storage";
 import { selectionPng } from "./selection-png";
@@ -1165,7 +1166,7 @@ export default function Sheets({
             <span><b>Sum</b> {fmtNum(stats.sum)}</span>
             <span><b>Avg</b> {fmtNum(stats.avg)}</span>
             <span><b>Median</b> {fmtNum(stats.median)}</span>
-            <span><b>Count</b> {stats.count}</span>
+            <span><b>Numeric</b> {formatNumericCount(stats.count, selRows * selCols)}</span>
             <span><b>Min</b> {fmtNum(stats.min)}</span>
             <span><b>Max</b> {fmtNum(stats.max)}</span>
           </span>
