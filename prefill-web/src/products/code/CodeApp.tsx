@@ -214,6 +214,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   }, [activeId]);
   const [diff, setDiff] = useState<GitDiffResult | null>(null);
   const [diffRevision, setDiffRevision] = useState(0);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wsState, setWsState] = useState<"connecting" | "open" | "reconnecting">("connecting");
   const [sendPhase, setSendPhase] = useState<"waking" | "connecting" | null>(null);
@@ -245,6 +247,11 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const streamRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const modalRef = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const inspectorOpenerRef = useRef<HTMLElement | null>(null);
+  const diffRequestRef = useRef(0);
+  const manualDiffRef = useRef<number | null>(null);
+  const readinessRef = useRef(new Map<string, Promise<void>>());
   const lastSeqRef = useRef<number>(0);
   const queuedPromptRef = useRef<{ threadId: string; text: string } | null>(null);
   const sendingRef = useRef(false);
@@ -259,6 +266,42 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   activeIdRef.current = activeId;
   eventCountRef.current = events.length;
   sentPromptsRef.current = sentPrompts;
+
+  const openInspector = useCallback(() => {
+    inspectorOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setInspectorOpen(true);
+    if (window.matchMedia("(max-width: 819px)").matches) setMobilePane("inspector");
+  }, []);
+
+  const closeInspector = useCallback(() => {
+    setInspectorOpen(false);
+    setMobilePane((pane) => pane === "inspector" ? "chat" : pane);
+    const opener = inspectorOpenerRef.current;
+    window.requestAnimationFrame(() => {
+      if (opener?.isConnected) opener.focus();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!inspectorOpen && mobilePane !== "inspector") return;
+    const panel = inspectorRef.current;
+    panel?.querySelector<HTMLButtonElement>(".code-inspector-close")?.focus();
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeInspector();
+      }
+      if (event.key !== "Tab" || !window.matchMedia("(min-width: 820px) and (max-width: 1179px)").matches || !panel) return;
+      const focusable = Array.from(panel.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), iframe, [tabindex='0']"))
+        .filter((element) => element.getClientRects().length > 0);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inspectorOpen, mobilePane, closeInspector]);
 
   useEffect(() => {
     const input = composerRef.current;
@@ -423,6 +466,10 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     setLiveText("");
     setApproval(null);
     setDiff(null);
+    setDiffLoading(false);
+    setDiffError(null);
+    diffRequestRef.current++;
+    manualDiffRef.current = null;
     setRewindPending(null);
     lastSeqRef.current = 0;
 
@@ -519,10 +566,11 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   }, [activeId, refreshAll]);
 
   useEffect(() => {
-    if (!activeId || wsState !== "open" || !activeThread || (activeThread.runner_mode === "agent37" && activeThread.sandbox_state !== "running")) return;
+    if (!activeId || wsState !== "open" || !activeThread || manualDiffRef.current !== null || (activeThread.runner_mode === "agent37" && activeThread.sandbox_state !== "running")) return;
     let cancelled = false;
+    const request = ++diffRequestRef.current;
     void codeApi.getDiff(activeId).then((result) => {
-      if (!cancelled && activeIdRef.current === activeId) setDiff(result);
+      if (!cancelled && activeIdRef.current === activeId && request === diffRequestRef.current) setDiff(result);
     }).catch(() => {
       // A sleeping or disconnected runner cannot provide a live workspace diff.
     });
@@ -539,20 +587,30 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     return true;
   }, []);
 
-  const ensureRunnerReady = useCallback(async (thread: ThreadRow) => {
+  const ensureRunnerReady = useCallback(async (thread: ThreadRow, reportProgress = true) => {
     if (thread.runner_mode !== "agent37") return;
-    const alreadyReady = thread.sandbox_state === "running" && (await codeApi.threadReady(thread.id)).ready;
-    if (!alreadyReady) {
-      setSendPhase("waking");
-      await codeApi.wakeThread(thread.id);
-      setThreads((prev) => prev.map((t) => t.id === thread.id ? { ...t, sandbox_state: "running" } : t));
+    const existing = readinessRef.current.get(thread.id);
+    if (existing) {
+      if (reportProgress) setSendPhase("connecting");
+      return existing;
     }
-    setSendPhase("connecting");
-    for (let attempt = 0; attempt < 45 && activeIdRef.current === thread.id; attempt++) {
-      if ((await codeApi.threadReady(thread.id)).ready) return;
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 1000));
-    }
-    throw new Error("The sandbox is still connecting. Try again.");
+    const operation = (async () => {
+      const alreadyReady = thread.sandbox_state === "running" && (await codeApi.threadReady(thread.id)).ready;
+      if (!alreadyReady) {
+        if (reportProgress && activeIdRef.current === thread.id) setSendPhase("waking");
+        await codeApi.wakeThread(thread.id);
+        setThreads((prev) => prev.map((t) => t.id === thread.id ? { ...t, sandbox_state: "running" } : t));
+      }
+      if (reportProgress && activeIdRef.current === thread.id) setSendPhase("connecting");
+      for (let attempt = 0; attempt < 45 && activeIdRef.current === thread.id; attempt++) {
+        if ((await codeApi.threadReady(thread.id)).ready) return;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 1000));
+      }
+      throw new Error("The sandbox is still connecting. Try again.");
+    })();
+    readinessRef.current.set(thread.id, operation);
+    try { await operation; }
+    finally { if (readinessRef.current.get(thread.id) === operation) readinessRef.current.delete(thread.id); }
   }, []);
 
   const sendPromptText = useCallback(
@@ -647,13 +705,23 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   }
 
   async function handleRefreshDiff() {
-    if (!activeId) return;
+    const thread = activeThreadRef.current;
+    if (!thread || manualDiffRef.current !== null) return;
+    const request = ++diffRequestRef.current;
+    manualDiffRef.current = request;
+    const current = () => activeIdRef.current === thread.id && request === diffRequestRef.current;
+    setDiffLoading(true);
+    setDiffError(null);
     try {
-      setError(null);
-      const result = await codeApi.getDiff(activeId);
-      if (activeIdRef.current === activeId) setDiff(result);
+      await ensureRunnerReady(thread, false);
+      if (!current()) return;
+      const result = await codeApi.getDiff(thread.id);
+      if (current()) setDiff(result);
     } catch (err) {
-      setError(friendlyError(err instanceof Error ? err.message : "Could not load diff"));
+      if (current()) setDiffError(friendlyError(err instanceof Error ? err.message : "Could not load diff"));
+    } finally {
+      if (manualDiffRef.current === request) manualDiffRef.current = null;
+      if (current()) setDiffLoading(false);
     }
   }
 
@@ -1027,8 +1095,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                       className="code-btn code-inspector-toggle"
                       aria-expanded={inspectorOpen}
                       onClick={() => {
-                        if (window.matchMedia("(max-width: 819px)").matches) setMobilePane("inspector");
-                        else setInspectorOpen((o) => !o);
+                        if (inspectorOpen) closeInspector();
+                        else openInspector();
                       }}
                     >
                       <CodeIcon name="panel" size={16} /> {inspectorOpen ? "Hide review" : "Review"}
@@ -1088,8 +1156,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 )}
                 {diff && !isRunning && <WorkspaceChanges diff={diff} onReview={() => {
                   setRightTab("review");
-                  setInspectorOpen(true);
-                  if (window.matchMedia("(max-width: 819px)").matches) setMobilePane("inspector");
+                  openInspector();
                 }} />}
                 {approval && (
                   <div className="code-card approval">
@@ -1172,7 +1239,10 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               </form>
             </main>
 
-            <section className="code-diff-pane">
+            {inspectorOpen && <button type="button" className="code-inspector-backdrop" tabIndex={-1} aria-label="Close review panel" onClick={closeInspector} />}
+            <section className="code-diff-pane" ref={inspectorRef} aria-label="Review and live portal"
+              role={inspectorOpen && window.matchMedia("(min-width: 820px) and (max-width: 1179px)").matches ? "dialog" : "region"}
+              aria-modal={inspectorOpen && window.matchMedia("(min-width: 820px) and (max-width: 1179px)").matches ? true : undefined}>
               <div className="code-topbar">
                 <div className="code-row">
                   <button
@@ -1191,10 +1261,15 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   </button>
                 </div>
                 {activeThread?.repo_id && <button type="button" className="code-btn" onClick={() => void handleOpenPr()}>{activeThread.pr_url ? "View PR" : "Open PR"}</button>}
+                <button type="button" className="code-mini-btn code-inspector-close" aria-label="Close review panel" onClick={closeInspector}>
+                  <CodeIcon name="close" size={16} />
+                </button>
               </div>
               {rightTab === "review" ? (
                 <ReviewPanel
                   diff={diff}
+                  loading={diffLoading}
+                  error={diffError}
                   onRefresh={() => void handleRefreshDiff()}
                   onSendReview={(reviewPrompt) => sendPromptText(reviewPrompt)}
                 />
@@ -1221,6 +1296,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             type="button"
             className={`code-mobile-tab${view === "threads" && mobilePane === "threads" ? " is-active" : ""}`}
             onClick={() => {
+              setInspectorOpen(false);
               setView("threads");
               setMobilePane("threads");
             }}
@@ -1231,6 +1307,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             type="button"
             className={`code-mobile-tab${(view === "threads" && mobilePane === "chat") || view === "onboarding" ? " is-active" : ""}`}
             onClick={() => {
+              setInspectorOpen(false);
               setView(threads.length ? "threads" : "onboarding");
               setMobilePane("chat");
             }}
@@ -1242,7 +1319,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             className={`code-mobile-tab${view === "threads" && mobilePane === "inspector" ? " is-active" : ""}`}
             onClick={() => {
               setView("threads");
-              setMobilePane("inspector");
+              openInspector();
             }}
           >
             Review
@@ -1250,7 +1327,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           <button
             type="button"
             className={`code-mobile-tab${view === "settings" ? " is-active" : ""}`}
-            onClick={() => setView("settings")}
+            onClick={() => { setInspectorOpen(false); setMobilePane("chat"); setView("settings"); }}
           >
             Settings
           </button>

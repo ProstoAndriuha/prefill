@@ -99,20 +99,20 @@ export function ModelPicker({
 
   return (
     <div className="code-model-picker">
-      <label>
+      <label className="code-model-provider">
         <span>Model provider</span>
         <select className="code-select" value={value.provider} onChange={(e) => changeProvider(e.target.value)}>
           {!choices.some((p) => p.id === value.provider) && <option value={value.provider}>{value.provider}</option>}
           {choices.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
       </label>
-      <label>
+      <label className="code-model-name">
         <span>Model</span>
         {useManual ? (
           <input className="code-input" value={value.model} placeholder="Enter model ID"
             onChange={(e) => onChange({ ...value, model: e.target.value, effort: "off" })} />
         ) : (
-          <select className="code-select" value={value.model} disabled={loading}
+          <select className="code-select" title={value.model} value={value.model} disabled={loading}
             onChange={(e) => {
               if (e.target.value === "__manual__") { setManual(true); return; }
               onChange({ ...value, model: e.target.value, effort: "off" });
@@ -127,7 +127,7 @@ export function ModelPicker({
         <button type="button" className="code-model-switch" onClick={() => setManual(false)}>Choose from catalog</button>
       )}
       {levels.length > 0 && (
-        <label>
+        <label className="code-model-effort">
           <span>Reasoning effort</span>
           <select className="code-select" value={levels.includes(value.effort) ? value.effort : "off"}
             onChange={(e) => onChange({ ...value, effort: e.target.value })}>

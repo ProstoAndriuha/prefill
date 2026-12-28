@@ -36,10 +36,14 @@ function parseUnifiedDiff(raw: string): ParsedFileDiff[] {
 
 export function ReviewPanel({
   diff,
+  loading,
+  error,
   onRefresh,
   onSendReview,
 }: {
   diff: GitDiffResult | null;
+  loading: boolean;
+  error: string | null;
   onRefresh: () => void;
   onSendReview: (prompt: string) => Promise<boolean>;
 }) {
@@ -91,8 +95,8 @@ export function ReviewPanel({
           {!diff ? "Diff unavailable" : files.length ? `${files.length} tracked file${files.length === 1 ? "" : "s"}` : "No tracked changes"}
         </span>
         <div className="code-row">
-          <button type="button" className="code-btn" onClick={onRefresh}>
-            Refresh Diff
+          <button type="button" className="code-btn" onClick={onRefresh} disabled={loading}>
+            {loading ? "Connecting and refreshing…" : "Refresh Diff"}
           </button>
           {comments.length > 0 && (
             <button type="button" className="code-btn primary" onClick={submitReview} disabled={submitting}>
@@ -101,6 +105,8 @@ export function ReviewPanel({
           )}
         </div>
       </div>
+      {error && <div className="code-review-error" role="alert">{error}</div>}
+      {loading && <div className="code-review-loading" role="status">Preparing the workspace diff…</div>}
 
       {files.length > 0 && (
         <div className="code-file-strip">
