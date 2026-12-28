@@ -395,7 +395,7 @@
   .suite[data-screen="library"] .crumb { margin-bottom: 16px; }
   .suite[data-screen="library"] .crumb-tools { width: 100%; flex-wrap: nowrap; }
   .suite[data-screen="library"] .crumb-tools select { flex: 0 1 auto; min-width: 0; height: 36px; }
-  .suite[data-screen="library"] .layout-toggle { margin-left: auto; }
+  .suite[data-screen="library"] .layout-toggle { flex-shrink: 0; margin-left: auto; }
   .suite[data-screen="library"] .layout-toggle button { width: 30px; height: 28px; }
   .suite[data-screen="library"] .listing:not(.labels) { min-height: 58px; gap: 2px; }
   .suite[data-screen="library"] .row-text small { max-width: 100%; }
@@ -413,6 +413,13 @@
     background: var(--ink);
     min-width: 40px;
     padding: 0 10px;
+  }
+}
+@media (max-width: 30rem) {
+  /* Attachments adds an app filter. Keep both filters above the sort and layout controls. */
+  .suite[data-screen="library"] .crumb-tools:has(> select:nth-of-type(3)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 360px) {

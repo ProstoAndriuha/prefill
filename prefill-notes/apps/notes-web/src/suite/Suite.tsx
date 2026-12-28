@@ -133,6 +133,12 @@ const SMART_FOLDERS: [string, IconName][] = [
   ["Duplicates", "copy"],
 ];
 
+const FILE_SORTS: { field: string; first: string; reverse: string; compare: (a: Item, b: Item) => number }[] = [
+  { field: "Updated", first: "Newest first", reverse: "Oldest first", compare: (a, b) => (b.data.updated ?? b.data.created) - (a.data.updated ?? a.data.created) },
+  { field: "Name", first: "Name A–Z", reverse: "Name Z–A", compare: (a, b) => a.data.name.localeCompare(b.data.name) },
+  { field: "Size", first: "Largest first", reverse: "Smallest first", compare: (a, b) => itemBytes(b) - itemBytes(a) },
+];
+
 function ThemePicker() {
   const theme = useTheme();
   const label = THEMES.find((t) => t.id === theme)?.label;
@@ -1056,6 +1062,7 @@ export default function Suite(props: Props) {
   const extraCopies = dupGroups?.reduce((total, group) => total + group.length - 1, 0) ?? 0;
   const dupIds = useMemo(() => new Set((dupGroups ?? []).flat().map((i) => i.id)), [dupGroups]);
 
+  const fileSort = FILE_SORTS.find((s) => sort === s.field || sort === s.reverse) ?? FILE_SORTS[0];
   const visible = items
     .filter((i) => {
       const d = i.data;
@@ -1088,11 +1095,9 @@ export default function Suite(props: Props) {
     .sort((a, b) =>
       view === "Duplicates"
         ? (dupGroups?.findIndex((g) => g.some((x) => x.id === a.id)) ?? 0) - (dupGroups?.findIndex((g) => g.some((x) => x.id === b.id)) ?? 0) || a.data.name.localeCompare(b.data.name)
-        : sort === "Name"
-          ? a.data.name.localeCompare(b.data.name)
-          : sort === "Size"
-            ? itemBytes(b) - itemBytes(a)
-            : (b.data.updated ?? b.data.created) - (a.data.updated ?? a.data.created),
+        : sort === fileSort.reverse
+          ? fileSort.compare(b, a)
+          : fileSort.compare(a, b),
     );
   const account = (fn: () => void) =>
     act(async () => {
@@ -1656,11 +1661,20 @@ export default function Suite(props: Props) {
                         ))}
                       </select>
                     )}
-                    <select aria-label="Sort by" value={sort} onChange={(e) => order(e.target.value)}>
-                      {["Updated", "Name", "Size"].map((s) => (
-                        <option key={s}>{s}</option>
-                      ))}
-                    </select>
+                    {view !== "Duplicates" && (
+                      <select aria-label="Sort by" value={sort} onChange={(e) => order(e.target.value)}>
+                        {FILE_SORTS.map(({ field, first, reverse }) =>
+                          app === "drive" ? (
+                            <optgroup key={field} label={field}>
+                              <option value={field}>{first}</option>
+                              <option value={reverse}>{reverse}</option>
+                            </optgroup>
+                          ) : (
+                            <option key={field}>{field}</option>
+                          ),
+                        )}
+                      </select>
+                    )}
                     <div className="layout-toggle" role="group" aria-label="Layout">
                       <button type="button" aria-pressed={layout === "list"} title="List view" aria-label="List view" onClick={() => setLayout("list")}>
                         <BrowserIcon name="list" />
