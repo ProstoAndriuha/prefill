@@ -51,6 +51,12 @@ export function openWorkbook(data: WorkbookData) {
   }
 }
 
+export function toggleFreeze(model: Model, axis: "row" | "column") {
+  const sheet = model.getSelectedSheet();
+  if (axis === "row") model.setFrozenRowsCount(sheet, model.getFrozenRowsCount(sheet) ? 0 : 1);
+  else model.setFrozenColumnsCount(sheet, model.getFrozenColumnsCount(sheet) ? 0 : 1);
+}
+
 export async function importWorkbook(file?: File) {
   await initialize();
   const model =

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseCSV, insert, csv, position, col, selectionCsv } from "./grid.ts";
 import { readFileSync } from "node:fs";
 import { initSync, Model } from "@ironcalc/wasm-xlsx";
-import { addView, encode, openWorkbook, sheetValues } from "./workbook.ts";
+import { addView, encode, openWorkbook, sheetValues, toggleFreeze } from "./workbook.ts";
 import { readSelection, selectionFromRange, vizFrom } from "./viz.ts";
 import { Vault } from "../crypto/vault.ts";
 
@@ -72,6 +72,29 @@ test("10,000 rows by 20 populated columns", () => {
   const result = calculate(cells);
   assert.equal(result.U1, "2100000");
   assert.equal(result.T10000, "20");
+});
+test("freezing the first column is independent of the header row and persists per sheet", () => {
+  const model = openWorkbook({ tabs: [{ name: "Budget", cells: { A1: "Expense" } }, { name: "Travel", cells: {} }] });
+  try {
+    model.setSelectedSheet(1);
+    toggleFreeze(model, "row");
+    toggleFreeze(model, "column");
+    const reopened = openWorkbook({ ironcalc: encode(model) });
+    try {
+      assert.equal(reopened.getFrozenColumnsCount(0), 0);
+      assert.equal(reopened.getFrozenRowsCount(0), 0);
+      assert.equal(reopened.getFrozenColumnsCount(1), 1);
+      assert.equal(reopened.getFrozenRowsCount(1), 1);
+      reopened.setSelectedSheet(1);
+      toggleFreeze(reopened, "column");
+      assert.equal(reopened.getFrozenColumnsCount(1), 0);
+      assert.equal(reopened.getFrozenRowsCount(1), 1);
+    } finally {
+      reopened.free();
+    }
+  } finally {
+    model.free();
+  }
 });
 test("IronCalc migrates cross-sheet references, saves a single sealed workbook and round trips XLSX", async () => {
   const model = openWorkbook({

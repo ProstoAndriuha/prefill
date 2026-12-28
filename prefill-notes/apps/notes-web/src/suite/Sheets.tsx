@@ -3,7 +3,7 @@ import { IronCalc, init, darkThemeVariables } from "@ironcalc/workbook";
 import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import { EditorGlyph } from "./EditorGlyph";
-import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
+import { addView, encode, initialize, openWorkbook, sheetValues, toggleFreeze, type WorkbookData } from "./workbook";
 import { col, csv, selectionCsv, selectionSummary } from "./grid";
 import { formatNumericCount } from "./sheet-stats";
 import { MAX_CHART_CELLS, populatedBlock, readSelection, selectionFromRange, vizFrom, type Selection } from "./viz";
@@ -868,7 +868,8 @@ export default function Sheets({
   const sheetNames = model.getWorksheetsProperties().map((s) => s.name);
   const similar = similarSheetGroups(sheetNames);
   const gridLines = model.getShowGridLines(sheetIndex);
-  const frozen = model.getFrozenRowsCount(sheetIndex) > 0;
+  const frozenRow = model.getFrozenRowsCount(sheetIndex) > 0;
+  const frozenColumn = model.getFrozenColumnsCount(sheetIndex) > 0;
   const selCols = sel ? sel.right - sel.left + 1 : 1;
   const selRows = sel ? sel.bottom - sel.top + 1 : 1;
   const summary = sel ? selectionSummary(sel.cells, selRows * selCols) : null;
@@ -882,6 +883,16 @@ export default function Sheets({
       commit();
     } catch {
       fail("That formatting could not be applied to this selection.");
+    }
+    setMenu(null);
+  };
+  const freeze = (axis: "row" | "column") => {
+    try {
+      toggleFreeze(model, axis);
+      refresh((r) => r + 1);
+      commit();
+    } catch {
+      fail("Could not change frozen panes.");
     }
     setMenu(null);
   };
@@ -1015,7 +1026,8 @@ export default function Sheets({
       <div className="doc-menu sheet-menu" role="menu" aria-label="View">
         <button type="button" role="menuitemcheckbox" aria-checked={fit} onClick={toggleFit}>Fit data to screen</button>
         <button type="button" role="menuitemcheckbox" aria-checked={gridLines} onClick={() => { try { model.setShowGridLines(sheetIndex, !gridLines); refresh((r) => r + 1); commit(); } catch { /* ignore */ } setMenu(null); }}>Gridlines</button>
-        <button type="button" role="menuitemcheckbox" aria-checked={frozen} onClick={() => { try { model.setFrozenRowsCount(sheetIndex, frozen ? 0 : 1); refresh((r) => r + 1); commit(); } catch { /* ignore */ } setMenu(null); }}>Freeze header row</button>
+        <button type="button" role="menuitemcheckbox" aria-checked={frozenRow} onClick={() => freeze("row")}>Freeze header row</button>
+        <button type="button" role="menuitemcheckbox" aria-checked={frozenColumn} onClick={() => freeze("column")}>Freeze first column</button>
         <div className="doc-menu-sep" />
         <div className="doc-menu-label">Spreadsheet view</div>
         <button type="button" role="menuitemradio" aria-checked={mobileView === "grid"} onClick={() => { setMobileView("grid"); setMenu(null); }}>Grid view</button>
