@@ -148,6 +148,7 @@ export const codeApi = {
     github_repo_id: number;
     full_name: string;
     default_branch?: string;
+    private?: boolean;
     setup_script?: string;
   }) => req<RepoRow>("/repos", { method: "POST", body: JSON.stringify(body) }),
   getUsage: () => req<UsageSummary>("/usage"),

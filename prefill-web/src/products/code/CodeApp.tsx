@@ -19,6 +19,7 @@ import { ReviewPanel } from "./ReviewPanel";
 import { CodeIcon } from "./CodeIcon";
 import { MODEL_PROVIDERS, ModelPicker } from "./ModelPicker";
 import { ThreadHistory } from "./ThreadHistory";
+import { cleanRepoName, findSavedRepo, newLocalRepoId, uniqueRepos } from "./repoNames";
 import { TurnChanges, WorkspaceChanges } from "./TurnChanges";
 import { recordedChanges, type TurnChange } from "./diffStats";
 import "./code.css";
@@ -200,7 +201,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [sentPrompts, setSentPrompts] = useState<SessionPrompt[]>([]);
   const [liveText, setLiveText] = useState("");
-  const [liveThinking, setLiveThinking] = useState("");
   const [approval, setApproval] = useState<PendingApproval | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const prompt = activeId ? drafts[activeId] ?? "" : "";
@@ -275,7 +275,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     if (stickToBottom.current && streamRef.current) {
       streamRef.current.scrollTop = streamRef.current.scrollHeight;
     }
-  }, [events, sentPrompts, liveText, liveThinking, approval, activeId]);
+  }, [events, sentPrompts, liveText, approval, activeId]);
 
   useEffect(() => {
     if (!showNewModal) return;
@@ -421,7 +421,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     setEvents([]);
     setSentPrompts(sessionPromptsRef.current.get(activeId) ?? []);
     setLiveText("");
-    setLiveThinking("");
     setApproval(null);
     setDiff(null);
     setRewindPending(null);
@@ -469,18 +468,19 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             return;
           }
           if (ev.kind === "thinking_delta") {
-            setLiveThinking((prev) => prev + String(ev.payload.text ?? ""));
+            // Reasoning deltas can contain private model reasoning.
             return;
           }
           if (ev.kind === "done") {
             setLiveText("");
-            setLiveThinking("");
             setDiffRevision((revision) => revision + 1);
             void refreshAll();
           }
+          if (ev.kind === "error") setLiveText("");
           if (ev.kind === "rewound") setDiffRevision((revision) => revision + 1);
           if (ev.kind === "state_changed" && ev.payload.state) {
             const state = String(ev.payload.state);
+            if (state === "idle") setLiveText("");
             setThreads((prev) => prev.map((thread) => thread.id === activeId ? { ...thread, agent_state: state } : thread));
           }
           if (ev.kind === "approval_required") {
@@ -613,17 +613,18 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     setCreating(true);
     setError(null);
     try {
-      let repoId: string | null = newRepoId || null;
-      if (!repoId && newRepoSlug.trim().includes("/")) {
+      const existing = repos.find((repo) => repo.id === newRepoId) ?? findSavedRepo(repos, newRepoSlug);
+      let repoId: string | null = existing?.id ?? null;
+      if (!repoId && cleanRepoName(newRepoSlug).includes("/")) {
         const saved = await codeApi.upsertRepo({
-          github_repo_id: Math.floor(Date.now() / 1000),
-          full_name: newRepoSlug.trim(),
+          github_repo_id: newLocalRepoId(),
+          full_name: cleanRepoName(newRepoSlug),
           default_branch: newBranch.trim() || "main",
         });
         repoId = saved.id;
       }
       const created = await codeApi.createThread({
-        title: newTitle.trim() || newRepoSlug.trim() || (repos.find((repo) => repo.id === repoId)?.full_name ?? `Thread ${threads.length + 1}`),
+        title: newTitle.trim() || existing?.full_name || cleanRepoName(newRepoSlug) || `Thread ${threads.length + 1}`,
         repo_id: repoId,
         base_branch: newBranch.trim() || "main",
         runner_mode: newMode,
@@ -657,7 +658,11 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   }
 
   async function handleOpenPr() {
-    if (!activeThread) return;
+    if (!activeThread?.repo_id) return;
+    if (activeThread.pr_url) {
+      window.open(activeThread.pr_url, "_blank", "noopener,noreferrer");
+      return;
+    }
     try {
       const res = await codeApi.createPr(activeThread.id, { title: activeThread.title });
       if (res.pr_url) window.open(res.pr_url, "_blank", "noopener,noreferrer");
@@ -903,12 +908,18 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   type="button"
                   className="code-btn primary"
                   onClick={async () => {
-                    if (!repoInput.includes("/")) return;
+                    const name = cleanRepoName(repoInput);
+                    if (!name.includes("/")) return;
+                    const existing = findSavedRepo(repos, name);
+                    if (!existing || repoSetupInput.trim()) {
                     await codeApi.upsertRepo({
-                      github_repo_id: Math.floor(Date.now() / 1000),
-                      full_name: repoInput.trim(),
+                      github_repo_id: existing?.github_repo_id ?? newLocalRepoId(),
+                      full_name: existing?.full_name ?? name,
+                      default_branch: existing?.default_branch,
+                      private: existing?.private,
                       setup_script: repoSetupInput.trim() || undefined,
                     });
+                    }
                     setRepoInput("");
                     setRepoSetupInput("");
                     await refreshSettings();
@@ -917,7 +928,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   Add Repo
                 </button>
               </div>
-              {repos.map((r) => (
+              {uniqueRepos(repos).map((r) => (
                 <div key={r.id} className="code-row" style={{ justifyContent: "space-between", padding: "4px 0", fontSize: 13 }}>
                   <span>{r.full_name} <span style={{ color: "var(--color-muted)" }}>({r.default_branch})</span></span>
                   {r.setup_script && <code className="code-inline">{r.setup_script}</code>}
@@ -1030,7 +1041,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 const el = e.currentTarget;
                 stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
               }}>
-                {!events.length && !sentPrompts.length && !liveText && !liveThinking && !approval && !error && (
+                {!events.length && !sentPrompts.length && !liveText && !approval && !error && (
                   <div className="code-welcome">
                     <div className="code-welcome-mark"><CodeIcon name="terminal" size={30} /></div>
                     <div className="code-welcome-kicker">Prefill Code</div>
@@ -1072,9 +1083,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     <StatusCard key={item.id} title={item.title} body={item.body} />
                   );
                 })}
-                {liveThinking && (
-                  <ToolCard title="Thinking" body={liveThinking} status="running" />
-                )}
                 {liveText && (
                   <ResponseCard text={liveText} streaming />
                 )}
@@ -1151,7 +1159,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     }}
                   />
                   <div className="code-compose-footer">
-                    <span role="status">{sendPhase === "waking" ? "Waking sandbox…" : sendPhase === "connecting" ? "Connecting to sandbox…" : activeThread ? activeThread.model : "No thread selected"}</span>
+                    <span role="status">{sendPhase === "waking" ? "Waking sandbox…" : sendPhase === "connecting" ? "Connecting to sandbox…" : activeThread ? `${activeThread.model} · ${activeThread.reasoning_effort === "off" ? "default effort" : activeThread.reasoning_effort + " effort"}` : "No thread selected"}</span>
                     <div className="code-row">
                       {isRunning && <button type="button" className="code-btn" onClick={() => sendCmd({ kind: "cancel" })}>Stop</button>}
                       <button type="submit" className="code-send" aria-label="Send message" disabled={!prompt.trim() || !activeThread || !!sendPhase}>
@@ -1182,7 +1190,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     Live Portal
                   </button>
                 </div>
-                {activeThread && <button type="button" className="code-btn" onClick={() => void handleOpenPr()}>{activeThread.pr_url ? "View PR" : "Open PR"}</button>}
+                {activeThread?.repo_id && <button type="button" className="code-btn" onClick={() => void handleOpenPr()}>{activeThread.pr_url ? "View PR" : "Open PR"}</button>}
               </div>
               {rightTab === "review" ? (
                 <ReviewPanel
@@ -1283,10 +1291,12 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   onChange={(e) => {
                     setNewRepoId(e.target.value);
                     if (e.target.value) setNewRepoSlug("");
+                    const selected = repos.find((repo) => repo.id === e.target.value);
+                    if (selected) setNewBranch(selected.default_branch || "main");
                   }}
                 >
                   <option value="">Select saved repo (or enter below)</option>
-                  {repos.map((r) => (
+                  {uniqueRepos(repos, newRepoId).map((r) => (
                     <option key={r.id} value={r.id}>{r.full_name} ({r.default_branch})</option>
                   ))}
                 </select>
@@ -1299,6 +1309,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   onChange={(e) => {
                     setNewRepoSlug(e.target.value);
                     if (e.target.value) setNewRepoId("");
+                    const saved = findSavedRepo(repos, e.target.value);
+                    if (saved) setNewBranch(saved.default_branch || "main");
                   }}
                 />
                 <input

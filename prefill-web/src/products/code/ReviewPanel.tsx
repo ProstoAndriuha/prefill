@@ -88,7 +88,7 @@ export function ReviewPanel({
     <div className="code-review-wrap">
       <div className="code-review-toolbar">
         <span style={{ fontSize: 12, color: "var(--color-muted)" }}>
-          {files.length} changed file{files.length === 1 ? "" : "s"}
+          {!diff ? "Diff unavailable" : files.length ? `${files.length} tracked file${files.length === 1 ? "" : "s"}` : "No tracked changes"}
         </span>
         <div className="code-row">
           <button type="button" className="code-btn" onClick={onRefresh}>
@@ -171,7 +171,11 @@ export function ReviewPanel({
       <div className="code-diff-body response-review-diff">
         {!activeFile ? (
           <div style={{ color: "var(--color-muted)", whiteSpace: "normal", lineHeight: 1.55 }}>
-            Refresh the diff to inspect working-tree changes. Select a line to leave a review comment.
+            {!diff
+              ? "The workspace diff is unavailable. Connect the runner and refresh to inspect changes."
+              : diff.files?.length
+                ? "Tracked changes exist, but no textual diff is available."
+                : "No tracked changes against the base. Untracked files are excluded."}
           </div>
         ) : (
           activeFile.lines.map((line, i) => (

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { codeApi, type ProviderRow, type RepoRow, type ThreadRow } from "./api";
 import { defaultModelForProvider, MODEL_PROVIDERS, ModelPicker, type ModelSelection } from "./ModelPicker";
+import { cleanRepoName, findSavedRepo, newLocalRepoId } from "./repoNames";
 export { defaultModelForProvider } from "./ModelPicker";
 
 const STARTER_PROMPTS = [
@@ -34,7 +35,7 @@ export function OnboardingFlow({
 
   const [mode, setMode] = useState<"agent37" | "local">("agent37");
   const [repoSlug, setRepoSlug] = useState(repos[0]?.full_name ?? "");
-  const [branch, setBranch] = useState("main");
+  const [branch, setBranch] = useState(repos[0]?.default_branch || "main");
   const [selection, setSelection] = useState<ModelSelection>(() => ({
     provider: defaultProv,
     model: modelProviders.find((p) => p.provider === defaultProv)?.default_model || defaultModelForProvider(defaultProv),
@@ -100,17 +101,17 @@ export function OnboardingFlow({
     setLaunching(true);
     setErr(null);
     try {
-      let repoId: string | null = repos.find((r) => r.full_name === repoSlug.trim())?.id ?? null;
-      if (!repoId && repoSlug.trim().includes("/")) {
+      let repoId: string | null = findSavedRepo(repos, repoSlug)?.id ?? null;
+      if (!repoId && cleanRepoName(repoSlug).includes("/")) {
         const saved = await codeApi.upsertRepo({
-          github_repo_id: Math.floor(Date.now() / 1000),
-          full_name: repoSlug.trim(),
+          github_repo_id: newLocalRepoId(),
+          full_name: cleanRepoName(repoSlug),
           default_branch: branch.trim() || "main",
         });
         repoId = saved.id;
       }
       const thread = await codeApi.createThread({
-        title: title.trim() || repoSlug.trim() || "First coding thread",
+        title: title.trim() || cleanRepoName(repoSlug) || "First coding thread",
         repo_id: repoId,
         base_branch: branch.trim() || "main",
         runner_mode: mode,
@@ -216,7 +217,11 @@ export function OnboardingFlow({
                 className="code-input"
                 placeholder="GitHub repository (e.g. sahil0x01/prefill)"
                 value={repoSlug}
-                onChange={(e) => setRepoSlug(e.target.value)}
+                onChange={(e) => {
+                  setRepoSlug(e.target.value);
+                  const saved = findSavedRepo(repos, e.target.value);
+                  if (saved) setBranch(saved.default_branch || "main");
+                }}
               />
               <input
                 className="code-input"

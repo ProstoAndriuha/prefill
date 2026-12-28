@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RepoRow, ThreadRow } from "./api";
+import { repoKey } from "./repoNames";
 
 export function ThreadHistory({
   threads, repos, activeId, activePromptText, selected, loaded, onSelect, hasMore, loadingMore, error, onLoadMore,
@@ -26,8 +27,8 @@ export function ThreadHistory({
     const term = query.trim().toLocaleLowerCase();
     const result = new Map<string, { name: string; threads: ThreadRow[] }>();
     for (const thread of threads) {
-      const key = thread.repo_id ?? "__none__";
       const name = thread.repo_id ? names.get(thread.repo_id) ?? "Repository" : "No repository";
+      const key = thread.repo_id ? (names.has(thread.repo_id) ? `repo:${repoKey(name)}` : `id:${thread.repo_id}`) : "__none__";
       if (term && ![thread.title, name, thread.branch_name, thread.base_branch, thread.id === activeId ? activePromptText : ""].some((part) => part?.toLocaleLowerCase().includes(term))) continue;
       const group = result.get(key) ?? { name, threads: [] };
       group.threads.push(thread);
