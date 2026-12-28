@@ -1,4 +1,4 @@
-export const PRODUCT_IDS = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks"] as const;
+export const PRODUCT_IDS = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks", "code"] as const;
 export type ProductId = (typeof PRODUCT_IDS)[number];
 
 const descriptions: Record<ProductId, string> = {
@@ -9,6 +9,7 @@ const descriptions: Record<ProductId, string> = {
   sheets: "Edit encrypted spreadsheets with IronCalc and import or export Excel and CSV files.",
   journal: "Journals that feel like paper, encrypted in your browser before they're saved.",
   tasks: "Tasks and lists, encrypted in your browser before they're saved.",
+  code: "Async cloud coding agent threads powered by ruy and isolated sandboxes.",
 };
 
 export function productFromPath(path: string): ProductId {

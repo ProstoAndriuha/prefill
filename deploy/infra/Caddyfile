@@ -235,10 +235,44 @@
   }
 }
 
+(prefill_code) {
+  redir /code /code/ 308
+  handle_path /code/* {
+    encode zstd gzip
+    @account_code path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
+    handle @account_code {
+      rewrite * /accounts{uri}
+      reverse_proxy prefill-api:8090 {
+        header_up X-Prefill-App code
+      }
+    }
+    @product_code path /api/* /llm/* /portal/*
+    handle @product_code {
+      rewrite * /code{uri}
+      reverse_proxy prefill-api:8090
+    }
+    @blocked_code path /internal /internal/* /api /api/*
+    handle @blocked_code {
+      respond 404
+    }
+    handle_path /bugs/* {
+      reverse_proxy bugsink:8000 {
+        header_up Host {$ERRORS_ADDRESS:errors.prefill.here}
+        header_up -Cookie
+      }
+    }
+    handle {
+      rewrite * /code{uri}
+      reverse_proxy prefill-web:8101
+    }
+  }
+}
+
 # The old per-app addresses. The path imports also act as the origin for the prefill-home Worker;
 # everything else redirects to the app's new path on prefill.here.
 notes.prefill.here {
 	import prefill_notes
+	import prefill_code
 	# Old billing webhook URLs (POST) keep reaching the account service directly.
 	handle /api/billing/webhook {
         rewrite * /accounts{uri}

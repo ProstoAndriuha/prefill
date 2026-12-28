@@ -26,17 +26,22 @@ fn validate_services(
     drive: &Config,
     journal: &Config,
     tasks: &Config,
+    code: Option<&Config>,
 ) -> Result<()> {
-    for (name, config) in [
-        ("accounts", accounts),
-        ("notes", notes),
-        ("drive", drive),
-        ("journal", journal),
-        ("tasks", tasks),
-    ] {
+    let mut entries: Vec<(&str, &Config, &str)> = vec![
+        ("accounts", accounts, "prefill_accounts"),
+        ("notes", notes, "prefill_notes"),
+        ("drive", drive, "prefill_drive"),
+        ("journal", journal, "prefill_journal"),
+        ("tasks", tasks, "prefill_tasks"),
+    ];
+    if let Some(code_cfg) = code {
+        entries.push(("code", code_cfg, "prefill_code"));
+    }
+    for (name, config, _) in &entries {
         let id = config.get("APP_ID");
         anyhow::ensure!(
-            id == name || (name != "drive" && id.is_empty()),
+            id == *name || (*name != "drive" && id.is_empty()),
             "{name} config requires APP_ID={name}"
         );
     }
@@ -45,13 +50,7 @@ fn validate_services(
         "drive config requires DATABASE_SCHEMA"
     );
     let mut schemas = std::collections::HashSet::new();
-    for (name, config, default_schema) in [
-        ("accounts", accounts, "prefill_accounts"),
-        ("notes", notes, "prefill_notes"),
-        ("drive", drive, "prefill_drive"),
-        ("journal", journal, "prefill_journal"),
-        ("tasks", tasks, "prefill_tasks"),
-    ] {
+    for (name, config, default_schema) in entries {
         let schema = config
             .var("DATABASE_SCHEMA")
             .unwrap_or_else(|_| default_schema.into());
@@ -83,7 +82,7 @@ fn unified_apps(apps: &str, base: &str) -> String {
                 return entry.to_owned();
             };
             let name = id.trim();
-            if matches!(name, "notes" | "drive" | "journal" | "tasks") {
+            if matches!(name, "notes" | "drive" | "journal" | "tasks" | "code") {
                 match rest.split_once('|') {
                     Some((public, _)) => format!("{name}={}|{base}/{name}", public.trim()),
                     None => entry.to_owned(),
@@ -117,14 +116,18 @@ fn unified_router(
     drive: Router,
     journal: Router,
     tasks: Router,
+    code: Option<Router>,
 ) -> Router {
-    Router::new()
+    let mut app = Router::new()
         .nest("/accounts", accounts)
         .nest("/notes", notes)
         .nest("/drive", drive)
         .nest("/journal", journal)
-        .nest("/tasks", tasks)
-        .layer(middleware::from_fn(private_routes))
+        .nest("/tasks", tasks);
+    if let Some(code_router) = code {
+        app = app.nest("/code", code_router);
+    }
+    app.layer(middleware::from_fn(private_routes))
 }
 
 fn main() -> Result<()> {
@@ -140,15 +143,20 @@ fn main() -> Result<()> {
         return runtime.block_on(accounts_api::stats(&load(&args[1])?));
     }
     anyhow::ensure!(
-        args.len() == 5,
-        "usage: prefill-api accounts.env notes.env drive.env journal.env tasks.env"
+        args.len() == 5 || args.len() == 6,
+        "usage: prefill-api accounts.env notes.env drive.env journal.env tasks.env [code.env]"
     );
     let mut accounts = load(&args[0])?;
     let mut notes = load(&args[1])?;
     let mut drive = load(&args[2])?;
     let mut journal = load(&args[3])?;
     let mut tasks = load(&args[4])?;
-    validate_services(&accounts, &notes, &drive, &journal, &tasks)?;
+    let mut code = if args.len() == 6 {
+        Some(load(&args[5])?)
+    } else {
+        None
+    };
+    validate_services(&accounts, &notes, &drive, &journal, &tasks, code.as_ref())?;
     let bind: SocketAddr = std::env::var("PREFILL_BIND_ADDR")
         .ok()
         .unwrap_or_else(|| {
@@ -171,10 +179,13 @@ fn main() -> Result<()> {
     for config in [&mut notes, &mut drive, &mut journal, &mut tasks] {
         config.set("ACCOUNTS_URL", format!("{base}/accounts"));
     }
+    if let Some(code_cfg) = code.as_mut() {
+        code_cfg.set("ACCOUNTS_URL", format!("{base}/accounts"));
+    }
 
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(
-            "accounts_api=info,notes_api=info,journal_api=info,tasks_api=info,tower_http=info",
+            "accounts_api=info,notes_api=info,journal_api=info,tasks_api=info,code_api=info,tower_http=info",
         )
     });
     let json = std::env::var("LOG_FORMAT").is_ok_and(|v| v == "json");
@@ -213,18 +224,26 @@ fn main() -> Result<()> {
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(bind).await?;
         // All migrations complete before background jobs begin calling other services.
-        let ready = Arc::new(tokio::sync::Barrier::new(5));
-        let (accounts, notes, drive, journal, tasks) = tokio::try_join!(
+        let count = if code.is_some() { 6 } else { 5 };
+        let ready = Arc::new(tokio::sync::Barrier::new(count));
+        let code_fut = async {
+            match code {
+                Some(cfg) => Ok(Some(code_api::prepare(cfg, Some(ready.clone())).await?)),
+                None => Ok::<Option<Router>, anyhow::Error>(None),
+            }
+        };
+        let (accounts, notes, drive, journal, tasks, code_router) = tokio::try_join!(
             accounts_api::prepare(accounts, Some(ready.clone())).bind_hub(hubs[0].clone()),
             notes_api::prepare(notes, Some(ready.clone())).bind_hub(hubs[1].clone()),
             notes_api::prepare(drive, Some(ready.clone())).bind_hub(hubs[2].clone()),
             journal_api::prepare(journal, Some(ready.clone())).bind_hub(hubs[3].clone()),
             tasks_api::prepare(tasks, Some(ready.clone())).bind_hub(hubs[4].clone()),
+            code_fut,
         )?;
         tracing::info!(%bind, "unified API listening");
         axum::serve(
             listener,
-            unified_router(accounts, notes, drive, journal, tasks)
+            unified_router(accounts, notes, drive, journal, tasks, code_router)
                 .into_make_service_with_connect_info::<SocketAddr>(),
         )
         .with_graceful_shutdown(async {
@@ -262,8 +281,15 @@ mod tests {
                 .route("/api/health", get(|| async { StatusCode::OK }))
                 .route("/internal/session", get(|| async { StatusCode::OK }))
         };
-        let app = unified_router(service(), service(), service(), service(), service());
-        for name in ["accounts", "notes", "drive", "journal", "tasks"] {
+        let app = unified_router(
+            service(),
+            service(),
+            service(),
+            service(),
+            service(),
+            Some(service()),
+        );
+        for name in ["accounts", "notes", "drive", "journal", "tasks", "code"] {
             let request = HttpRequest::builder()
                 .uri(format!("/{name}/api/health"))
                 .body(Body::empty())

@@ -5,6 +5,12 @@ pub const DEFAULT_MAX_TURNS: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliArgs {
+    pub daemon: bool,
+    pub runner: bool,
+    pub connect_url: Option<String>,
+    pub runner_token: Option<String>,
+    pub thread_id: Option<String>,
+    pub workspace: Option<String>,
     pub prompt: Option<String>,
     pub json: bool,
     pub provider: Option<String>,
@@ -26,6 +32,12 @@ pub struct CliArgs {
 impl Default for CliArgs {
     fn default() -> Self {
         Self {
+            daemon: false,
+            runner: false,
+            connect_url: None,
+            runner_token: None,
+            thread_id: None,
+            workspace: None,
             prompt: None,
             json: false,
             provider: None,
@@ -54,9 +66,25 @@ impl CliArgs {
     {
         let mut parsed = Self::default();
         let mut iter = args.into_iter().map(Into::into);
+        let mut first = true;
 
         while let Some(arg) = iter.next() {
+            if first && arg == "daemon" {
+                parsed.daemon = true;
+                first = false;
+                continue;
+            }
+            if first && arg == "runner" {
+                parsed.runner = true;
+                first = false;
+                continue;
+            }
+            first = false;
             match arg.as_str() {
+                "--connect" => parsed.connect_url = Some(next_value(&mut iter, "--connect")?),
+                "--token" => parsed.runner_token = Some(next_value(&mut iter, "--token")?),
+                "--thread-id" => parsed.thread_id = Some(next_value(&mut iter, "--thread-id")?),
+                "--workspace" => parsed.workspace = Some(next_value(&mut iter, "--workspace")?),
                 "--prompt" | "-p" => parsed.prompt = Some(next_value(&mut iter, "--prompt")?),
                 "--json" => parsed.json = true,
                 "--provider" => parsed.provider = Some(next_value(&mut iter, "--provider")?),

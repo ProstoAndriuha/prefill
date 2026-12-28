@@ -1,0 +1,486 @@
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::{
+    accounts::{db_error, session_user},
+    util::ApiError,
+    vault::TokenClaims,
+    AppState,
+};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SandboxCreateSpec {
+    pub name: String,
+    pub template: String,
+    pub vcpu: u8,
+    pub memory_mb: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SandboxInfo {
+    pub id: String,
+    pub status: String,
+    pub preview_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ExecOutput {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Vendor-agnostic cloud sandbox boundary so Agent37 can be swapped or paired later.
+pub trait SandboxProvider: Send + Sync {
+    fn create(&self, spec: SandboxCreateSpec) -> BoxFuture<'_, anyhow::Result<SandboxInfo>>;
+    fn start(&self, sandbox_id: &str) -> BoxFuture<'_, anyhow::Result<SandboxInfo>>;
+    fn stop(&self, sandbox_id: &str) -> BoxFuture<'_, anyhow::Result<()>>;
+    fn destroy(&self, sandbox_id: &str) -> BoxFuture<'_, anyhow::Result<()>>;
+    fn exec(
+        &self,
+        sandbox_id: &str,
+        command: &str,
+        env: Vec<(String, String)>,
+    ) -> BoxFuture<'_, anyhow::Result<ExecOutput>>;
+}
+
+/// Agent37 (`api.agent37.com/v1`) implementation of `SandboxProvider`.
+#[derive(Clone)]
+pub struct Agent37Provider {
+    http: reqwest::Client,
+    base_url: String,
+    api_key: String,
+}
+
+impl Agent37Provider {
+    pub fn new(http: reqwest::Client, base_url: String, api_key: String) -> Self {
+        Self {
+            http,
+            base_url: base_url.trim_end_matches('/').to_string(),
+            api_key,
+        }
+    }
+}
+
+impl SandboxProvider for Agent37Provider {
+    fn create(&self, spec: SandboxCreateSpec) -> BoxFuture<'_, anyhow::Result<SandboxInfo>> {
+        let http = self.http.clone();
+        let url = format!("{}/instances", self.base_url);
+        let key = self.api_key.clone();
+        Box::pin(async move {
+            let resp = http
+                .post(&url)
+                .bearer_auth(&key)
+                .json(&json!({
+                    "name": spec.name,
+                    "template": spec.template,
+                    "resources": {
+                        "cpu": spec.vcpu,
+                        "memory": spec.memory_mb,
+                        "disk": 10240,
+                    },
+                }))
+                .send()
+                .await?
+                .error_for_status()?;
+            let val: Value = resp.json().await?;
+            let id = val
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("agent37 response missing instance id"))?
+                .to_string();
+            Ok(SandboxInfo {
+                id,
+                status: val
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("running")
+                    .to_string(),
+                preview_url: val
+                    .get("preview_url")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+            })
+        })
+    }
+
+    fn start(&self, sandbox_id: &str) -> BoxFuture<'_, anyhow::Result<SandboxInfo>> {
+        let http = self.http.clone();
+        let id = sandbox_id.to_string();
+        let url = format!("{}/instances/{id}/start", self.base_url);
+        let key = self.api_key.clone();
+        Box::pin(async move {
+            let resp = http
+                .post(&url)
+                .bearer_auth(&key)
+                .send()
+                .await?
+                .error_for_status()?;
+            let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            Ok(SandboxInfo {
+                id,
+                status: val
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("running")
+                    .to_string(),
+                preview_url: val
+                    .get("preview_url")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+            })
+        })
+    }
+
+    fn stop(&self, sandbox_id: &str) -> BoxFuture<'_, anyhow::Result<()>> {
+        let http = self.http.clone();
+        let url = format!("{}/instances/{sandbox_id}/stop", self.base_url);
+        let key = self.api_key.clone();
+        Box::pin(async move {
+            http.post(&url)
+                .bearer_auth(&key)
+                .send()
+                .await?
+                .error_for_status()?;
+            Ok(())
+        })
+    }
+
+    fn destroy(&self, sandbox_id: &str) -> BoxFuture<'_, anyhow::Result<()>> {
+        let http = self.http.clone();
+        let url = format!("{}/instances/{sandbox_id}", self.base_url);
+        let key = self.api_key.clone();
+        Box::pin(async move {
+            http.delete(&url)
+                .bearer_auth(&key)
+                .send()
+                .await?
+                .error_for_status()?;
+            Ok(())
+        })
+    }
+
+    fn exec(
+        &self,
+        sandbox_id: &str,
+        command: &str,
+        env: Vec<(String, String)>,
+    ) -> BoxFuture<'_, anyhow::Result<ExecOutput>> {
+        let http = self.http.clone();
+        let url = format!("{}/instances/{sandbox_id}/exec", self.base_url);
+        let key = self.api_key.clone();
+        let cmd = command.to_string();
+        Box::pin(async move {
+            let env_map: serde_json::Map<String, Value> = env
+                .into_iter()
+                .map(|(k, v)| (k, Value::String(v)))
+                .collect();
+            let resp = http
+                .post(&url)
+                .bearer_auth(&key)
+                .json(&json!({ "command": cmd, "env": env_map }))
+                .send()
+                .await?
+                .error_for_status()?;
+            let val: Value = resp.json().await?;
+            Ok(ExecOutput {
+                exit_code: val.get("exit_code").and_then(Value::as_i64).unwrap_or(0) as i32,
+                stdout: val
+                    .get("stdout")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                stderr: val
+                    .get("stderr")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            })
+        })
+    }
+}
+
+/// Builds the bootstrap + detached launch command for an Agent37 sandbox:
+/// 1) Auto-installs `ruy` from `public_origin/api/bin/ruy` if missing.
+/// 2) Clones the repo into `/workspace` if `repo_full_name` is set and `/workspace/.git` is absent.
+/// 3) Runs optional `setup_script` and starts `ruy daemon` in the background.
+#[allow(clippy::too_many_arguments)]
+pub fn daemon_launch_command(
+    public_origin: &str,
+    public_ws_url: &str,
+    llm_base_url: &str,
+    thread_id: Uuid,
+    provider: &str,
+    model: &str,
+    reasoning: &str,
+    permission_mode: &str,
+    repo_full_name: Option<&str>,
+    base_branch: &str,
+    branch_name: Option<&str>,
+    setup_script: Option<&str>,
+) -> String {
+    let mut parts = vec![
+        format!(
+            "if ! command -v ruy >/dev/null 2>&1; then curl -fsSL '{public_origin}/api/bin/ruy' -o /usr/local/bin/ruy && chmod +x /usr/local/bin/ruy; fi"
+        ),
+        "mkdir -p /workspace".to_string(),
+    ];
+    if let Some(repo) = repo_full_name.filter(|r| !r.trim().is_empty()) {
+        let target_branch = branch_name.unwrap_or("ruy/work");
+        parts.push(format!(
+            "if [ ! -d /workspace/.git ]; then git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace && cd /workspace && git checkout -B '{target_branch}'; fi"
+        ));
+    }
+    if let Some(script) = setup_script.filter(|s| !s.trim().is_empty()) {
+        parts.push(format!("(cd /workspace && {script})"));
+    }
+    parts.push(format!(
+        "nohup ruy daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace /workspace --provider '{provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{permission_mode}' >/tmp/ruy-daemon.log 2>&1 &"
+    ));
+    parts.join(" && ")
+}
+
+/// Wakes a sleeping Agent37 sandbox and relaunches `ruy daemon` (`POST /code/api/threads/{id}/wake`).
+pub async fn wake_thread(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(thread_id): Path<Uuid>,
+) -> Result<Json<Value>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    let Some(provider) = state.sandbox.clone() else {
+        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "sandbox_unconfigured"));
+    };
+
+    #[derive(sqlx::FromRow)]
+    struct WakeRow {
+        sandbox_id: Option<String>,
+        base_branch: String,
+        branch_name: Option<String>,
+        provider: String,
+        model: String,
+        reasoning_effort: String,
+        permission_mode: String,
+        repo_full_name: Option<String>,
+        setup_script: Option<String>,
+    }
+    let row = sqlx::query_as::<_, WakeRow>(
+        "SELECT t.sandbox_id, t.base_branch, t.branch_name, t.provider, t.model,
+                t.reasoning_effort, t.permission_mode, r.full_name AS repo_full_name,
+                r.setup_script
+         FROM threads t
+         LEFT JOIN repos r ON r.id = t.repo_id
+         WHERE t.id = $1 AND t.user_id = $2",
+    )
+    .bind(thread_id)
+    .bind(user.id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?
+    .ok_or(ApiError::NOT_FOUND)?;
+
+    let (sandbox_id, preview_url) = match row.sandbox_id {
+        Some(existing) => {
+            let info = provider.start(&existing).await.map_err(|e| {
+                tracing::error!(error = %e, sandbox_id = %existing, "agent37 start failed");
+                ApiError(StatusCode::BAD_GATEWAY, "sandbox_start_failed")
+            })?;
+            (existing, info.preview_url)
+        }
+        None => {
+            let info = provider
+                .create(SandboxCreateSpec {
+                    name: format!("prefill-{}", &thread_id.simple().to_string()[..8]),
+                    template: state.default_sandbox_template.clone(),
+                    vcpu: 2,
+                    memory_mb: 4096,
+                })
+                .await
+                .map_err(|e| {
+                    tracing::error!(error = %e, "agent37 create failed");
+                    ApiError(StatusCode::BAD_GATEWAY, "sandbox_create_failed")
+                })?;
+            sqlx::query(
+                "UPDATE threads
+                 SET sandbox_id = $1, sandbox_provider = 'agent37', preview_url = COALESCE($2, preview_url)
+                 WHERE id = $3",
+            )
+            .bind(&info.id)
+            .bind(&info.preview_url)
+            .bind(thread_id)
+            .execute(&state.db)
+            .await
+            .map_err(db_error)?;
+            (info.id, info.preview_url)
+        }
+    };
+    if let Some(ref purl) = preview_url {
+        let _ = sqlx::query("UPDATE threads SET preview_url = $1 WHERE id = $2")
+            .bind(purl)
+            .bind(thread_id)
+            .execute(&state.db)
+            .await;
+    }
+
+    let now = Utc::now().timestamp();
+    let runner_jwt = state.tokens.mint(&TokenClaims {
+        aud: "runner".into(),
+        uid: user.id,
+        tid: thread_id,
+        exp: now + 7200,
+    })?;
+    let llm_jwt = state.tokens.mint(&TokenClaims {
+        aud: "code-llm".into(),
+        uid: user.id,
+        tid: thread_id,
+        exp: now + 900,
+    })?;
+
+    let ws_url = format!(
+        "{}/api/ws/runner",
+        state.public_origin.replace("https://", "wss://").replace("http://", "ws://")
+    );
+    let llm_url = format!("{}/llm/v1", state.public_origin);
+    let cmd = daemon_launch_command(
+        &state.public_origin,
+        &ws_url,
+        &llm_url,
+        thread_id,
+        &row.provider,
+        &row.model,
+        &row.reasoning_effort,
+        &row.permission_mode,
+        row.repo_full_name.as_deref(),
+        &row.base_branch,
+        row.branch_name.as_deref(),
+        row.setup_script.as_deref(),
+    );
+    provider
+        .exec(
+            &sandbox_id,
+            &cmd,
+            vec![
+                ("RUY_RUNNER_TOKEN".into(), runner_jwt),
+                ("OPENAI_API_KEY".into(), llm_jwt.clone()),
+                ("ANTHROPIC_API_KEY".into(), llm_jwt),
+            ],
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, sandbox_id = %sandbox_id, "agent37 exec failed");
+            ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed")
+        })?;
+
+    sqlx::query(
+        "UPDATE threads SET sandbox_state = 'running', last_active_at = now(), updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(thread_id)
+    .execute(&state.db)
+    .await
+    .map_err(db_error)?;
+
+    Ok(Json(json!({ "sandbox_id": sandbox_id, "sandbox_state": "running" })))
+}
+
+/// Spawns the idle auto-sleep reaper that stops inactive Agent37 sandboxes to save compute cost.
+pub fn spawn_idle_reaper(state: AppState, idle_sleep_secs: u64) {
+    let Some(provider): Option<Arc<dyn SandboxProvider>> = state.sandbox.clone() else {
+        return;
+    };
+    prefill_service_config::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            let rows: Vec<(Uuid, Uuid, String)> = match sqlx::query_as(
+                "SELECT id, user_id, sandbox_id FROM threads
+                 WHERE sandbox_state = 'running'
+                   AND agent_state = 'idle'
+                   AND sandbox_id IS NOT NULL
+                   AND last_active_at < now() - make_interval(secs => $1)
+                 LIMIT 25",
+            )
+            .bind(idle_sleep_secs as f64)
+            .fetch_all(&state.db)
+            .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::error!(error = %e, "idle reaper query failed");
+                    continue;
+                }
+            };
+            for (tid, uid, sid) in rows {
+                match provider.stop(&sid).await {
+                    Ok(()) => {
+                        let _ = sqlx::query(
+                            "UPDATE threads
+                             SET sandbox_state = 'sleeping',
+                                 sandbox_active_s = sandbox_active_s + $1,
+                                 updated_at = now()
+                             WHERE id = $2",
+                        )
+                        .bind(idle_sleep_secs as i64)
+                        .bind(tid)
+                        .execute(&state.db)
+                        .await;
+                        // Agent37 2vCPU/4GB ~$0.006/hr -> ~1.7 micros/sec
+                        let cost_micros = ((idle_sleep_secs as i64) * 2).max(1);
+                        let _ = sqlx::query(
+                            "INSERT INTO credit_ledger (user_id, thread_id, entry_type, amount_micros, metadata)
+                             VALUES ($1, $2, 'sandbox_usage', $3, $4)",
+                        )
+                        .bind(uid)
+                        .bind(tid)
+                        .bind(-cost_micros)
+                        .bind(json!({ "sandbox_id": sid, "seconds": idle_sleep_secs }))
+                        .execute(&state.db)
+                        .await;
+                        tracing::info!(thread_id = %tid, sandbox_id = %sid, "auto-slept idle sandbox");
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, sandbox_id = %sid, "failed to stop idle sandbox");
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_daemon_launch_command() {
+        let tid = Uuid::nil();
+        let cmd = daemon_launch_command(
+            "https://prefill.here/code",
+            "wss://prefill.here/code/api/ws/runner",
+            "https://prefill.here/code/llm/v1",
+            tid,
+            "anthropic",
+            "claude-sonnet-4-5",
+            "low",
+            "auto_approve",
+            Some("sahil0x01/prefill"),
+            "main",
+            Some("ruy/demo"),
+            Some("pnpm install"),
+        );
+        assert!(cmd.contains("ruy daemon"));
+        assert!(cmd.contains("/api/bin/ruy"));
+        assert!(cmd.contains("github.com/sahil0x01/prefill.git"));
+        assert!(cmd.contains("pnpm install"));
+    }
+}

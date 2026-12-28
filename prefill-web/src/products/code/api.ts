@@ -1,0 +1,149 @@
+export interface ThreadRow {
+  id: string;
+  repo_id: string | null;
+  title: string;
+  base_branch: string;
+  branch_name: string | null;
+  runner_mode: "agent37" | "local";
+  sandbox_state: string;
+  runner_id: string | null;
+  agent_state: string;
+  provider: string;
+  model: string;
+  reasoning_effort: string;
+  permission_mode: string;
+  pr_url: string | null;
+  pr_number: number | null;
+  total_input_tok: number;
+  total_output_tok: number;
+  total_cache_tok: number;
+  sandbox_active_s: number;
+  last_active_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderRow {
+  id: string;
+  provider: string;
+  label: string;
+  base_url: string | null;
+  default_model: string | null;
+  is_default: boolean;
+}
+
+export interface RunnerRow {
+  id: string;
+  name: string;
+  status: string;
+  os_arch: string | null;
+  ruy_version: string | null;
+  last_seen_at: string | null;
+}
+
+export interface RepoRow {
+  id: string;
+  github_repo_id: number;
+  full_name: string;
+  default_branch: string;
+  private: boolean;
+  setup_script: string | null;
+}
+
+export interface UsageSummary {
+  balance_micros: number;
+  total_input_tok: number;
+  total_output_tok: number;
+  total_cache_tok: number;
+  sandbox_active_s: number;
+}
+
+export interface GitDiffResult {
+  base: string | null;
+  diff: string;
+  files: { status: string; path: string }[];
+}
+
+export interface PortalInfo {
+  port: number;
+  url: string;
+  upstream: string | null;
+}
+
+export interface PortalsResponse {
+  preview_url: string | null;
+  portals: PortalInfo[];
+}
+
+export interface StreamEvent {
+  seq: number;
+  kind: string;
+  payload: Record<string, unknown>;
+}
+
+const API_BASE = "/code/api";
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(body.error || `HTTP ${res.status}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+export const codeApi = {
+  listThreads: () => req<ThreadRow[]>("/threads"),
+  createThread: (body: {
+    title?: string;
+    repo_id?: string | null;
+    base_branch?: string;
+    runner_mode?: "agent37" | "local";
+    provider?: string;
+    model?: string;
+    reasoning_effort?: string;
+  }) => req<ThreadRow>("/threads", { method: "POST", body: JSON.stringify(body) }),
+  deleteThread: (id: string) => req<void>(`/threads/${id}`, { method: "DELETE" }),
+  wakeThread: (id: string) =>
+    req<{ sandbox_id: string; sandbox_state: string }>(`/threads/${id}/wake`, { method: "POST" }),
+  getDiff: (id: string) => req<GitDiffResult>(`/threads/${id}/diff`),
+  getPortals: (id: string) => req<PortalsResponse>(`/threads/${id}/portals`),
+  createPr: (id: string, body: { title: string; body?: string; commit_message?: string }) =>
+    req<{ pr_url: string | null; pr_number?: number | null }>(`/threads/${id}/pr`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listProviders: () => req<ProviderRow[]>("/providers"),
+  upsertProvider: (body: {
+    provider: string;
+    api_key: string;
+    label?: string;
+    default_model?: string;
+    is_default?: boolean;
+  }) => req<ProviderRow>("/providers", { method: "POST", body: JSON.stringify(body) }),
+  deleteProvider: (id: string) => req<void>(`/providers/${id}`, { method: "DELETE" }),
+  listRunners: () => req<RunnerRow[]>("/runners"),
+  createRunner: (name: string) =>
+    req<{ runner: RunnerRow; token: string }>("/runners", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  deleteRunner: (id: string) => req<void>(`/runners/${id}`, { method: "DELETE" }),
+  listRepos: () => req<RepoRow[]>("/repos"),
+  upsertRepo: (body: {
+    github_repo_id: number;
+    full_name: string;
+    default_branch?: string;
+    setup_script?: string;
+  }) => req<RepoRow>("/repos", { method: "POST", body: JSON.stringify(body) }),
+  getUsage: () => req<UsageSummary>("/usage"),
+  threadWsUrl: (id: string, afterSeq = 0) => {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${location.host}${API_BASE}/ws/threads/${id}?after_seq=${afterSeq}`;
+  },
+};

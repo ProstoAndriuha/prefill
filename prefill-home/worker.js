@@ -7,7 +7,7 @@
 // app, including the shared host-only sign-in cookie and same-origin service workers.
 
 const APPS = [
-  ...["drive","docs","sheets", "books"].map(id=>({prefix:"/"+id,origin:"https://notes.prefill.here"})),
+  ...["drive","docs","sheets", "books", "code"].map(id=>({prefix:"/"+id,origin:"https://notes.prefill.here"})),
   { prefix: "/notes", origin: "https://notes.prefill.here" },
   { prefix: "/journal", origin: "https://journal.prefill.here" },
   { prefix: "/tasks", origin: "https://tasks.prefill.here" },

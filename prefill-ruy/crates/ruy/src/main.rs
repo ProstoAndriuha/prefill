@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod cli;
+mod cloud;
 mod config;
 mod config_store;
 mod engine;
@@ -46,6 +47,14 @@ fn run() -> Result<ExitCode, RuyError> {
     if args.help {
         println!("{}", CliArgs::usage());
         return Ok(ExitCode::SUCCESS);
+    }
+
+    if args.daemon {
+        return Ok(ExitCode::from(cloud::run_daemon(&args)?));
+    }
+
+    if args.runner {
+        return Ok(ExitCode::from(cloud::run_runner(&args)?));
     }
 
     let piped = read_piped_stdin();

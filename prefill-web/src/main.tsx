@@ -15,6 +15,7 @@ const products = {
     reportRenderError(error);
     return { default: TasksLoadFailure };
   })),
+  code: lazy(() => import("./products/code")),
 };
 
 const product = productFromPath(location.pathname);
@@ -28,6 +29,7 @@ const reporters = {
   sheets: () => import("../../prefill-notes/apps/notes-web/src/report"),
   journal: () => import("../../prefill-journal/apps/journal-web/src/report"),
   tasks: () => import("../../prefill-tasks/apps/tasks-web/src/report"),
+  code: () => import("../../prefill-notes/apps/notes-web/src/report"),
 };
 function reportRenderError(error: unknown) {
   console.error(error);
