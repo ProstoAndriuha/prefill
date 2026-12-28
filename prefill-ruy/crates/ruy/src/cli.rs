@@ -68,14 +68,11 @@ impl CliArgs {
                 }
                 "--max-turns" => {
                     let raw = next_value(&mut iter, "--max-turns")?;
-                    let turns = raw.parse::<usize>().map_err(|_| {
-                        RuyError::InvalidArg(format!("invalid --max-turns '{raw}'"))
+                    let turns = raw.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
+                        RuyError::InvalidArg(format!(
+                            "invalid --max-turns value '{raw}': expected a positive whole number (for example, --max-turns 5)"
+                        ))
                     })?;
-                    if turns == 0 {
-                        return Err(RuyError::InvalidArg(
-                            "--max-turns must be greater than 0".to_string(),
-                        ));
-                    }
                     parsed.max_turns = turns;
                 }
                 "--session" => parsed.session = Some(next_value(&mut iter, "--session")?),
@@ -172,10 +169,30 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_flag_missing_value_and_zero_turns() {
+    fn rejects_unknown_flag_missing_value_and_invalid_max_turns() {
         assert!(CliArgs::parse_from(["--nope"]).is_err());
         assert!(CliArgs::parse_from(["--prompt"]).is_err());
-        assert!(CliArgs::parse_from(["--max-turns", "0"]).is_err());
-        assert!(CliArgs::parse_from(["--max-turns", "abc"]).is_err());
+
+        let missing = CliArgs::parse_from(["--max-turns"]).unwrap_err().to_string();
+        assert!(missing.contains("missing value for --max-turns"), "{missing}");
+
+        for bad in ["0", "-1", "1.5", "abc"] {
+            let err = CliArgs::parse_from(["--max-turns", bad])
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("--max-turns"), "missing flag name for {bad}: {err}");
+            assert!(err.contains(bad), "missing rejected value for {bad}: {err}");
+            assert!(
+                err.contains("positive whole number"),
+                "missing constraint explanation for {bad}: {err}"
+            );
+            assert!(err.contains("--max-turns 5"), "missing example for {bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn accepts_minimum_valid_max_turns() {
+        let args = CliArgs::parse_from(["--max-turns", "1"]).unwrap();
+        assert_eq!(args.max_turns, 1);
     }
 }
