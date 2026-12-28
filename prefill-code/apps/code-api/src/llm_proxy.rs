@@ -87,6 +87,14 @@ async fn proxy_request(
         }
     } else {
         req = req.bearer_auth(&upstream.api_key);
+        if upstream.provider == "opencode-go"
+            || upstream.provider == "opencode"
+            || upstream.base_url.contains("opencode.ai")
+        {
+            req = req
+                .header("x-opencode-session", format!("ses_{}", claims.tid.simple()))
+                .header("x-opencode-request", uuid::Uuid::new_v4().to_string());
+        }
     }
 
     let resp = req.send().await.map_err(|e| {

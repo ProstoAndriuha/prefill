@@ -301,7 +301,7 @@ pub fn daemon_launch_command(
         "openai"
     };
     parts.push(format!(
-        "nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{cli_provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{cli_mode}' >/tmp/ruy-daemon.log 2>&1 &"
+        "(pkill -f 'ruy daemon' >/dev/null 2>&1 || true) && nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{cli_provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{cli_mode}' >/tmp/ruy-daemon.log 2>&1 &"
     ));
     parts.join(" && ")
 }
