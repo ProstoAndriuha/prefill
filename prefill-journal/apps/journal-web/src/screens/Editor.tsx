@@ -10,7 +10,7 @@ import type { AddProblem } from "../journal/store";
 import { clock, dayToDate, localDay, pageDate, pageDays, PEN_LABEL, promptFor } from "../journal/look";
 import type { Journals } from "../journal/store";
 import { MAX_PRINTS, MOODS, PENS, type CustomMood, type Entry, type Page, type Pen, type Stroke } from "../journal/types";
-import { IconBtn } from "../ui";
+import { IconBtn, Logo } from "../ui";
 
 import { DoodleLayer, type DrawTool } from "./Doodle";
 import { PrintLayer } from "./Prints";
@@ -276,7 +276,9 @@ export function Editor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <div className="journal-mobile-header"><AppMenuButton /><Logo /></div>
       <header className="journal-nav flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-hair pr-2 pl-2 md:flex-nowrap md:pl-3">
+        <span className="journal-desktop-menu"><AppMenuButton /></span>
         <span className="contents md:hidden">
           <IconBtn icon="chevron-left" label="Back to the list" onClick={onBack} />
         </span>
@@ -297,7 +299,7 @@ export function Editor({
             className="flex h-full shrink-0 items-center font-medium hover:underline"
             aria-label="Go to date"
           >
-            {right ? shortDay(right) : "Date"} ▾
+            {right ? shortDay(right) : "Date"} <span className="dropdown-indicator" aria-hidden>▾</span>
           </button>
         </p>
         <IconBtn icon="chevron-left" label="Previous page" disabled={index <= 0} onClick={() => go(index - 1)} />
@@ -333,7 +335,6 @@ export function Editor({
             void add(files);
           }}
         />
-        <AppMenuButton />
       </header>
 
       {canWrite && (

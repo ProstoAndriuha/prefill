@@ -153,7 +153,7 @@ export function Sidebar({
 
   return (
     <aside className="flex min-h-0 flex-1 flex-col bg-side">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-hair pr-2 pl-4">
+      <div className="journal-sidebar-header flex shrink-0 items-center justify-between gap-2 border-b border-hair pr-2 pl-4">
         <span className="flex min-w-0 items-center gap-2">
           <AppMenuButton />
           <Logo />

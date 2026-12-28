@@ -21,6 +21,7 @@ mod accounts;
 mod github;
 mod hub;
 mod llm_proxy;
+mod model_catalog;
 mod portals;
 mod providers;
 mod runners;
@@ -99,12 +100,14 @@ async fn health(State(state): State<AppState>) -> StatusCode {
 fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/catalog/models", get(model_catalog::models))
         .route("/api/threads", get(threads::list).post(threads::create))
         .route(
             "/api/threads/{id}",
             get(threads::one).delete(threads::delete),
         )
         .route("/api/threads/{id}/diff", get(hub::thread_diff))
+        .route("/api/threads/{id}/ready", get(hub::thread_ready))
         .route("/api/threads/{id}/portals", get(portals::list_portals))
         .route("/api/threads/{id}/wake", post(sandbox::wake_thread))
         .route("/api/threads/{id}/pr", post(github::create_pr))
@@ -203,7 +206,7 @@ pub async fn prepare(
         .var("AGENT37_DEFAULT_TEMPLATE")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "agent37-ubuntu".into());
+        .unwrap_or_else(|| "agent37-base".into());
     let sandbox: Option<Arc<dyn sandbox::SandboxProvider>> = config
         .var("AGENT37_API_KEY")
         .ok()

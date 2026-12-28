@@ -1,3 +1,5 @@
+@import "./workspace-polish.css";
+
 /* ── Persistent app rail (icon sidebar on the far left) ─────────────── */
 :root { --app-rail-w: 56px; }
 @media (max-width: 640px) { :root { --app-rail-w: 48px; } }
@@ -114,7 +116,7 @@ aside.app-rail .app-rail-item:hover::after, aside.app-rail .app-rail-item:focus-
 nav[aria-label="Settings"] button[aria-current="true"] {
   border-radius: 8px;
   background-color: color-mix(in srgb, var(--color-ink) 11%, var(--color-side));
-  box-shadow: inset 3px 0 0 var(--color-ink);
+  box-shadow: none;
   color: var(--color-ink);
   font-weight: 600;
 }

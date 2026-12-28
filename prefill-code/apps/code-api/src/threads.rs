@@ -43,6 +43,8 @@ pub struct ThreadRow {
 pub struct ListQuery {
     pub repo_id: Option<Uuid>,
     pub limit: Option<i64>,
+    pub before: Option<DateTime<Utc>>,
+    pub before_id: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,6 +60,18 @@ pub struct CreateThreadBody {
     pub permission_mode: Option<String>,
 }
 
+fn valid_model_id(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 200
+        && model.bytes().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'/' | b':' | b'@' | b'+')
+        })
+}
+
+fn valid_reasoning_effort(effort: &str) -> bool {
+    matches!(effort, "off" | "low" | "medium" | "high" | "xhigh" | "max")
+}
+
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -65,6 +79,9 @@ pub async fn list(
 ) -> Result<Json<Vec<ThreadRow>>, ApiError> {
     let user = session_user(&state, &headers).await?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    if q.before.is_some() != q.before_id.is_some() {
+        return Err(ApiError::BAD_REQUEST);
+    }
     let rows = sqlx::query_as::<_, ThreadRow>(
         "SELECT id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state,
                 runner_id, agent_state, provider, model, reasoning_effort, permission_mode,
@@ -72,12 +89,15 @@ pub async fn list(
                 sandbox_active_s, last_active_at, created_at, updated_at
          FROM threads
          WHERE user_id = $1 AND ($2::uuid IS NULL OR repo_id = $2)
-         ORDER BY updated_at DESC
+           AND ($4::timestamptz IS NULL OR (updated_at, id) < ($4, $5::uuid))
+         ORDER BY updated_at DESC, id DESC
          LIMIT $3",
     )
     .bind(user.id)
     .bind(q.repo_id)
     .bind(limit)
+    .bind(q.before)
+    .bind(q.before_id)
     .fetch_all(&state.db)
     .await
     .map_err(db_error)?;
@@ -104,7 +124,18 @@ pub async fn create(
     let provider = body.provider.as_deref().unwrap_or("anthropic");
     let model = body.model.as_deref().unwrap_or("claude-sonnet-4-5");
     let reasoning_effort = body.reasoning_effort.as_deref().unwrap_or("low");
-    let permission_mode = body.permission_mode.as_deref().unwrap_or("auto_approve");
+    if !valid_model_id(model) || !valid_reasoning_effort(reasoning_effort) {
+        return Err(ApiError::BAD_REQUEST);
+    }
+    if matches!(reasoning_effort, "xhigh" | "max") {
+        // Local runners may use older Ruy binaries and bypass the Code proxy.
+        if runner_mode != "agent37"
+            || !crate::model_catalog::supports_effort(provider, model, reasoning_effort).await?
+        {
+            return Err(ApiError::BAD_REQUEST);
+        }
+    }
+    let permission_mode = body.permission_mode.as_deref().unwrap_or("auto");
     let id = Uuid::new_v4();
     let short_id = &id.simple().to_string()[..8];
     let branch_name = format!("ruy/{short_id}");
@@ -137,6 +168,32 @@ pub async fn create(
     .await
     .map_err(db_error)?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_model_ids() {
+        for model in ["gpt-5", "anthropic/claude-sonnet-4.5", "openrouter/model:free", "@cf/meta/model"] {
+            assert!(valid_model_id(model), "{model}");
+        }
+        for model in ["", " ", "gpt-5'; echo unsafe", "model\nother", "$(whoami)"] {
+            assert!(!valid_model_id(model), "{model}");
+        }
+        assert!(!valid_model_id(&"a".repeat(201)));
+    }
+
+    #[test]
+    fn validates_reasoning_effort() {
+        for effort in ["off", "low", "medium", "high", "xhigh", "max"] {
+            assert!(valid_reasoning_effort(effort));
+        }
+        for effort in ["", "extreme", "low'; echo unsafe"] {
+            assert!(!valid_reasoning_effort(effort));
+        }
+    }
 }
 
 pub async fn one(

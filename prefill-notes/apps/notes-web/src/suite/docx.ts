@@ -18,6 +18,11 @@ function textRuns(text: string, marks: Mark[] = []): { xml: string; link?: strin
   if (marks.some((m) => m.type === "underline")) props.push('<w:u w:val="single"/>');
   if (marks.some((m) => m.type === "strike")) props.push("<w:strike/>");
   if (marks.some((m) => m.type === "code")) props.push('<w:rStyle w:val="Code"/>');
+  const format = marks.find((m) => m.type === "docTextFormat")?.attrs;
+  if (typeof format?.fontFamily === "string") props.push(`<w:rFonts w:ascii="${attr(format.fontFamily)}" w:hAnsi="${attr(format.fontFamily)}"/>`);
+  if (typeof format?.color === "string" && /^#[0-9a-f]{6}$/i.test(format.color)) props.push(`<w:color w:val="${format.color.slice(1)}"/>`);
+  const size = typeof format?.fontSize === "string" ? /^(\d{1,2})pt$/.exec(format.fontSize) : null;
+  if (size) props.push(`<w:sz w:val="${Number(size[1]) * 2}"/>`);
   const rPr = props.length ? `<w:rPr>${props.join("")}</w:rPr>` : "";
   const body = text
     .split("\n")

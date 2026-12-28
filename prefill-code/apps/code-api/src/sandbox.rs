@@ -53,6 +53,11 @@ pub trait SandboxProvider: Send + Sync {
         command: &str,
         env: Vec<(String, String)>,
     ) -> BoxFuture<'_, anyhow::Result<ExecOutput>>;
+    fn signed_url(
+        &self,
+        sandbox_id: &str,
+        port: u16,
+    ) -> BoxFuture<'_, anyhow::Result<Option<String>>>;
 }
 
 /// Agent37 (`api.agent37.com/v1`) implementation of `SandboxProvider`.
@@ -79,22 +84,28 @@ impl SandboxProvider for Agent37Provider {
         let url = format!("{}/instances", self.base_url);
         let key = self.api_key.clone();
         Box::pin(async move {
+            let memory_gb = (spec.memory_mb / 1024).max(1);
             let resp = http
                 .post(&url)
                 .bearer_auth(&key)
                 .json(&json!({
-                    "name": spec.name,
                     "template": spec.template,
                     "resources": {
                         "cpu": spec.vcpu,
-                        "memory": spec.memory_mb,
-                        "disk": 10240,
+                        "memory": memory_gb,
+                        "disk": 10,
                     },
+                    "auto_sleep": true,
+                    "idle_timeout_seconds": 300,
                 }))
                 .send()
-                .await?
-                .error_for_status()?;
-            let val: Value = resp.json().await?;
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("agent37 create HTTP {status}: {text}");
+            }
+            let val: Value = serde_json::from_str(&text)?;
             let id = val
                 .get("id")
                 .and_then(Value::as_str)
@@ -108,7 +119,8 @@ impl SandboxProvider for Agent37Provider {
                     .unwrap_or("running")
                     .to_string(),
                 preview_url: val
-                    .get("preview_url")
+                    .get("url")
+                    .or_else(|| val.get("preview_url"))
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             })
@@ -178,22 +190,31 @@ impl SandboxProvider for Agent37Provider {
         env: Vec<(String, String)>,
     ) -> BoxFuture<'_, anyhow::Result<ExecOutput>> {
         let http = self.http.clone();
-        let url = format!("{}/instances/{sandbox_id}/exec", self.base_url);
+        let url = format!("https://sandbox.agent37.app/v1/instances/{sandbox_id}/exec");
         let key = self.api_key.clone();
-        let cmd = command.to_string();
-        Box::pin(async move {
-            let env_map: serde_json::Map<String, Value> = env
+        let full_cmd = if env.is_empty() {
+            command.to_string()
+        } else {
+            let exports = env
                 .into_iter()
-                .map(|(k, v)| (k, Value::String(v)))
-                .collect();
+                .map(|(k, v)| format!("export {k}='{}'", v.replace('\'', "'\\''")))
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!("{exports}; {command}")
+        };
+        Box::pin(async move {
             let resp = http
                 .post(&url)
-                .bearer_auth(&key)
-                .json(&json!({ "command": cmd, "env": env_map }))
+                .header("X-Agent37-Key", &key)
+                .json(&json!({ "command": full_cmd }))
                 .send()
-                .await?
-                .error_for_status()?;
-            let val: Value = resp.json().await?;
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("agent37 exec HTTP {status}: {text}");
+            }
+            let val: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
             Ok(ExecOutput {
                 exit_code: val.get("exit_code").and_then(Value::as_i64).unwrap_or(0) as i32,
                 stdout: val
@@ -209,6 +230,33 @@ impl SandboxProvider for Agent37Provider {
             })
         })
     }
+
+    fn signed_url(
+        &self,
+        sandbox_id: &str,
+        port: u16,
+    ) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
+        let http = self.http.clone();
+        let url = format!("{}/instances/{sandbox_id}/signed-url", self.base_url);
+        let key = self.api_key.clone();
+        Box::pin(async move {
+            let resp = http
+                .post(&url)
+                .bearer_auth(&key)
+                .json(&json!({ "port": port, "ttl_seconds": 300 }))
+                .send()
+                .await?;
+            if !resp.status().is_success() {
+                return Ok(None);
+            }
+            let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            Ok(val.get("url").and_then(Value::as_str).map(ToOwned::to_owned))
+        })
+    }
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// Builds the bootstrap + detached launch command for an Agent37 sandbox:
@@ -232,21 +280,36 @@ pub fn daemon_launch_command(
 ) -> String {
     let mut parts = vec![
         format!(
-            "if ! command -v ruy >/dev/null 2>&1; then curl -fsSL '{public_origin}/api/bin/ruy' -o /usr/local/bin/ruy && chmod +x /usr/local/bin/ruy; fi"
+            "mkdir -p \"$HOME/.local/bin\" \"$HOME/workspace\" && if [ ! -x \"$HOME/.local/bin/ruy\" ]; then curl -fsSL '{public_origin}/api/bin/ruy' -o \"$HOME/.local/bin/ruy\" && chmod +x \"$HOME/.local/bin/ruy\"; fi"
         ),
-        "mkdir -p /workspace".to_string(),
     ];
     if let Some(repo) = repo_full_name.filter(|r| !r.trim().is_empty()) {
         let target_branch = branch_name.unwrap_or("ruy/work");
         parts.push(format!(
-            "if [ ! -d /workspace/.git ]; then if [ -n \"$GIT_CLONE_AUTH\" ]; then git -c \"http.extraheader=AUTHORIZATION: basic $GIT_CLONE_AUTH\" clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace; else git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace; fi && cd /workspace && git checkout -B '{target_branch}'; fi"
+            "if [ ! -d \"$HOME/workspace/.git\" ]; then if [ -n \"$GIT_CLONE_AUTH\" ]; then git -c \"http.extraheader=AUTHORIZATION: basic $GIT_CLONE_AUTH\" clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; else git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; fi && cd \"$HOME/workspace\" && git checkout -B '{target_branch}'; fi"
         ));
     }
     if let Some(script) = setup_script.filter(|s| !s.trim().is_empty()) {
-        parts.push(format!("(cd /workspace && {script})"));
+        parts.push(format!("(cd \"$HOME/workspace\" && {script})"));
     }
+    let cli_mode = match permission_mode {
+        "auto_approve" | "auto" => "auto",
+        "auto_edit" | "build" => "build",
+        "interactive" | "ask" => "ask",
+        "plan" => "plan",
+        _ => "auto",
+    };
+    let cli_provider = if provider == "anthropic" {
+        "anthropic"
+    } else {
+        "openai"
+    };
     parts.push(format!(
-        "nohup ruy daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace /workspace --provider '{provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{permission_mode}' >/tmp/ruy-daemon.log 2>&1 &"
+        "(pkill -f '[r]uy daemon' >/dev/null 2>&1 || true) && nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{cli_provider}' --model {quoted_model} --base-url '{llm_base_url}' --reasoning {quoted_reasoning} --mode '{cli_mode}' >/tmp/ruy-daemon.log 2>&1 &",
+        quoted_model = shell_quote(model),
+        // Older Ruy binaries accept only off/low/medium/high. Advanced effort
+        // is applied by the Code proxy using the persisted thread selection.
+        quoted_reasoning = shell_quote(if matches!(reasoning, "xhigh" | "max") { "off" } else { reasoning }),
     ));
     parts.join(" && ")
 }
@@ -378,13 +441,23 @@ pub async fn wake_thread(
         let basic = STANDARD.encode(format!("x-access-token:{gh_tok}"));
         exec_env.push(("GIT_CLONE_AUTH".into(), basic));
     }
-    provider
+    let exec_out = provider
         .exec(&sandbox_id, &cmd, exec_env)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, sandbox_id = %sandbox_id, "agent37 exec failed");
             ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed")
         })?;
+    if exec_out.exit_code != 0 {
+        tracing::error!(
+            sandbox_id = %sandbox_id,
+            exit_code = exec_out.exit_code,
+            stdout = %exec_out.stdout,
+            stderr = %exec_out.stderr,
+            "sandbox bootstrap exited non-zero"
+        );
+        return Err(ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed"));
+    }
 
     sqlx::query(
         "UPDATE threads SET sandbox_state = 'running', last_active_at = now(), updated_at = now()
@@ -467,6 +540,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quotes_model_and_reasoning_as_single_shell_arguments() {
+        let cmd = daemon_launch_command(
+            "https://example.test/code", "wss://example.test", "https://example.test/llm",
+            Uuid::nil(), "openai", "model'; echo unsafe", "low'bad", "auto",
+            None, "main", None, None,
+        );
+        assert!(cmd.contains("--model 'model'\\''; echo unsafe'"));
+        assert!(cmd.contains("--reasoning 'low'\\''bad'"));
+    }
+
+    #[test]
+    fn advanced_efforts_use_compatible_runner_argument() {
+        for effort in ["xhigh", "max"] {
+            let cmd = daemon_launch_command(
+                "https://example.test/code", "wss://example.test", "https://example.test/llm",
+                Uuid::nil(), "opencode-go", "deepseek-v4.1-flash", effort, "auto",
+                None, "main", None, None,
+            );
+            assert!(cmd.contains("--reasoning 'off'"));
+            assert!(!cmd.contains(&format!("--reasoning '{effort}'")));
+        }
+    }
+
+    #[test]
     fn builds_daemon_launch_command() {
         let tid = Uuid::nil();
         let cmd = daemon_launch_command(
@@ -483,7 +580,7 @@ mod tests {
             Some("ruy/demo"),
             Some("pnpm install"),
         );
-        assert!(cmd.contains("ruy daemon"));
+        assert!(cmd.contains("/ruy\" daemon"));
         assert!(cmd.contains("/api/bin/ruy"));
         assert!(cmd.contains("github.com/sahil0x01/prefill.git"));
         assert!(cmd.contains("pnpm install"));

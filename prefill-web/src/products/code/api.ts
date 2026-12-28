@@ -98,7 +98,14 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const codeApi = {
-  listThreads: () => req<ThreadRow[]>("/threads"),
+  listThreads: (before?: { updated_at: string; id: string }) => {
+    const query = new URLSearchParams({ limit: "200" });
+    if (before) {
+      query.set("before", before.updated_at);
+      query.set("before_id", before.id);
+    }
+    return req<ThreadRow[]>(`/threads?${query}`);
+  },
   createThread: (body: {
     title?: string;
     repo_id?: string | null;
@@ -111,6 +118,7 @@ export const codeApi = {
   deleteThread: (id: string) => req<void>(`/threads/${id}`, { method: "DELETE" }),
   wakeThread: (id: string) =>
     req<{ sandbox_id: string; sandbox_state: string }>(`/threads/${id}/wake`, { method: "POST" }),
+  threadReady: (id: string) => req<{ ready: boolean }>(`/threads/${id}/ready`),
   getDiff: (id: string) => req<GitDiffResult>(`/threads/${id}/diff`),
   getPortals: (id: string) => req<PortalsResponse>(`/threads/${id}/portals`),
   createPr: (id: string, body: { title: string; body?: string; commit_message?: string }) =>
@@ -140,6 +148,7 @@ export const codeApi = {
     github_repo_id: number;
     full_name: string;
     default_branch?: string;
+    private?: boolean;
     setup_script?: string;
   }) => req<RepoRow>("/repos", { method: "POST", body: JSON.stringify(body) }),
   getUsage: () => req<UsageSummary>("/usage"),

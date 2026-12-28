@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type Editor, type JSONContent, type NodeViewProps, type Range, type ReactNodeViewProps } from "@tiptap/react";
-import { Extension, getTextBetween, getTextSerializersFromSchema, Node } from "@tiptap/core";
+import { Extension, getTextBetween, getTextSerializersFromSchema, Mark, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown, MarkdownManager } from "@tiptap/markdown";
 import { TableKit } from "@tiptap/extension-table";
@@ -23,6 +23,7 @@ import { CodeBlockCopy } from "./code-block-copy";
 import { AttachmentErrorNotice, useAttachmentImage, useSheetPreview } from "./bits";
 import { Modal } from "./Modal";
 import { EditorGlyph } from "./EditorGlyph";
+import { documentAccept, validateWorkspaceFile } from "./import-formats";
 
 type AttachmentRender = (id: string, opts: { editable: boolean; selected: boolean; deleteNode: () => void }) => ReactNode;
 const AttachmentContext = createContext<AttachmentRender | null>(null);
@@ -456,9 +457,37 @@ function docSlash(sheets: () => { id: string; name: string }[]) {
   });
 }
 
+// Formatting is stored in the document JSON so it survives reloads and sync.
+const DocTextFormat = Mark.create({
+  name: "docTextFormat",
+  addAttributes() {
+    return Object.fromEntries(["fontFamily", "fontSize", "color"].map((key) => [key, {
+      default: null,
+      parseHTML: (el: HTMLElement) => el.style[key as "fontFamily" | "fontSize" | "color"] || null,
+      renderHTML: (attrs: Record<string, string | null>) => attrs[key] ? { style: `${key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}:${attrs[key]}` } : {},
+    }]));
+  },
+  parseHTML() { return [{ tag: "span[data-doc-format]" }]; },
+  renderHTML({ HTMLAttributes }) { return ["span", { ...HTMLAttributes, "data-doc-format": "" }, 0]; },
+});
+const DocAlignment = Extension.create({
+  name: "docAlignment",
+  addGlobalAttributes() {
+    return [{ types: ["paragraph", "heading"], attributes: {
+      textAlign: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.style.textAlign || null,
+        renderHTML: (attrs: { textAlign?: string }) => attrs.textAlign ? { style: `text-align:${attrs.textAlign}` } : {},
+      },
+    } }];
+  },
+});
+
 function makeExtensions(sheets: () => { id: string; name: string }[]) {
   return [
     StarterKit.configure({ link: { openOnClick: false } }),
+    DocTextFormat,
+    DocAlignment,
     CodeBlockCopy,
     TableKit,
     Markdown,
@@ -683,6 +712,9 @@ export function Docs({
   const outlineTouched = useRef(false);
   const [link, setLink] = useState<string | null>(null);
   const linkSelection = useRef<{ from: number; to: number } | null>(null);
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState("");
+  const [importNotice, setImportNotice] = useState("");
   const [, refresh] = useState(0);
   const [menu, setMenu] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
@@ -780,6 +812,25 @@ export function Docs({
     return () => removeEventListener("keydown", onKey);
   }, [focus, link, menu]);
 
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const shortcuts = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
+      if (e.key.toLowerCase() === "f" || e.key.toLowerCase() === "h") {
+        e.preventDefault(); e.stopPropagation();
+        setPanel(false); setLink(null); setMenu(null); setFinding(true);
+      } else if (e.key.toLowerCase() === "k") {
+        e.preventDefault(); e.stopPropagation();
+        linkSelection.current = { from: editor.state.selection.from, to: editor.state.selection.to };
+        setFinding(false); setMenu(null);
+        setLink(editor.getAttributes("link").href ?? "https://");
+      }
+    };
+    dom.addEventListener("keydown", shortcuts, true);
+    return () => dom.removeEventListener("keydown", shortcuts, true);
+  }, [editor]);
+
   // Focus writing hides the site header until you leave it.
   useEffect(() => {
     document.body.classList.toggle("doc-focus", focus);
@@ -841,6 +892,13 @@ export function Docs({
     if (n.type.name === "heading") headings.push({ text: n.textContent, pos, level: n.attrs.level });
   });
   const chain = () => editor.chain().focus();
+  const textFormat = editor.getAttributes("docTextFormat") as Record<string, string | null>;
+  const setTextFormat = (key: string, value: string) => {
+    chain().setMark("docTextFormat", { ...textFormat, [key]: value || null }).run();
+  };
+  const align = (value: string) => {
+    chain().updateAttributes("paragraph", { textAlign: value }).updateAttributes("heading", { textAlign: value }).run();
+  };
   const styleName = active.h1 ? "Heading 1" : active.h2 ? "Heading 2" : active.h3 ? "Heading 3" : active.bullets ? "Bulleted list" : active.numbered ? "Numbered list" : active.quote ? "Quote" : "Paragraph";
   const docStyle = data.docStyle ?? "minimal";
   const goal = data.goal && data.goal > 0 ? data.goal : 0;
@@ -973,6 +1031,10 @@ export function Docs({
   );
   const exportMenu = (
     <div className="doc-menu" role="menu" aria-label="File">
+      <button type="button" role="menuitem" onClick={() => { setMenu(null); importInput.current?.click(); }}>
+        Insert document or text…
+      </button>
+      <div className="doc-menu-sep" />
       <div className="doc-menu-label">Download</div>
       <button type="button" role="menuitem" onClick={() => { setMenu(null); void downloadWord(data.name, editor.getJSON(), { items }); }}>
         Word document (.docx)
@@ -1012,8 +1074,48 @@ export function Docs({
       <button type="button" role="menuitem" onClick={() => (setFocus(true), setMenu(null))}>Focus writing</button>
     </div>
   );
+  const fontControls = (
+    <>
+      <select aria-label="Font family" value={textFormat.fontFamily ?? ""} onChange={(e) => setTextFormat("fontFamily", e.target.value)}>
+        <option value="">Default font</option>
+        <option value="Arial">Arial</option>
+        <option value="Georgia">Georgia</option>
+        <option value="Times New Roman">Times New Roman</option>
+        <option value="Courier New">Courier New</option>
+      </select>
+      <select aria-label="Font size" value={textFormat.fontSize ?? ""} onChange={(e) => setTextFormat("fontSize", e.target.value)}>
+        <option value="">Size</option>
+        {[8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48].map((n) => <option key={n} value={n + "pt"}>{n}</option>)}
+      </select>
+      <select aria-label="Text color" value={textFormat.color ?? ""} onChange={(e) => setTextFormat("color", e.target.value)}>
+        <option value="">Text color</option>
+        {[["#202124", "Black"], ["#c5221f", "Red"], ["#b06000", "Orange"], ["#137333", "Green"], ["#0b57d0", "Blue"], ["#7627bb", "Purple"]].map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+      </select>
+    </>
+  );
+  const alignmentControls = (
+    <span className="doc-quick" role="group" aria-label="Paragraph alignment">
+      {(["left", "center", "right"] as const).map((value) => (
+        <button key={value} type="button" title={"Align " + value} aria-label={"Align " + value}
+          aria-pressed={editor.getAttributes(active.h1 || active.h2 || active.h3 ? "heading" : "paragraph").textAlign === value}
+          onClick={() => align(value)}>
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+            <path d={value === "left" ? "M3 5h14M3 9h9M3 13h14M3 17h9" : value === "center" ? "M3 5h14M6 9h8M3 13h14M6 17h8" : "M3 5h14M8 9h9M3 13h14M8 17h9"} />
+          </svg>
+        </button>
+      ))}
+    </span>
+  );
   const formatPanel = (
     <div className="doc-panel" role="group" aria-label="Formatting panel">
+      <div className="doc-panel-row">
+        <span className="doc-panel-label">Font</span>
+        {fontControls}
+      </div>
+      <div className="doc-panel-row">
+        <span className="doc-panel-label">Align</span>
+        {alignmentControls}
+      </div>
       <div className="doc-panel-row">
         <span className="doc-panel-label">Style</span>
         {(
@@ -1059,6 +1161,30 @@ export function Docs({
   return (
     <AttachmentContext.Provider value={renderAttachment}>
       <ItemsContext.Provider value={items}>
+        <input ref={importInput} type="file" accept={documentAccept} hidden onChange={async (e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = "";
+          if (!file) return;
+          try {
+            validateWorkspaceFile(file, "docs");
+            setImportNotice("");
+            if (/\.(md|markdown)$/i.test(file.name)) {
+              const content = await file.text();
+              if (!editor.isDestroyed) chain().insertContent(content, { contentType: "markdown" }).run();
+            } else {
+              const { importDocument } = await import("./document-import");
+              const warnings: string[] = [];
+              const content = await importDocument(file, (message) => warnings.push(message));
+              if (!editor.isDestroyed) chain().insertContent(content.content ?? []).run();
+              setImportNotice(warnings.join(" "));
+            }
+            setImportError("");
+          } catch (error) {
+            setImportError(error instanceof Error ? error.message : "Could not insert this file.");
+          }
+        }} />
+        {importError && <div role="alert" className="editor-error">{importError} <button onClick={() => setImportError("")}>Dismiss</button></div>}
+        {importNotice && <div role="status" className="editor-error">{importNotice} <button onClick={() => setImportNotice("")}>Dismiss</button></div>}
         {!focus && !phone && (
           <div className="editor-menubar doc-menubar" role="group" aria-label="Document menus">
             <div className="doc-menu-wrap">
@@ -1093,7 +1219,7 @@ export function Docs({
           </div>
         )}
         {!focus && !phone && (
-          <div className="tools doc-tools" role="toolbar" aria-label="Document tools" onMouseDown={(e) => e.preventDefault()}>
+          <div className="tools doc-tools" role="toolbar" aria-label="Document tools" onMouseDown={(e) => { if (!(e.target as Element).closest("select")) e.preventDefault(); }}>
             <Tool icon="sidebar" label="Outline" active={outline} onClick={() => ((outlineTouched.current = true), toggleOutline(!outline))} />
             <span className="doc-sep" />
             <Tool icon="undo" label="Undo" disabled={!canUndo} onClick={() => chain().undo().run()} />
@@ -1105,11 +1231,16 @@ export function Docs({
               </button>
               {menu === "style" && styleMenu}
             </div>
+            <span className="doc-sep" />
+            {fontControls}
+            <span className="doc-sep" />
             <span className="doc-quick" role="group" aria-label="Quick formatting">
               <Tool icon="bold" label="Bold" active={active.bold} onClick={() => chain().toggleBold().run()} />
               <Tool icon="italic" label="Italic" active={active.italic} onClick={() => chain().toggleItalic().run()} />
               <Tool icon="underline" label="Underline" active={active.underline} onClick={() => chain().toggleUnderline().run()} />
             </span>
+            <span className="doc-sep" />
+            {alignmentControls}
             <span className="doc-sep" />
             <span className="doc-quick" role="group" aria-label="Lists and links">
               <Tool icon="link" label="Insert link" active={active.link} onClick={openLink} />
@@ -1128,13 +1259,13 @@ export function Docs({
             </button>
             <div className="doc-menu-wrap">
               <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "insert"} onClick={() => (setPanel(false), pickMenu("insert"))}>
-                Insert ▾
+                Insert <span aria-hidden>▾</span>
               </button>
               {menu === "insert" && insertMenu}
             </div>
             <div className="doc-menu-wrap">
               <button type="button" className="doc-menu-btn" aria-haspopup="menu" aria-expanded={menu === "export"} onClick={() => (setPanel(false), pickMenu("export"))}>
-                Export ▾
+                File <span aria-hidden>▾</span>
               </button>
               {menu === "export" && exportMenu}
             </div>
