@@ -210,6 +210,17 @@ pub async fn ws_thread(
     Ok(ws.on_upgrade(move |socket| handle_browser_ws(state, user.id, thread_id, after_seq, socket)))
 }
 
+// Keep raw provider reasoning out of durable history and browser streams.
+// Unknown event kinds are excluded so future reasoning event formats cannot
+// silently become visible or persisted.
+fn browser_safe_event_kind(kind: &str) -> bool {
+    matches!(kind,
+        "user_prompt" | "state_changed" | "text_delta" | "tool_start"
+        | "tool_output_delta" | "approval_required" | "tool_finished"
+        | "turn_finished" | "compacted" | "rewound" | "steer_applied"
+        | "error" | "done")
+}
+
 async fn replay_events(
     state: &AppState,
     user_id: Uuid,
@@ -233,6 +244,9 @@ async fn replay_events(
         let count = rows.len();
         for row in rows {
             *last_sent = row.seq;
+            if !browser_safe_event_kind(&row.kind) {
+                continue;
+            }
             let payload = if row.kind == "user_prompt" {
                 match open_prompt(&state.vault, user_id, thread_id, &row.payload) {
                     Ok(payload) => payload,
@@ -445,7 +459,7 @@ async fn handle_runner_ws(state: AppState, auth: RunnerAuth, socket: WebSocket) 
                         let Some(ev) = frame.get("event").cloned() else { continue; };
                         let kind = ev.get("kind").and_then(Value::as_str).unwrap_or("event").to_string();
                         // This event is produced only by the authenticated browser path.
-                        if kind == "user_prompt" { continue; }
+                        if kind == "user_prompt" || !browser_safe_event_kind(&kind) { continue; }
                         if kind == "state_changed" {
                             if let Some(st) = ev.get("state").and_then(Value::as_str) {
                                 let _ = sqlx::query(
@@ -459,7 +473,7 @@ async fn handle_runner_ws(state: AppState, auth: RunnerAuth, socket: WebSocket) 
                         }
                         let is_ephemeral_delta = matches!(
                             kind.as_str(),
-                            "text_delta" | "thinking_delta" | "tool_output_delta"
+                            "text_delta" | "tool_output_delta"
                         );
                         let seq = if is_ephemeral_delta {
                             0
@@ -700,6 +714,16 @@ pub async fn thread_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excludes_reasoning_events_from_stream_and_replay() {
+        for kind in ["thinking_delta", "thinking", "reasoning_delta", "reasoning", "unknown"] {
+            assert!(!browser_safe_event_kind(kind));
+        }
+        for kind in ["user_prompt", "text_delta", "state_changed", "tool_finished", "done"] {
+            assert!(browser_safe_event_kind(kind));
+        }
+    }
 
     #[test]
     fn prompt_envelope_is_bound_to_owner_thread_and_request() {
