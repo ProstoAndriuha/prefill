@@ -271,3 +271,15 @@ function valid(y: number, m: number, d: number): string | null {
   const date = new Date(y, m, d);
   return date.getFullYear() === y && date.getMonth() === m && date.getDate() === d ? localDay(date) : null;
 }
+
+/** Accessible label and aria-current state for a day button in the year grid. */
+export function yearDayA11y(
+  day: string,
+  today: string,
+  written: boolean,
+  moodLabel?: string,
+): { ariaLabel: string; ariaCurrent: "date" | undefined } {
+  const isToday = day === today;
+  const ariaLabel = `${pageDate(day)}${written ? ", written" : ""}${moodLabel ? `, mood ${moodLabel.toLowerCase()}` : ""}${isToday ? ", today" : ""}`;
+  return { ariaLabel, ariaCurrent: isToday ? "date" : undefined };
+}

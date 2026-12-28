@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countHint, deskHeading, fillPercent, isoWeek, lastWritten, localDay, plateLine, usage, usedLine } from "./look.ts";
+import { countHint, deskHeading, fillPercent, isoWeek, lastWritten, localDay, pageDate, plateLine, usage, usedLine, yearDayA11y } from "./look.ts";
 
 test("desk heading uses ISO weeks", () => {
   assert.deepEqual(deskHeading(new Date(2026, 11, 11)), { kicker: "Friday · week 50", title: "11 December" });
@@ -178,4 +178,35 @@ test("a photo or drawing without text is still a surprise memory", () => {
   assert.deepEqual(memoryCandidates(entries, new Date(2026, 11, 11)), [photo, doodle]);
   assert.equal(pickMemory([photo, doodle], undefined, () => 0.99), doodle);
   assert.deepEqual(entries, [photo, moodOnly, doodle]);
+});
+
+test("year grid announces today with aria-current=date and preserves written status and mood", () => {
+  const today = "2026-12-28";
+
+  // Current year: exactly one day is marked as the current date, even with no entry.
+  const currentYearDays = Array.from({ length: 12 }, (_, m) => {
+    const first = new Date(2026, m, 1);
+    const key = localDay(first).slice(0, 7);
+    return monthGrid(first, "monday").filter((d) => d.startsWith(key));
+  }).flat();
+  const markedCurrentYear = currentYearDays.filter((d) => yearDayA11y(d, today, false).ariaCurrent === "date");
+  assert.deepEqual(markedCurrentYear, [today]);
+
+  // Another year: no day is marked as the current date.
+  const otherYearDays = Array.from({ length: 12 }, (_, m) => {
+    const first = new Date(2025, m, 1);
+    const key = localDay(first).slice(0, 7);
+    return monthGrid(first, "monday").filter((d) => d.startsWith(key));
+  }).flat();
+  assert.equal(otherYearDays.filter((d) => yearDayA11y(d, today, false).ariaCurrent === "date").length, 0);
+
+  // Written entry and mood on today's date are preserved alongside today cue.
+  assert.deepEqual(yearDayA11y(today, today, true, "Calm"), {
+    ariaLabel: `${pageDate(today)}, written, mood calm, today`,
+    ariaCurrent: "date",
+  });
+  assert.deepEqual(yearDayA11y("2026-12-27", today, true, "Calm"), {
+    ariaLabel: `${pageDate("2026-12-27")}, written, mood calm`,
+    ariaCurrent: undefined,
+  });
 });
