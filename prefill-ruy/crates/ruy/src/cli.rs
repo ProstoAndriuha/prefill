@@ -173,20 +173,31 @@ mod tests {
         assert!(CliArgs::parse_from(["--nope"]).is_err());
         assert!(CliArgs::parse_from(["--prompt"]).is_err());
 
-        let missing = CliArgs::parse_from(["--max-turns"]).unwrap_err().to_string();
-        assert!(missing.contains("missing value for --max-turns"), "{missing}");
+        let missing = CliArgs::parse_from(["--max-turns"])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            missing.contains("missing value for --max-turns"),
+            "{missing}"
+        );
 
         for bad in ["0", "-1", "1.5", "abc"] {
             let err = CliArgs::parse_from(["--max-turns", bad])
                 .unwrap_err()
                 .to_string();
-            assert!(err.contains("--max-turns"), "missing flag name for {bad}: {err}");
+            assert!(
+                err.contains("--max-turns"),
+                "missing flag name for {bad}: {err}"
+            );
             assert!(err.contains(bad), "missing rejected value for {bad}: {err}");
             assert!(
                 err.contains("positive whole number"),
                 "missing constraint explanation for {bad}: {err}"
             );
-            assert!(err.contains("--max-turns 5"), "missing example for {bad}: {err}");
+            assert!(
+                err.contains("--max-turns 5"),
+                "missing example for {bad}: {err}"
+            );
         }
     }
 
