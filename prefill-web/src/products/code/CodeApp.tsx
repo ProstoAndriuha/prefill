@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppRail } from "../../../../prefill-notes/apps/notes-web/src/AppRail";
+import { AppMenuButton, AppRail } from "../../../../prefill-notes/apps/notes-web/src/AppRail";
 import type { ShellProps } from "../../../../prefill-notes/apps/notes-web/src/App";
 import { SuiteWordmark } from "../../SuiteWordmark";
 import {
@@ -105,6 +105,15 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState<"threads" | "onboarding" | "settings">("threads");
   const [rightTab, setRightTab] = useState<"review" | "portal">("review");
+  const [mobilePane, setMobilePane] = useState<"threads" | "chat" | "inspector">("chat");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("prefill-code-sidebar") === "collapsed";
+    } catch {
+      return false;
+    }
+  });
 
   const [threads, setThreads] = useState<ThreadRow[]>([]);
   const [repos, setRepos] = useState<RepoRow[]>([]);
@@ -132,8 +141,9 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [newPrompt, setNewPrompt] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const [newKeyProvider, setNewKeyProvider] = useState("anthropic");
+  const [newKeyProvider, setNewKeyProvider] = useState("openrouter");
   const [newKeyValue, setNewKeyValue] = useState("");
+  const [newKeyBaseUrl, setNewKeyBaseUrl] = useState("");
   const [newRunnerName, setNewRunnerName] = useState("");
   const [createdRunnerToken, setCreatedRunnerToken] = useState<string | null>(null);
   const [repoInput, setRepoInput] = useState("");
@@ -196,6 +206,25 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
     }
   }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("prefill-code-sidebar", sidebarCollapsed ? "collapsed" : "open");
+    } catch {
+      // ignore
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((c) => !c);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     void refreshAll();
@@ -380,10 +409,25 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         accountInitial={me.user.email[0]}
         accountLabel={me.user.email}
       />
-      <div className={`code-shell${isWide ? " is-wide" : ""}`}>
+      <div
+        className={`code-shell${isWide ? " is-wide" : ""}${inspectorOpen ? " is-inspector-open" : ""}${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
+        data-pane={view === "onboarding" ? "onboarding" : view === "settings" ? "settings" : mobilePane}
+      >
         <aside className="code-sidebar">
           <div className="code-sidebar-head">
             <SuiteWordmark product="code" />
+            <div className="code-row" style={{ gap: 4 }}>
+              <button
+                type="button"
+                className="code-mini-btn"
+                title="Collapse sidebar (⌘B)"
+                aria-label="Collapse sidebar"
+                onClick={() => setSidebarCollapsed(true)}
+              >
+                ◧
+              </button>
+              <AppMenuButton />
+            </div>
           </div>
           <div className="code-sidebar-actions">
             <button
@@ -412,6 +456,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 onClick={() => {
                   setActiveId(t.id);
                   setView("threads");
+                  setMobilePane("chat");
                 }}
               >
                 <div className="code-thread-title">{t.title}</div>
@@ -439,19 +484,35 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         </aside>
 
         {view === "onboarding" ? (
-          <OnboardingFlow
-            providers={providers}
-            repos={repos}
-            onProviderSaved={refreshAll}
-            onThreadStarted={(thread, initialPrompt) => {
-              if (initialPrompt) queuedPromptRef.current = initialPrompt;
-              setThreads((prev) => [thread, ...prev]);
-              setActiveId(thread.id);
-              setView("threads");
-            }}
-          />
+          <div className="code-main">
+            {sidebarCollapsed && (
+              <header className="code-topbar">
+                <button type="button" className="code-mini-btn" title="Expand sidebar (⌘B)" onClick={() => setSidebarCollapsed(false)}>
+                  ◧ Threads
+                </button>
+              </header>
+            )}
+            <OnboardingFlow
+              providers={providers}
+              repos={repos}
+              onProviderSaved={refreshAll}
+              onThreadStarted={(thread, initialPrompt) => {
+                if (initialPrompt) queuedPromptRef.current = initialPrompt;
+                setThreads((prev) => [thread, ...prev]);
+                setActiveId(thread.id);
+                setView("threads");
+              }}
+            />
+          </div>
         ) : view === "settings" ? (
           <main className="code-settings-pane">
+            {sidebarCollapsed && (
+              <div>
+                <button type="button" className="code-mini-btn" title="Expand sidebar (⌘B)" onClick={() => setSidebarCollapsed(false)}>
+                  ◧ Show sidebar
+                </button>
+              </div>
+            )}
             {error && <div className="code-card approval">{error}</div>}
             <section className="code-section">
               <h3>Appearance (Prefill Theme)</h3>
@@ -470,17 +531,29 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             </section>
 
             <section className="code-section">
-              <h3>BYOK Model Providers (0% Markup)</h3>
-              <div className="code-row" style={{ marginBottom: 12 }}>
+              <h3>BYOK Model Providers &amp; AI Gateways (0% Markup)</h3>
+              <div className="code-row" style={{ marginBottom: 8 }}>
                 <select className="code-select" value={newKeyProvider} onChange={(e) => setNewKeyProvider(e.target.value)}>
-                  {["anthropic", "openai", "gemini", "openrouter", "deepseek", "xai", "opencode-go"].map((p) => (
-                    <option key={p} value={p}>{p}</option>
+                  {[
+                    ["openrouter", "OpenRouter"],
+                    ["vercel", "Vercel AI Gateway"],
+                    ["cloudflare", "Cloudflare AI Gateway"],
+                    ["anthropic", "Anthropic"],
+                    ["openai", "OpenAI"],
+                    ["gemini", "Google Gemini"],
+                    ["deepseek", "DeepSeek"],
+                    ["xai", "xAI"],
+                    ["opencode-go", "OpenCode Go"],
+                    ["custom", "Custom OpenAI-Compatible"],
+                    ["github", "GitHub Token (private repos & PRs)"],
+                  ].map(([id, label]) => (
+                    <option key={id} value={id}>{label}</option>
                   ))}
                 </select>
                 <input
                   type="password"
                   className="code-input"
-                  placeholder="Paste API key (encrypted with AES-256-GCM)"
+                  placeholder="Paste API / gateway / GitHub key (AES-256-GCM)"
                   value={newKeyValue}
                   onChange={(e) => setNewKeyValue(e.target.value)}
                 />
@@ -489,14 +562,33 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   className="code-btn primary"
                   onClick={async () => {
                     if (!newKeyValue.trim()) return;
-                    await codeApi.upsertProvider({ provider: newKeyProvider, api_key: newKeyValue, is_default: true });
+                    await codeApi.upsertProvider({
+                      provider: newKeyProvider,
+                      api_key: newKeyValue.trim(),
+                      base_url: newKeyBaseUrl.trim() || undefined,
+                      is_default: newKeyProvider !== "github",
+                    });
                     setNewKeyValue("");
+                    setNewKeyBaseUrl("");
                     await refreshSettings();
                   }}
                 >
                   Save Key
                 </button>
               </div>
+              {(newKeyProvider === "cloudflare" || newKeyProvider === "custom" || newKeyProvider === "vercel") && (
+                <input
+                  className="code-input"
+                  style={{ width: "100%", marginBottom: 10 }}
+                  placeholder={
+                    newKeyProvider === "cloudflare"
+                      ? "https://gateway.ai.cloudflare.com/v1/<account_id>/<gateway>/compat"
+                      : "Optional gateway base URL override (e.g. https://ai-gateway.vercel.sh/v1)"
+                  }
+                  value={newKeyBaseUrl}
+                  onChange={(e) => setNewKeyBaseUrl(e.target.value)}
+                />
+              )}
               {providers.map((p) => (
                 <div key={p.id} className="code-row" style={{ justifyContent: "space-between", padding: "6px 0" }}>
                   <span>{p.provider} ({p.label}) {p.is_default ? "· default" : ""}</span>
@@ -618,7 +710,19 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           <>
             <main className="code-main">
               <header className="code-topbar">
-                <div style={{ minWidth: 0 }}>
+                <div className="code-row" style={{ minWidth: 0 }}>
+                  {sidebarCollapsed && (
+                    <button
+                      type="button"
+                      className="code-mini-btn"
+                      title="Expand sidebar (⌘B)"
+                      aria-label="Expand sidebar"
+                      onClick={() => setSidebarCollapsed(false)}
+                    >
+                      ◧
+                    </button>
+                  )}
+                  <AppMenuButton />
                   <strong>{activeThread?.title ?? "Select a thread"}</strong>
                   {activeThread && (
                     <span className="code-topbar-meta">
@@ -628,6 +732,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 </div>
                 {activeThread && (
                   <div className="code-row">
+                    <button
+                      type="button"
+                      className="code-btn code-tablet-toggle"
+                      onClick={() => setInspectorOpen((o) => !o)}
+                    >
+                      {inspectorOpen ? "Hide Review" : "Review / Portal"}
+                    </button>
                     {activeThread.runner_mode === "agent37" && (
                       <button type="button" className="code-btn" onClick={() => void handleWake()}>
                         Wake Sandbox
@@ -785,6 +896,46 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           </>
         )}
 
+        <nav className="code-mobile-bar" aria-label="Code navigation">
+          <button
+            type="button"
+            className={`code-mobile-tab${view === "threads" && mobilePane === "threads" ? " is-active" : ""}`}
+            onClick={() => {
+              setView("threads");
+              setMobilePane("threads");
+            }}
+          >
+            Threads
+          </button>
+          <button
+            type="button"
+            className={`code-mobile-tab${(view === "threads" && mobilePane === "chat") || view === "onboarding" ? " is-active" : ""}`}
+            onClick={() => {
+              setView(threads.length ? "threads" : "onboarding");
+              setMobilePane("chat");
+            }}
+          >
+            {threads.length ? "Chat" : "Guide"}
+          </button>
+          <button
+            type="button"
+            className={`code-mobile-tab${view === "threads" && mobilePane === "inspector" ? " is-active" : ""}`}
+            onClick={() => {
+              setView("threads");
+              setMobilePane("inspector");
+            }}
+          >
+            Review
+          </button>
+          <button
+            type="button"
+            className={`code-mobile-tab${view === "settings" ? " is-active" : ""}`}
+            onClick={() => setView("settings")}
+          >
+            Settings
+          </button>
+        </nav>
+
         {showNewModal && (
           <div className="code-modal-backdrop" onClick={() => setShowNewModal(false)}>
             <div className="code-modal" onClick={(e) => e.stopPropagation()}>
@@ -795,7 +946,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   className={`code-file-chip${newMode === "agent37" ? " is-active" : ""}`}
                   onClick={() => setNewMode("agent37")}
                 >
-                  Cloud Sandbox (Agent37)
+                  Cloud Sandbox
                 </button>
                 <button
                   type="button"
@@ -840,7 +991,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               </div>
               <div className="code-row">
                 <select className="code-select" value={newProvider} onChange={(e) => setNewProvider(e.target.value)}>
-                  {["anthropic", "openai", "gemini", "openrouter", "deepseek", "xai", "opencode-go"].map((p) => (
+                  {["openrouter", "vercel", "cloudflare", "anthropic", "openai", "gemini", "deepseek", "xai", "opencode-go", "custom"].map((p) => (
                     <option key={p} value={p}>{p}</option>
                   ))}
                 </select>

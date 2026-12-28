@@ -19,10 +19,14 @@ const ALLOWED_PROVIDERS: &[&str] = &[
     "gemini",
     "mistral",
     "openrouter",
+    "vercel",
+    "cloudflare",
     "deepseek",
     "xai",
     "opencode",
     "opencode-go",
+    "custom",
+    "github",
 ];
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -61,6 +65,8 @@ pub fn default_base_url(provider: &str) -> &'static str {
         "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai",
         "mistral" => "https://api.mistral.ai/v1",
         "openrouter" => "https://openrouter.ai/api/v1",
+        "vercel" => "https://ai-gateway.vercel.sh/v1",
+        "cloudflare" => "https://gateway.ai.cloudflare.com/v1",
         "deepseek" => "https://api.deepseek.com/v1",
         "xai" => "https://api.x.ai/v1",
         "opencode" => "https://opencode.ai/zen/v1",
@@ -168,6 +174,26 @@ struct EncryptedProvider {
     key_ciphertext: Vec<u8>,
     key_nonce: Vec<u8>,
     base_url: Option<String>,
+}
+
+/// Decrypts the user's saved GitHub PAT (stored in `user_providers` with `provider = 'github'`), if any.
+pub async fn resolve_github_token(state: &AppState, user_id: Uuid) -> Option<String> {
+    let row = sqlx::query_as::<_, EncryptedProvider>(
+        "SELECT provider, key_ciphertext, key_nonce, base_url
+         FROM user_providers
+         WHERE user_id = $1 AND provider = 'github'
+         ORDER BY updated_at DESC
+         LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()??;
+    let raw = state
+        .vault
+        .decrypt(user_id, &row.key_ciphertext, &row.key_nonce)
+        .ok()?;
+    String::from_utf8(raw).ok()
 }
 
 /// Resolves the upstream provider key for a user/provider pair (BYOK first, then platform credits).

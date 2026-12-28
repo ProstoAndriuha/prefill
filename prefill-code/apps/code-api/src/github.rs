@@ -188,10 +188,12 @@ pub async fn create_pr(
     let Some(full_name) = ctx.full_name else {
         return Ok(Json(json!({ "pushed": push_res, "pr_url": null })));
     };
+    let saved_gh = crate::providers::resolve_github_token(&state, user.id).await;
     let Some(gh_token) = body
         .github_token
         .as_deref()
         .filter(|s| !s.is_empty())
+        .or(saved_gh.as_deref())
         .or(state.github_fallback_token.as_deref())
     else {
         return Ok(Json(json!({

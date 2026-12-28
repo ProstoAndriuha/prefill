@@ -123,6 +123,7 @@ export const codeApi = {
     provider: string;
     api_key: string;
     label?: string;
+    base_url?: string;
     default_model?: string;
     is_default?: boolean;
   }) => req<ProviderRow>("/providers", { method: "POST", body: JSON.stringify(body) }),

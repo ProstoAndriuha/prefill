@@ -239,7 +239,7 @@ pub fn daemon_launch_command(
     if let Some(repo) = repo_full_name.filter(|r| !r.trim().is_empty()) {
         let target_branch = branch_name.unwrap_or("ruy/work");
         parts.push(format!(
-            "if [ ! -d /workspace/.git ]; then git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace && cd /workspace && git checkout -B '{target_branch}'; fi"
+            "if [ ! -d /workspace/.git ]; then if [ -n \"$GIT_CLONE_AUTH\" ]; then git -c \"http.extraheader=AUTHORIZATION: basic $GIT_CLONE_AUTH\" clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace; else git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' /workspace; fi && cd /workspace && git checkout -B '{target_branch}'; fi"
         ));
     }
     if let Some(script) = setup_script.filter(|s| !s.trim().is_empty()) {
@@ -365,16 +365,21 @@ pub async fn wake_thread(
         row.branch_name.as_deref(),
         row.setup_script.as_deref(),
     );
+    let mut exec_env = vec![
+        ("RUY_RUNNER_TOKEN".into(), runner_jwt),
+        ("OPENAI_API_KEY".into(), llm_jwt.clone()),
+        ("ANTHROPIC_API_KEY".into(), llm_jwt),
+    ];
+    if let Some(gh_tok) = crate::providers::resolve_github_token(&state, user.id)
+        .await
+        .or_else(|| state.github_fallback_token.clone())
+    {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let basic = STANDARD.encode(format!("x-access-token:{gh_tok}"));
+        exec_env.push(("GIT_CLONE_AUTH".into(), basic));
+    }
     provider
-        .exec(
-            &sandbox_id,
-            &cmd,
-            vec![
-                ("RUY_RUNNER_TOKEN".into(), runner_jwt),
-                ("OPENAI_API_KEY".into(), llm_jwt.clone()),
-                ("ANTHROPIC_API_KEY".into(), llm_jwt),
-            ],
-        )
+        .exec(&sandbox_id, &cmd, exec_env)
         .await
         .map_err(|e| {
             tracing::error!(error = %e, sandbox_id = %sandbox_id, "agent37 exec failed");
