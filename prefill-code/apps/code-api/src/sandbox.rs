@@ -288,8 +288,20 @@ pub fn daemon_launch_command(
     if let Some(script) = setup_script.filter(|s| !s.trim().is_empty()) {
         parts.push(format!("(cd \"$HOME/workspace\" && {script})"));
     }
+    let cli_mode = match permission_mode {
+        "auto_approve" | "auto" => "auto",
+        "auto_edit" | "build" => "build",
+        "interactive" | "ask" => "ask",
+        "plan" => "plan",
+        _ => "auto",
+    };
+    let cli_provider = if provider == "anthropic" {
+        "anthropic"
+    } else {
+        "openai"
+    };
     parts.push(format!(
-        "nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{permission_mode}' >/tmp/ruy-daemon.log 2>&1 &"
+        "nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{cli_provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{cli_mode}' >/tmp/ruy-daemon.log 2>&1 &"
     ));
     parts.join(" && ")
 }

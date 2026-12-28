@@ -104,7 +104,7 @@ pub async fn create(
     let provider = body.provider.as_deref().unwrap_or("anthropic");
     let model = body.model.as_deref().unwrap_or("claude-sonnet-4-5");
     let reasoning_effort = body.reasoning_effort.as_deref().unwrap_or("low");
-    let permission_mode = body.permission_mode.as_deref().unwrap_or("auto_approve");
+    let permission_mode = body.permission_mode.as_deref().unwrap_or("auto");
     let id = Uuid::new_v4();
     let short_id = &id.simple().to_string()[..8];
     let branch_name = format!("ruy/{short_id}");
