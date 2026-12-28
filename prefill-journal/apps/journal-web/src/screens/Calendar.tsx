@@ -1,6 +1,6 @@
 import { destinationError } from "../journal/entries";
 import { useMemo, useState } from "react";
-import { currentRun, dayToDate, firstLine, localDay, longestRun, MONTH_NAMES, monthGrid, monthTitle, pageDate, wordCount } from "../journal/look";
+import { currentRun, dayToDate, firstLine, localDay, longestRun, MONTH_NAMES, monthGrid, monthTitle, pageDate, wordCount, yearDayA11y } from "../journal/look";
 import type { Journals } from "../journal/store";
 import type { Entry, FileRec, Journal, Page } from "../journal/types";
 import { ToolButton } from "../ui";
@@ -447,11 +447,13 @@ function YearGrid({
             <div className="grid grid-cols-7 gap-[3px]">
               {cells.slice(0, Math.ceil((last + 1) / 7) * 7).map((day) => {
                 const mood = (byDay.get(day) ?? []).map((p) => moodOf(p.data.mood, custom)).find(Boolean);
+                const { ariaLabel, ariaCurrent } = yearDayA11y(day, today, byDay.has(day), mood?.label);
                 return day.startsWith(key) ? (
                   <button
                     key={day}
                     type="button"
-                    aria-label={`${pageDate(day)}${byDay.has(day) ? ", written" : ""}${mood ? `, mood ${mood.label.toLowerCase()}` : ""}`}
+                    aria-current={ariaCurrent}
+                    aria-label={ariaLabel}
                     title={mood ? `${pageDate(day)} · ${mood.label}` : pageDate(day)}
                     onClick={() => onPick(day)}
                     className={`aspect-square border ${byDay.has(day) ? "border-ink" : "border-hair"} ${day === today ? "outline-1 outline-offset-1 outline-ink" : ""}`}
