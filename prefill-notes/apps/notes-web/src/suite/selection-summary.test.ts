@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { selectionSummary } from "./grid.ts";
+import { formatNumericCount } from "./sheet-stats.ts";
 import { chartRange, populatedBlock } from "./viz.ts";
 import { imageLayout } from "./selection-png.ts";
 
@@ -35,6 +36,16 @@ test("smaller selections still summarize all numeric cells, including zero", () 
   assert.deepEqual(selectionSummary([{ value: 0 }, { value: null }, { value: 8 }], 3),
     { sum: 8, avg: 4, count: 2, min: 0, max: 8, median: 4 });
   assert.equal(selectionSummary([{ value: null }], 1), null);
+});
+
+test("numeric count label clarifies how many selected cells contain numbers", () => {
+  const mixed = selectionSummary([{ value: null }, { value: 0 }, { value: 12 }, { value: null }], 4);
+  assert.ok(mixed && mixed !== "too-large");
+  assert.equal(formatNumericCount(mixed.count, 4), "2 of 4");
+
+  const numericOnly = selectionSummary([{ value: 0 }, { value: 12 }], 2);
+  assert.ok(numericOnly && numericOnly !== "too-large");
+  assert.equal(formatNumericCount(numericOnly.count, 2), "2 of 2");
 });
 
 test("selection median ignores blanks and keeps the original order", () => {
