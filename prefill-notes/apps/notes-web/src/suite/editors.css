@@ -88,6 +88,10 @@ html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suit
 .suite :is(.doc-menubar, .sheet-menubar) .doc-menu {
   top: calc(100% + 5px);
 }
+.suite .doc-menubar .doc-insert-menu {
+  max-height: calc(100dvh - 7rem);
+  overflow-y: auto;
+}
 .suite :is(.doc-menubar, .sheet-menubar) .doc-menu,
 .suite :is(.doc-tools, .sheet-toolbar) .doc-menu {
   padding: 6px;

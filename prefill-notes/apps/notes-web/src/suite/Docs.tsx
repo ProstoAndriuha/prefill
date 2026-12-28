@@ -18,6 +18,7 @@ import { docxBlob, type DocxEmbed } from "./docx";
 import { countCharacters, countWords, formatWordCount } from "./word-count";
 import { DocFind } from "./DocFind";
 import { docDate } from "./docs-date";
+import { deleteColumn, deleteRow } from "./docs-table";
 import { CodeBlockCopy } from "./code-block-copy";
 import { AttachmentErrorNotice, useAttachmentImage, useSheetPreview } from "./bits";
 import { Modal } from "./Modal";
@@ -918,7 +919,7 @@ export function Docs({
     </div>
   );
   const insertMenu = (
-    <div className="doc-menu" role="menu" aria-label="Insert">
+    <div className="doc-menu doc-insert-menu" role="menu" aria-label="Insert">
       <button type="button" role="menuitem" onClick={openLink}>
         Link…
       </button>
@@ -931,7 +932,7 @@ export function Docs({
       <button type="button" role="menuitem" onClick={() => (chain().insertContent(docDate()).run(), setMenu(null))}>
         Today's date
       </button>
-      {active.table && (
+      {menu === "insert" && active.table && (
         <>
           <div className="doc-menu-sep" />
           <button type="button" role="menuitem" onClick={() => (chain().addRowAfter().run(), setMenu(null))}>
@@ -939,6 +940,12 @@ export function Docs({
           </button>
           <button type="button" role="menuitem" onClick={() => (chain().addColumnAfter().run(), setMenu(null))}>
             Add column after
+          </button>
+          <button type="button" role="menuitem" disabled={!editor.can().command(deleteRow)} onClick={() => (chain().command(deleteRow).run(), setMenu(null))}>
+            Delete row
+          </button>
+          <button type="button" role="menuitem" disabled={!editor.can().command(deleteColumn)} onClick={() => (chain().command(deleteColumn).run(), setMenu(null))}>
+            Delete column
           </button>
           <button type="button" role="menuitem" onClick={() => (chain().deleteTable().run(), setMenu(null))}>
             Remove table
