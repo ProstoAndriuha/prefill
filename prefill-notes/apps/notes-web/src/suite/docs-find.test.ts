@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { getSchema, Node } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { history, undo, undoDepth } from "@tiptap/pm/history";
+import { EditorState } from "@tiptap/pm/state";
+import { findText, replaceText } from "./docs-find.ts";
+
+const schema = getSchema([StarterKit, Node.create({ name: "attachment", group: "block", atom: true })]);
+const text = (s: string, mark?: string) => schema.text(s, mark ? [schema.mark(mark)] : []);
+const paragraph = (...nodes: ReturnType<typeof text>[]) => schema.node("paragraph", null, nodes);
+const doc = schema.node("doc", null, [
+  paragraph(text("📎 "), text("Ori", "bold"), text("on"), text(" / ", "italic"), text("ORION", "bold")),
+  schema.node("attachment"),
+  paragraph(text("Orion.*"), schema.node("hardBreak"), text("Orion")),
+]);
+
+test("finds literal phrases across marks without matching across breaks or attachments", () => {
+  assert.deepEqual(findText(doc, ""), []);
+  assert.deepEqual(findText(doc, "OrionOrion"), []);
+  assert.deepEqual(findText(doc, ".*Orion"), []);
+  assert.equal(findText(doc, ".*").length, 1);
+  assert.deepEqual(findText(doc, "orion / orion"), [{ from: 4, to: 17 }]);
+  const hits = findText(doc, "Orion");
+  assert.deepEqual(hits.map(({ from, to }) => doc.textBetween(from, to)), ["Orion", "ORION", "Orion", "Orion"]);
+});
+
+test("replacing one match changes only that text, including when removing it", () => {
+  const state = EditorState.create({ doc });
+  const second = findText(doc, "orion")[1];
+  const next = state.apply(replaceText(state, [second], ""));
+  assert.equal(next.doc.firstChild!.textContent, "📎 Orion / ");
+  assert.equal(findText(next.doc, "Orion").length, 3);
+  assert.ok(next.doc.lastChild!.eq(doc.lastChild!));
+});
+
+test("replace all preserves marks and attachments, and undoes separately from typing", () => {
+  let state = EditorState.create({ doc, plugins: [history()] });
+  state = state.apply(state.tr.insertText("!", 4));
+  const before = state.doc;
+  state = state.apply(replaceText(state, findText(before, "orion"), "A&B"));
+  assert.ok(state.doc.firstChild!.eq(paragraph(text("📎 !"), text("A&B", "bold"), text(" / ", "italic"), text("A&B", "bold"))));
+  assert.ok(state.doc.child(1).eq(doc.child(1)));
+  assert.equal(state.doc.lastChild!.textContent, "A&B.*A&B");
+  assert.equal(undoDepth(state), 2);
+  assert.ok(undo(state, (tr) => (state = state.apply(tr))));
+  assert.ok(state.doc.eq(before));
+});

@@ -16,6 +16,7 @@ import { base64ToBytes, type SharedAttachment } from "./share";
 import { bytes, download, isFile, type Data, type Item } from "./storage";
 import { docxBlob, type DocxEmbed } from "./docx";
 import { countCharacters, countWords, formatWordCount } from "./word-count";
+import { DocFind } from "./DocFind";
 import { docDate } from "./docs-date";
 import { CodeBlockCopy } from "./code-block-copy";
 import { AttachmentErrorNotice, useAttachmentImage, useSheetPreview } from "./bits";
@@ -683,6 +684,7 @@ export function Docs({
   const linkSelection = useRef<{ from: number; to: number } | null>(null);
   const [, refresh] = useState(0);
   const [menu, setMenu] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
   const [panel, setPanel] = useState(false);
   const [focus, setFocus] = useState(false);
   const [goalEdit, setGoalEdit] = useState<string | null>(null);
@@ -846,7 +848,14 @@ export function Docs({
     changeRef.current({ ...latest.current, docStyle: id === "minimal" ? undefined : id });
     setMenu(null);
   };
+  function toggleFind() {
+    setPanel(false);
+    setLink(null);
+    setMenu(null);
+    setFinding((open) => !open);
+  }
   function openLink() {
+    setFinding(false);
     linkSelection.current = { from: editor!.state.selection.from, to: editor!.state.selection.to };
     setLink(editor!.getAttributes("link").href ?? "https://");
     setMenu(null);
@@ -981,6 +990,9 @@ export function Docs({
       <button type="button" role="menuitem" disabled={!canRedo} onClick={() => (chain().redo().run(), setMenu(null))}>
         Redo <kbd>{modKey} Shift Z</kbd>
       </button>
+      <button type="button" role="menuitem" onClick={toggleFind}>
+        {finding ? "Close find and replace" : "Find and replace"}
+      </button>
     </div>
   );
   const viewMenu = (
@@ -1101,9 +1113,10 @@ export function Docs({
         {!focus && phone && (
           <div className="tools doc-tools doc-tools-compact" role="toolbar" aria-label="Document tools" onMouseDown={(e) => e.preventDefault()}>
             <Tool icon="sidebar" label="Outline" active={outline} onClick={() => ((outlineTouched.current = true), toggleOutline(!outline))} />
+            <Tool icon="search" label="Find and replace" active={finding} onClick={toggleFind} />
             <Tool icon="undo" label="Undo" disabled={!canUndo} onClick={() => chain().undo().run()} />
             <Tool icon="redo" label="Redo" disabled={!canRedo} onClick={() => chain().redo().run()} />
-            <button type="button" className={`doc-menu-btn ${panel ? "on" : ""}`} aria-expanded={panel} onClick={() => setPanel((p) => !p)}>
+            <button type="button" className={`doc-menu-btn ${panel ? "on" : ""}`} aria-expanded={panel} onClick={() => { setFinding(false); setPanel((p) => !p); }}>
               Aa Format
             </button>
             <div className="doc-menu-wrap">
@@ -1125,6 +1138,7 @@ export function Docs({
             Exit focus <span className="kbd">Esc</span>
           </button>
         )}
+        {finding && <DocFind editor={editor} close={() => { setFinding(false); editor.commands.focus(); }} />}
         {link !== null && (
           <div className="doc-link-editor" role="dialog" aria-label="Link address">
             <input
