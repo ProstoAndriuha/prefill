@@ -63,7 +63,8 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5181,
       proxy: {
-        "^/(notes|drive|docs|sheets|books|journal|tasks)/api/(auth|account|billing)": proxy("accounts"),
+        "^/(notes|drive|docs|sheets|books|journal|tasks|code)/api/(auth|account|billing)": proxy("accounts"),
+        "^/code/(api|portal|llm)/": { target: upstream, ws: true },
         "/notes/api": proxy("notes"),
         "^/(drive|docs|sheets|books)/api/": proxy("drive"),
         "/journal/api": proxy("journal"),

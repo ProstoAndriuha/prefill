@@ -762,3 +762,70 @@ html[data-theme] body, html[data-theme] .bg-paper, html[data-theme] .bg-side, ht
   .drawing-actions { max-width: calc(100% - 24px); }
   .drawing-actions > *, [aria-label="PDF tools"] > * { flex: none; white-space: nowrap; }
 }
+
+/* Workspace surfaces and navigation */
+.notes-sidebar-header { height: 52px; }
+.note-nav { min-height: 52px; }
+.action, .dialog-body :is(input, select, textarea), .tool-dock, .tool-dock button {
+  border-radius: 8px;
+}
+.action { border-color: var(--color-hair); }
+.mobile-page-card {
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--color-card, var(--color-paper));
+}
+.mobile-page-card[aria-current="page"], .mobile-page-card.border-ink {
+  border-color: var(--color-hair);
+  box-shadow: none;
+  background: color-mix(in srgb, var(--color-ink) 6%, var(--color-paper));
+}
+.suite-nav-item[aria-current="page"] { box-shadow: none; }
+@media (width < 60rem) {
+  .note-nav { min-height: 52px; gap: 4px; }
+  .note-nav > button:first-child { color: var(--color-ink); }
+  .mobile-page-card .mpc-excerpt { font-family: var(--font-sans); }
+}
+
+.welcome-symbol {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 20px;
+  border: 1px solid var(--color-hair);
+  border-radius: 16px;
+  color: var(--color-ink);
+  background: var(--color-side);
+}
+button.notch-sm { clip-path: none; border-radius: 8px; }
+.notes-welcome .relative > p:first-of-type, .journal-welcome .relative > p:first-of-type {
+  font: 500 12px/1.4 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.notes-welcome > div[aria-hidden="true"], .journal-welcome > div[aria-hidden="true"] { display: none; }
+
+/* Compact product identity */
+.suite-wordmark { gap: 6px; }
+.suite-wordmark .suite-wordmark-name { display: none; }
+.suite-wordmark .suite-wordmark-product {
+  border: 0;
+  padding: 0;
+  color: var(--color-ink);
+  font: 600 15px/1.3 var(--font-sans);
+  letter-spacing: -.025em;
+  text-transform: none;
+}
+.notes-welcome > .relative {
+  padding: 28px;
+  border: 1px solid var(--color-hair);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-side) 65%, var(--color-paper));
+}
+.notes-welcome button { border-radius: 8px; }
+@media (width < 60rem) {
+  .notes-welcome > .relative { padding: 20px 12px; }
+  .note-nav { gap: 4px; }
+  .note-nav button { min-width: 32px; }
+}

@@ -467,7 +467,7 @@ export function Discover({ select, interests = [] }: { select: (book: DiscoveryB
           aria-controls="bkd-catalog-filters"
           onClick={() => showFilters(!filtersOpen)}
         >
-          Filters{activeFilters ? " · " + activeFilters + " active" : ""} {filtersOpen ? "▴" : "▾"}
+          Filters{activeFilters ? " · " + activeFilters + " active" : ""} <span className="dropdown-indicator" aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
         </button>
         <div id="bkd-catalog-filters" className="bkd-controls" data-expanded={filtersOpen}>
           <label>

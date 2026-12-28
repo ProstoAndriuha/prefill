@@ -1,11 +1,11 @@
 import { AppMenuButton } from "../AppRail";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePhone } from "../device";
-import { Loading } from "../ui";
+import { Loading, Logo } from "../ui";
 import { modKey, modName } from "../platform";
 import { handOffTo } from "../cross";
 import { dayKey, setClock, setWeekStart, shortDate } from "./dates";
-import { Back, Collapse, Gear, Mark, Menu, Search, ViewIcon } from "./pixels";
+import { Back, Collapse, Gear, Menu, Search, ViewIcon } from "./pixels";
 import { QuickAdd, type QuickDefaults } from "./QuickAdd";
 import { AppRail } from "../AppRail";
 import { appPath, routePath } from "../base";
@@ -793,11 +793,7 @@ export function TasksApp({
               <Back /> Lists
             </button>
           ) : (
-            <span className="task-brand flex min-w-0 items-center gap-2">
-              <Mark size={18} />
-              <span className="text-[14px] font-semibold tracking-tight">prefill</span>
-              <span className="border-l border-hair pl-2 font-mono text-[10.5px] font-medium uppercase tracking-[.06em] text-muted">Tasks</span>
-            </span>
+            <span className="task-brand"><Logo /></span>
           )}
           <button type="button" aria-label="Account and settings" onClick={onSettings} className="ml-auto grid size-11 place-items-center">
             <Gear />
@@ -840,7 +836,7 @@ export function TasksApp({
       {rail}
       {!collapsed && <div className={`w-[232px] flex-none lg:w-[264px] ${detail ? "max-[1200px]:hidden" : ""}`}>{sidebar}</div>}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex min-h-[52px] flex-none flex-wrap items-center gap-3 border-b border-hair px-7 py-2 max-lg:px-5">
+        <header className="workspace-header flex min-h-[52px] flex-none flex-wrap items-center gap-3 border-b border-hair px-7 py-2 max-lg:px-5">
           {collapsed && (
             <button type="button" aria-label="Show sidebar" onClick={() => setCollapsed(false)} className="-ml-2 grid size-8 place-items-center text-muted hover:text-ink">
               <Collapse />

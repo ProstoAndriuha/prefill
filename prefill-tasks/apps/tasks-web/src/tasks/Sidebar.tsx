@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Logo } from "../ui";
+import { AppMenuButton } from "../AppRail";
 import { Collapse, Gear, Plus, Swatch, ViewIcon } from "./pixels";
 import type { SaveState } from "./store";
 import { PATTERNS, type Entry, type List } from "./types";
@@ -60,7 +61,8 @@ export function Sidebar({
 
   return (
     <nav aria-label="Views and lists" className="flex h-full w-full flex-col border-r border-hair bg-side text-[14px]">
-      <div className="flex h-10 flex-none items-center gap-2.5 border-b border-hair pl-4 pr-2">
+      <div className="task-sidebar-header flex flex-none items-center gap-2.5 border-b border-hair pl-4 pr-2">
+        <AppMenuButton />
         <Logo />
         {onCollapse && (
           <button type="button" aria-label="Collapse sidebar" onClick={onCollapse} className="ml-auto grid size-7 place-items-center text-muted hover:text-ink">

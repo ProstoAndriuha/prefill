@@ -6,6 +6,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { docxBlob, type DocxEmbed } from "./docx.ts";
 
+test("Word preserves editor font formatting and paragraph alignment", async (t) => {
+  const read = await archive(t, docxBlob("Formatted", {
+    type: "doc", content: [{
+      type: "paragraph", attrs: { textAlign: "center" },
+      content: [{ type: "text", text: "Styled", marks: [{
+        type: "docTextFormat", attrs: { fontFamily: "Georgia", fontSize: "16pt", color: "#c5221f" },
+      }] }],
+    }],
+  }));
+  const xml = read("word/document.xml");
+  assert.match(xml, /w:ascii="Georgia"/);
+  assert.match(xml, /w:sz w:val="32"/);
+  assert.match(xml, /w:color w:val="c5221f"/);
+  assert.match(xml, /w:jc w:val="center"/);
+});
+
 test("DOCX download is a valid Word archive with formatting, lists, tables and links", async (t) => {
   const doc = {
     type: "doc",

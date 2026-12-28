@@ -4,7 +4,7 @@ import type { Model } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import { EditorGlyph } from "./EditorGlyph";
 import { addView, encode, initialize, openWorkbook, sheetValues, type WorkbookData } from "./workbook";
-import { col, csv, selectionCsv, selectionSummary } from "./grid";
+import { col, csv, parseCSV, selectionCsv, selectionSummary } from "./grid";
 import { formatNumericCount } from "./sheet-stats";
 import { MAX_CHART_CELLS, populatedBlock, readSelection, selectionFromRange, vizFrom, type Selection } from "./viz";
 import { download } from "./storage";
@@ -641,6 +641,7 @@ export default function Sheets({
   const save = useRef(change);
   save.current = change;
   const stage = useRef<HTMLDivElement>(null);
+  const importInput = useRef<HTMLInputElement>(null);
   const modelRef = useRef<Model | undefined>(undefined);
   modelRef.current = model;
   const flash = useCallback((text: string, target?: Element | null) => {
@@ -717,6 +718,7 @@ export default function Sheets({
       clearInterval(timer);
       events.forEach((name) => window.removeEventListener(name, sync, true));
       edits.forEach((name) => window.removeEventListener(name, afterEdit, true));
+      if (modelRef.current === book) modelRef.current = undefined;
       book?.free();
     };
   }, []);
@@ -885,6 +887,46 @@ export default function Sheets({
     }
     setMenu(null);
   };
+  const importTable = async (file: File) => {
+    try {
+      if (!/\.(csv|tsv)$/i.test(file.name) || file.size > 2 * 1024 * 1024) throw Error("Choose a CSV or TSV file under 2 MB.");
+      const rows = parseCSV(await file.text(), /\.tsv$/i.test(file.name) ? "\t" : ",");
+      if (rows.reduce((n, row) => n + row.length, 0) > 100000 || rows.some((row) => row.length > 16384) || rows.length > 1048576)
+        throw Error("This table is too large to import here.");
+      const book = modelRef.current;
+      if (!book) return;
+      const names = book.getWorksheetsProperties().map((s) => s.name.toLowerCase());
+      const base = file.name.replace(/\.(csv|tsv)$/i, "").replace(/[\\/\[\]:*?]/g, " ").trim().slice(0, 27) || "Imported";
+      let name = base, suffix = 2;
+      while (names.includes(name.toLowerCase())) name = base + " (" + suffix++ + ")";
+      const index = names.length;
+      const previous = book.getSelectedSheet();
+      book.newSheet();
+      try {
+        book.renameSheet(index, name);
+        book.pauseEvaluation();
+        try {
+          rows.forEach((row, r) => row.forEach((value, c) => {
+            if (value !== "") {
+              const literal = /^(?:0\d+|\d{16,})$/.test(value);
+              book.setUserInput(index, r + 1, c + 1, literal ? "'" + value : value);
+            }
+          }));
+        } finally { book.resumeEvaluation(); }
+        book.evaluate();
+        book.setSelectedSheet(index);
+      } catch (error) {
+        book.deleteSheet(index);
+        book.setSelectedSheet(previous);
+        throw error;
+      }
+      refresh((r) => r + 1);
+      commit();
+      flash("Table imported into " + name);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : "Could not import the table.");
+    }
+  };
   const toggleFit = () => {
     const book = modelRef.current;
     if (!book) return;
@@ -964,6 +1006,9 @@ export default function Sheets({
   const menus = (id: string) =>
     id === "file" ? (
       <div className="doc-menu sheet-menu" role="menu" aria-label="File">
+        <button type="button" role="menuitem" onClick={() => { setMenu(null); importInput.current?.click(); }}>Import CSV or TSV as new sheet…</button>
+        <button type="button" role="menuitem" onClick={() => { save.current(encodeStable()); flash("Saved"); setMenu(null); }}>Save now</button>
+        <div className="doc-menu-sep" />
         <div className="doc-menu-label">Download</div>
         <button type="button" role="menuitem" onClick={() => { exportFile("xlsx"); setMenu(null); }}>Excel (.xlsx)</button>
         <button type="button" role="menuitem" onClick={() => { exportFile("csv"); setMenu(null); }}>CSV (.csv)</button>
@@ -1026,6 +1071,11 @@ export default function Sheets({
 
   return (
     <>
+      <input ref={importInput} type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" hidden onChange={(e) => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = "";
+        if (file) void importTable(file);
+      }} />
       {error && (
         <div role="alert">
           {error}{" "}
@@ -1056,9 +1106,26 @@ export default function Sheets({
           <span className="doc-quick" role="group" aria-label="Common formatting">
             <button type="button" aria-label="Bold" title="Bold" aria-pressed={!!font?.b} onClick={() => applyStyle("font.b", String(!font?.b))}><b>B</b></button>
             <button type="button" aria-label="Italic" title="Italic" aria-pressed={!!font?.i} onClick={() => applyStyle("font.i", String(!font?.i))}><i>I</i></button>
+            <button type="button" aria-label="Underline" title="Underline" aria-pressed={!!font?.u} onClick={() => applyStyle("font.u", String(!font?.u))}><u>U</u></button>
             <button type="button" aria-label="Currency format" title="Currency" aria-pressed={numFmt === FMT.currency} onClick={() => applyStyle("num_fmt", FMT.currency)}>$</button>
             <button type="button" aria-label="Percent format" title="Percent" aria-pressed={numFmt === FMT.percent} onClick={() => applyStyle("num_fmt", FMT.percent)}>%</button>
           </span>
+          <span className="doc-sep" />
+          <select aria-label="Cell font size" value={String(font?.sz ?? 11)} onChange={(e) => applyStyle("font.size", e.target.value)}>
+            {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <select aria-label="Cell alignment" value={alignment?.horizontal ?? "general"} onChange={(e) => applyStyle("alignment.horizontal", e.target.value)}>
+            <option value="general">Alignment</option>
+            <option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option>
+          </select>
+          <select aria-label="Cell text colour" value="" onChange={(e) => applyStyle("font.color", e.target.value)}>
+            <option value="">Text colour</option>
+            <option value="#202124">Black</option><option value="#c5221f">Red</option><option value="#137333">Green</option><option value="#0b57d0">Blue</option>
+          </select>
+          <select aria-label="Cell fill colour" value="" onChange={(e) => applyStyle("fill.color", e.target.value)}>
+            <option value="">Fill colour</option>
+            <option value="#fff2cc">Yellow</option><option value="#d9ead3">Green</option><option value="#cfe2f3">Blue</option><option value="#f4cccc">Red</option>
+          </select>
           <span className="doc-sep" />
           <span className="ml-auto" />
           <button type="button" className="sheet-menu-btn" onClick={() => { setMobileView("grid"); save.current(encode(model)); }} hidden>
@@ -1193,14 +1260,23 @@ export default function Sheets({
               </>
             ) : selectionHint}
           </span>
+          {menuBtn("file", "File")}
           {menuBtn("insert", "Insert")}
           {menuBtn("data", "Data")}
           {menuBtn("view", "View")}
-          <button type="button" onClick={() => { save.current(encodeStable()); flash("Saved"); }}>
-            Save
-          </button>
           {formatOpen && (
             <div className="sheet-bottom-sheet" role="group" aria-label="Formatting">
+              <div className="sheet-bottom-row">
+                <select aria-label="Cell font size" value={String(font?.sz ?? 11)} onChange={(e) => applyStyle("font.size", e.target.value)}>
+                  {[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36].map((n) => <option key={n} value={n}>{n} pt</option>)}
+                </select>
+                <select aria-label="Cell text colour" value="" onChange={(e) => applyStyle("font.color", e.target.value)}>
+                  <option value="">Text colour</option><option value="#202124">Black</option><option value="#c5221f">Red</option><option value="#137333">Green</option><option value="#0b57d0">Blue</option>
+                </select>
+                <select aria-label="Cell fill colour" value="" onChange={(e) => applyStyle("fill.color", e.target.value)}>
+                  <option value="">Fill colour</option><option value="#fff2cc">Yellow</option><option value="#d9ead3">Green</option><option value="#cfe2f3">Blue</option><option value="#f4cccc">Red</option>
+                </select>
+              </div>
               <div className="sheet-bottom-row">
                 <button type="button" aria-pressed={!!font?.b} onClick={() => applyStyle("font.b", String(!font?.b))}>
                   <b>Bold</b>

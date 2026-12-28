@@ -789,7 +789,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       >
         <aside className="code-sidebar">
           <div className="code-sidebar-head">
-            <SuiteWordmark product="code" />
+            <div className="code-brand-group"><AppMenuButton /><SuiteWordmark product="Code" /></div>
             <div className="code-row" style={{ gap: 4 }}>
               <button
                 type="button"
@@ -800,7 +800,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               >
                 <CodeIcon name="sidebar" size={17} />
               </button>
-              <AppMenuButton />
             </div>
           </div>
           <div className="code-sidebar-actions">
@@ -849,13 +848,14 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
 
         {view === "onboarding" ? (
           <div className="code-main">
-            {sidebarCollapsed && (
-              <header className="code-topbar">
+              <header className="code-topbar code-guide-header">
+                <div className="code-brand-group"><AppMenuButton /><SuiteWordmark product="Code" /></div>
+                {sidebarCollapsed && (
                 <button type="button" className="code-mini-btn" title="Expand sidebar (⌘B)" onClick={() => setSidebarCollapsed(false)}>
                   ◧ Threads
                 </button>
+                )}
               </header>
-            )}
             <OnboardingFlow
               providers={providers}
               repos={repos}
@@ -870,6 +870,10 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           </div>
         ) : view === "settings" ? (
           <main className="code-settings-pane">
+            <header className="code-topbar code-guide-header">
+              <div className="code-brand-group"><AppMenuButton /><SuiteWordmark product="Code" /></div>
+              <strong>Settings</strong>
+            </header>
             {sidebarCollapsed && (
               <div>
                 <button type="button" className="code-mini-btn" title="Expand sidebar (⌘B)" onClick={() => setSidebarCollapsed(false)}>
@@ -1068,6 +1072,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             <main className="code-main">
               <header className="code-topbar">
                 <div className="code-row" style={{ minWidth: 0 }}>
+                  <span className={`code-mobile-brand${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}><AppMenuButton /><SuiteWordmark product="Code" /></span>
                   {sidebarCollapsed && (
                     <button
                       type="button"
@@ -1079,7 +1084,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                       <CodeIcon name="sidebar" />
                     </button>
                   )}
-                  <AppMenuButton />
                   <strong className="code-topbar-title">{activeThread?.title ?? "Workspace"}</strong>
                   {activeThread && (
                     <span className="code-topbar-meta" role="img" title={`Sandbox ${activeThread.sandbox_state}; connection ${wsState}`} aria-label={`Sandbox ${activeThread.sandbox_state}; connection ${wsState}`}>
