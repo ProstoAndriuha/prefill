@@ -548,6 +548,9 @@ importers:
 
   prefill-web:
     dependencies:
+      marked:
+        specifier: 17.0.6
+        version: 17.0.6
       '@ironcalc/wasm-xlsx':
         specifier: 0.9.1
         version: 0.9.1

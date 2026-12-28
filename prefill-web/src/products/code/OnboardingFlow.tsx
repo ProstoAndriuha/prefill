@@ -1,22 +1,7 @@
 import { useState } from "react";
 import { codeApi, type ProviderRow, type RepoRow, type ThreadRow } from "./api";
-
-const MODEL_PROVIDERS = [
-  { id: "opencode-go", label: "OpenCode Go", defaultModel: "deepseek-v4.1-flash", needsUrl: false },
-  { id: "openrouter", label: "OpenRouter (Gateway)", defaultModel: "anthropic/claude-sonnet-4.5", needsUrl: false },
-  { id: "vercel", label: "Vercel AI Gateway", defaultModel: "anthropic/claude-sonnet-4.5", needsUrl: false },
-  { id: "cloudflare", label: "Cloudflare AI Gateway", defaultModel: "openai/gpt-4.1", needsUrl: true },
-  { id: "anthropic", label: "Anthropic", defaultModel: "claude-sonnet-4-5", needsUrl: false },
-  { id: "openai", label: "OpenAI", defaultModel: "gpt-4.1", needsUrl: false },
-  { id: "gemini", label: "Google Gemini", defaultModel: "gemini-2.5-pro", needsUrl: false },
-  { id: "deepseek", label: "DeepSeek", defaultModel: "deepseek-chat", needsUrl: false },
-  { id: "xai", label: "xAI", defaultModel: "grok-3", needsUrl: false },
-  { id: "custom", label: "Custom OpenAI-Compatible", defaultModel: "gpt-4.1", needsUrl: true },
-];
-
-export function defaultModelForProvider(providerId: string): string {
-  return MODEL_PROVIDERS.find((p) => p.id === providerId)?.defaultModel ?? "deepseek-v4.1-flash";
-}
+import { defaultModelForProvider, MODEL_PROVIDERS, ModelPicker, type ModelSelection } from "./ModelPicker";
+export { defaultModelForProvider } from "./ModelPicker";
 
 const STARTER_PROMPTS = [
   "Explore this repository and summarize its architecture and test setup",
@@ -50,8 +35,13 @@ export function OnboardingFlow({
   const [mode, setMode] = useState<"agent37" | "local">("agent37");
   const [repoSlug, setRepoSlug] = useState(repos[0]?.full_name ?? "");
   const [branch, setBranch] = useState("main");
-  const [model, setModel] = useState(() => defaultModelForProvider(defaultProv));
+  const [selection, setSelection] = useState<ModelSelection>(() => ({
+    provider: defaultProv,
+    model: modelProviders.find((p) => p.provider === defaultProv)?.default_model || defaultModelForProvider(defaultProv),
+    effort: "off",
+  }));
   const [prompt, setPrompt] = useState("");
+  const [title, setTitle] = useState("");
   const [localToken, setLocalToken] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -72,6 +62,7 @@ export function OnboardingFlow({
       });
       setApiKey("");
       setBaseUrl("");
+      setSelection({ provider, model: defaultModelForProvider(provider), effort: "off" });
       await onProviderSaved();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to save API key");
@@ -118,19 +109,16 @@ export function OnboardingFlow({
         });
         repoId = saved.id;
       }
-      const chosenProvider = modelProviders[0]?.provider ?? provider;
       const thread = await codeApi.createThread({
-        title: prompt.trim().slice(0, 64) || repoSlug.trim() || "First coding thread",
+        title: title.trim() || repoSlug.trim() || "First coding thread",
         repo_id: repoId,
         base_branch: branch.trim() || "main",
         runner_mode: mode,
-        provider: chosenProvider,
-        model: model.trim() || defaultModelForProvider(chosenProvider),
+        provider: selection.provider,
+        model: selection.model.trim() || defaultModelForProvider(selection.provider),
+        reasoning_effort: selection.effort,
       });
       onThreadStarted(thread, prompt.trim());
-      if (mode === "agent37") {
-        await codeApi.wakeThread(thread.id);
-      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to launch thread");
     } finally {
@@ -213,7 +201,10 @@ export function OnboardingFlow({
           <button
             type="button"
             className={`code-file-chip${mode === "local" ? " is-active" : ""}`}
-            onClick={() => setMode("local")}
+            onClick={() => {
+              setMode("local");
+              setSelection((value) => ["low", "medium", "high", "off"].includes(value.effort) ? value : { ...value, effort: "off" });
+            }}
           >
             Local Machine (ruy runner)
           </button>
@@ -233,13 +224,6 @@ export function OnboardingFlow({
                 placeholder="main"
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
-              />
-              <input
-                className="code-input"
-                style={{ maxWidth: 200 }}
-                placeholder="model id"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
               />
             </div>
             <div className="code-row">
@@ -303,6 +287,11 @@ export function OnboardingFlow({
             Launch your first thread
           </span>
         </div>
+        <ModelPicker value={selection} onChange={setSelection} providers={providers} savedOnly cloud={mode === "agent37"} />
+        <label className="code-field-label">
+          Thread title <span>(optional, visible in history)</span>
+          <input className="code-input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Improve API tests" />
+        </label>
         <div className="code-starter-grid">
           {STARTER_PROMPTS.map((starter) => (
             <button
@@ -328,10 +317,10 @@ export function OnboardingFlow({
           <button
             type="button"
             className="code-btn primary"
-            disabled={launching}
+            disabled={launching || !selection.model.trim()}
             onClick={() => void startFirstThread()}
           >
-            {launching ? "Starting sandbox..." : "Start thread"}
+            {launching ? "Creating thread..." : "Start thread"}
           </button>
         </div>
       </section>

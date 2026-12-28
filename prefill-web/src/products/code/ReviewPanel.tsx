@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { GitDiffResult } from "./api";
+import { CopyButton } from "./ResponsePrimitives";
 
 interface ParsedFileDiff {
   path: string;
@@ -40,13 +41,15 @@ export function ReviewPanel({
 }: {
   diff: GitDiffResult | null;
   onRefresh: () => void;
-  onSendReview: (prompt: string) => void;
+  onSendReview: (prompt: string) => Promise<boolean>;
 }) {
   const files = useMemo(() => parseUnifiedDiff(diff?.diff ?? ""), [diff]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [focusedLine, setFocusedLine] = useState(0);
   const [comments, setComments] = useState<ReviewComment[]>([]);
   const [draftTarget, setDraftTarget] = useState<{ file: string; line: string } | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const activeFile = files.find((f) => f.path === selectedFile) ?? files[0] ?? null;
 
@@ -65,16 +68,20 @@ export function ReviewPanel({
     setDraftText("");
   }
 
-  function submitReview() {
-    if (comments.length === 0) return;
+  async function submitReview() {
+    if (comments.length === 0 || submitting) return;
     const formatted = [
       "Please address these code review comments:",
       ...comments.map(
         (c, i) => `${i + 1}. File \`${c.file}\` (near \`${c.linePreview}\`): ${c.body}`,
       ),
     ].join("\n");
-    onSendReview(formatted);
-    setComments([]);
+    setSubmitting(true);
+    try {
+      if (await onSendReview(formatted)) setComments([]);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -88,7 +95,7 @@ export function ReviewPanel({
             Refresh Diff
           </button>
           {comments.length > 0 && (
-            <button type="button" className="code-btn primary" onClick={submitReview}>
+            <button type="button" className="code-btn primary" onClick={submitReview} disabled={submitting}>
               Send Review ({comments.length})
             </button>
           )}
@@ -102,7 +109,8 @@ export function ReviewPanel({
               key={f.path}
               type="button"
               className={`code-file-chip${activeFile?.path === f.path ? " is-active" : ""}`}
-              onClick={() => setSelectedFile(f.path)}
+              aria-pressed={activeFile?.path === f.path}
+              onClick={() => { setSelectedFile(f.path); setFocusedLine(0); }}
             >
               <span>{f.path}</span>
               <span className="diff-add-txt">+{f.additions}</span>
@@ -120,6 +128,7 @@ export function ReviewPanel({
           <div className="code-row">
             <input
               className="code-input"
+              aria-label="Review comment"
               placeholder="Describe the change you want ruy to make..."
               value={draftText}
               onChange={(e) => setDraftText(e.target.value)}
@@ -148,6 +157,7 @@ export function ReviewPanel({
               <button
                 type="button"
                 className="code-mini-btn"
+                aria-label={`Remove review comment for ${c.file}`}
                 onClick={() => setComments((prev) => prev.filter((x) => x.id !== c.id))}
               >
                 ×
@@ -157,16 +167,30 @@ export function ReviewPanel({
         </div>
       )}
 
-      <div className="code-diff-body">
+      {activeFile && <div className="response-review-actions"><span>Use arrow keys to move between diff lines.</span><CopyButton text={activeFile.lines.join("\n")} label="Copy diff" /></div>}
+      <div className="code-diff-body response-review-diff">
         {!activeFile ? (
           <div style={{ color: "var(--color-muted)", whiteSpace: "normal", lineHeight: 1.55 }}>
-            Click &ldquo;Refresh Diff&rdquo; to inspect working-tree changes. Click any diff line to leave an inline review comment for ruy.
+            Refresh the diff to inspect working-tree changes. Select a line to leave a review comment.
           </div>
         ) : (
           activeFile.lines.map((line, i) => (
-            <div
+            <button
+              type="button"
               key={i}
-              title="Click to add review comment"
+              tabIndex={i === Math.min(focusedLine, activeFile.lines.length - 1) ? 0 : -1}
+              aria-label={`Diff line ${i + 1}: ${line || "blank"}. Add review comment`}
+              onFocus={() => setFocusedLine(i)}
+              onKeyDown={(event) => {
+                const next = event.key === "ArrowDown" ? Math.min(i + 1, activeFile.lines.length - 1)
+                  : event.key === "ArrowUp" ? Math.max(i - 1, 0)
+                  : event.key === "Home" ? 0 : event.key === "End" ? activeFile.lines.length - 1 : null;
+                if (next === null) return;
+                event.preventDefault();
+                setFocusedLine(next);
+                const lines = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button.code-diff-line");
+                lines?.[next]?.focus();
+              }}
               onClick={() => setDraftTarget({ file: activeFile.path, line })}
               className={`code-diff-line${
                 line.startsWith("+") && !line.startsWith("+++")
@@ -176,8 +200,8 @@ export function ReviewPanel({
                     : ""
               }`}
             >
-              {line}
-            </div>
+              {line || "\u00a0"}
+            </button>
           ))
         )}
       </div>

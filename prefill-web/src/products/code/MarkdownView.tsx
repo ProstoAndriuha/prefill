@@ -1,84 +1,65 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import { marked, type MarkedToken, type Token } from "marked";
+import { CodeBlock, safeHref } from "./ResponsePrimitives";
+import "./response.css";
 
-interface Block {
-  type: "code" | "text";
-  lang?: string;
-  content: string;
+// Render tokens as React elements. Raw HTML is displayed as text and remote images
+// are represented by their alt text, so a response cannot execute scripts or
+// trigger requests to third-party image hosts.
+function renderTokens(tokens: Token[]): ReactNode[] {
+  return tokens.map((raw, index) => {
+    const token = raw as MarkedToken;
+    const children = (nested: Token[]) => renderTokens(nested);
+    switch (token.type) {
+      case "space": case "def": case "checkbox": return null;
+      case "paragraph": return <p key={index}>{children(token.tokens)}</p>;
+      case "heading": {
+        const Heading = `h${Math.min(token.depth + 1, 6)}` as "h2" | "h3" | "h4" | "h5" | "h6";
+        return <Heading key={index}>{children(token.tokens)}</Heading>;
+      }
+      case "blockquote": return <blockquote key={index}>{children(token.tokens)}</blockquote>;
+      case "strong": return <strong key={index}>{children(token.tokens)}</strong>;
+      case "em": return <em key={index}>{children(token.tokens)}</em>;
+      case "del": return <del key={index}>{children(token.tokens)}</del>;
+      case "codespan": return <code key={index} className="code-inline">{token.text}</code>;
+      case "code": return <CodeBlock key={index} text={token.text} language={token.lang} />;
+      case "br": return <br key={index} />;
+      case "hr": return <hr key={index} />;
+      case "link": {
+        const href = safeHref(token.href);
+        return href ? <a key={index} href={href} target={href.startsWith("#") ? undefined : "_blank"} rel="noopener noreferrer" title={token.title ?? undefined}>{children(token.tokens)}</a>
+          : <span key={index}>{children(token.tokens)}</span>;
+      }
+      case "image": return <span key={index}>[Image: {token.text || "image"}]</span>;
+      case "list": {
+        const items = token.items.map((item, i) => <li key={i} className={item.task ? "response-task" : undefined}>
+          {item.task && <input type="checkbox" checked={Boolean(item.checked)} disabled aria-label={item.checked ? "Completed" : "Not completed"} />}
+          {children(item.tokens)}
+        </li>);
+        return token.ordered ? <ol key={index} start={typeof token.start === "number" ? token.start : undefined}>{items}</ol> : <ul key={index}>{items}</ul>;
+      }
+      case "table": return <div className="response-table-scroll" key={index}><table>
+        <thead><tr>{token.header.map((cell, i) => <th key={i} scope="col" style={{ textAlign: cell.align ?? undefined }}>{children(cell.tokens)}</th>)}</tr></thead>
+        <tbody>{token.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c} style={{ textAlign: cell.align ?? undefined }}>{children(cell.tokens)}</td>)}</tr>)}</tbody>
+      </table></div>;
+      case "text": return <span key={index}>{token.tokens ? children(token.tokens) : decodeText(token.text)}</span>;
+      case "escape": return <span key={index}>{token.text}</span>;
+      case "html": return <span key={index}>{token.text}</span>;
+      default: return <span key={index}>{raw.raw}</span>;
+    }
+  });
 }
 
-function splitFences(md: string): Block[] {
-  const blocks: Block[] = [];
-  const regex = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
-  let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(md)) !== null) {
-    if (match.index > last) {
-      blocks.push({ type: "text", content: md.slice(last, match.index) });
-    }
-    blocks.push({ type: "code", lang: match[1] || "text", content: match[2].replace(/\n$/, "") });
-    last = match.index + match[0].length;
-  }
-  if (last < md.length) {
-    blocks.push({ type: "text", content: md.slice(last) });
-  }
-  return blocks;
-}
-
-function renderInline(line: string): ReactNode[] {
-  const out: ReactNode[] = [];
-  const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let key = 0;
-  while ((m = re.exec(line)) !== null) {
-    if (m.index > last) out.push(line.slice(last, m.index));
-    const tok = m[0];
-    if (tok.startsWith("`")) {
-      out.push(<code key={key++} className="code-inline">{tok.slice(1, -1)}</code>);
-    } else if (tok.startsWith("**")) {
-      out.push(<strong key={key++}>{tok.slice(2, -2)}</strong>);
-    }
-    last = m.index + tok.length;
-  }
-  if (last < line.length) out.push(line.slice(last));
-  return out;
+function decodeText(text: string): string {
+  const names: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0" };
+  return text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (original, entity: string) => {
+    if (entity[0] !== "#") return names[entity.toLowerCase()] ?? original;
+    const n = entity[1].toLowerCase() === "x" ? parseInt(entity.slice(2), 16) : Number(entity.slice(1));
+    return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : original;
+  });
 }
 
 export function MarkdownView({ text }: { text: string }) {
-  const blocks = splitFences(text);
-  return (
-    <div className="code-md">
-      {blocks.map((block, i) =>
-        block.type === "code" ? (
-          <div key={i} className="code-fence">
-            <div className="code-fence-head">
-              <span>{block.lang}</span>
-              <button
-                type="button"
-                className="code-mini-btn"
-                onClick={() => void navigator.clipboard?.writeText(block.content)}
-              >
-                Copy
-              </button>
-            </div>
-            <pre><code>{block.content}</code></pre>
-          </div>
-        ) : (
-          <div key={i} className="code-md-text">
-            {block.content.split("\n").map((line, li) => {
-              const trimmed = line.trim();
-              if (!trimmed) return <div key={li} style={{ height: 6 }} />;
-              if (trimmed.startsWith("### ")) return <h4 key={li}>{renderInline(trimmed.slice(4))}</h4>;
-              if (trimmed.startsWith("## ")) return <h3 key={li}>{renderInline(trimmed.slice(3))}</h3>;
-              if (trimmed.startsWith("# ")) return <h2 key={li}>{renderInline(trimmed.slice(2))}</h2>;
-              if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                return <div key={li} className="code-md-li">• {renderInline(trimmed.slice(2))}</div>;
-              }
-              return <p key={li}>{renderInline(line)}</p>;
-            })}
-          </div>
-        ),
-      )}
-    </div>
-  );
+  const tokens = useMemo(() => marked.lexer(text, { gfm: true }), [text]);
+  return <div className="code-md response-markdown">{renderTokens(tokens)}</div>;
 }

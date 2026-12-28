@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
 import { AppMenuButton, AppRail } from "../../../../prefill-notes/apps/notes-web/src/AppRail";
 import type { ShellProps } from "../../../../prefill-notes/apps/notes-web/src/App";
 import { SuiteWordmark } from "../../SuiteWordmark";
@@ -12,24 +12,29 @@ import {
   type ThreadRow,
   type UsageSummary,
 } from "./api";
-import { MarkdownView } from "./MarkdownView";
+import { ResponseCard, ToolCard, StatusCard } from "./ResponseView";
 import { defaultModelForProvider, OnboardingFlow } from "./OnboardingFlow";
 import { PortalPanel } from "./PortalPanel";
 import { ReviewPanel } from "./ReviewPanel";
+import { CodeIcon } from "./CodeIcon";
+import { MODEL_PROVIDERS, ModelPicker } from "./ModelPicker";
+import { ThreadHistory } from "./ThreadHistory";
+import { TurnChanges, WorkspaceChanges } from "./TurnChanges";
+import { recordedChanges, type TurnChange } from "./diffStats";
 import "./code.css";
 
 function friendlyError(raw: string): string {
   if (raw.includes("runner_offline")) {
-    return "Sandbox is still starting or sleeping — click Wake Sandbox (or start ruy runner locally) and try again.";
+    return "The runner is offline. Check the runner connection and try sending again.";
   }
   if (raw.includes("sandbox_create_failed") || raw.includes("sandbox_start_failed") || raw.includes("sandbox_exec_failed")) {
-    return "Could not boot the cloud sandbox. Click Wake Sandbox to retry.";
+    return "Could not start the cloud sandbox. Your draft is preserved. Try sending again.";
   }
   if (raw.includes("provider_key_not_configured")) {
     return "No API key saved for this provider. Add one in Settings & keys.";
   }
   if (raw.includes("502")) {
-    return "Cloud sandbox service returned a temporary gateway error. Click Wake Sandbox to retry.";
+    return "The cloud sandbox service is temporarily unavailable. Try sending again.";
   }
   return raw;
 }
@@ -67,20 +72,41 @@ interface PendingApproval {
 
 interface TimelineItem {
   id: string;
-  kind: "assistant" | "tool" | "status";
+  kind: "assistant" | "tool" | "status" | "user";
   title?: string;
   body: string;
   status?: "running" | "ok" | "error";
+  changes?: TurnChange[];
 }
 
-function buildTimeline(events: StreamEvent[]): TimelineItem[] {
+interface SessionPrompt {
+  text: string;
+  afterEvent: number;
+  requestId: string;
+}
+
+function newestThreadFirst(a: ThreadRow, b: ThreadRow): number {
+  const normalize = (date: string) => date.replace(/(?:\.(\d+))?Z$/, (_, fraction: string | undefined) => `.${(fraction ?? "").padEnd(9, "0")}Z`);
+  return Date.parse(b.updated_at) - Date.parse(a.updated_at)
+    || normalize(b.updated_at).localeCompare(normalize(a.updated_at))
+    || b.id.localeCompare(a.id);
+}
+
+function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
+  const persistedIds = new Set(events.filter((event) => event.kind === "user_prompt").map((event) => String(event.payload.request_id ?? "")));
+  const pendingPrompts = prompts.filter((prompt) => !persistedIds.has(prompt.requestId));
 
   for (let i = 0; i < events.length; i++) {
+    pendingPrompts.forEach((prompt) => {
+      if (prompt.afterEvent === i) items.push({ id: `user-${prompt.requestId}`, kind: "user", body: prompt.text });
+    });
     const ev = events[i];
     const p = ev.payload;
-    if (ev.kind === "tool_start") {
+    if (ev.kind === "user_prompt") {
+      items.push({ id: `user-${String(p.request_id ?? ev.seq)}`, kind: "user", body: String(p.text ?? "") });
+    } else if (ev.kind === "tool_start") {
       const id = String(p.id ?? i);
       toolIndex.set(id, items.length);
       items.push({ id: `tool-${id}`, kind: "tool", title: String(p.name ?? "tool"), body: "", status: "running" });
@@ -112,7 +138,35 @@ function buildTimeline(events: StreamEvent[]): TimelineItem[] {
       });
     }
   }
+  pendingPrompts.forEach((prompt) => {
+    if (prompt.afterEvent >= events.length) items.push({ id: `user-${prompt.requestId}`, kind: "user", body: prompt.text });
+  });
+  let tools: TimelineItem[] = [];
+  for (const item of items) {
+    if (item.kind === "tool") tools.push(item);
+    else {
+      if (item.kind === "assistant") item.changes = recordedChanges(tools);
+      tools = [];
+    }
+  }
   return items;
+}
+
+function ToolGroup({ items }: { items: TimelineItem[] }) {
+  const failed = items.filter((item) => item.status === "error").length;
+  const running = items.find((item) => item.status === "running");
+  return (
+    <details className="code-tool-group">
+      <summary>
+        <CodeIcon name="terminal" size={16} />
+        <span>{items.length} tool actions{failed > 0 ? ` · ${failed} failed` : ""}</span>
+        {running && <span className="code-pill running">Running {running.title}</span>}
+      </summary>
+      <div className="code-tool-group-items">
+        {items.map((item) => <ToolCard key={item.id} title={item.title} body={item.body} status={item.status} />)}
+      </div>
+    </details>
+  );
 }
 
 export function CodeApp({ me, onOpenSecurity }: ShellProps) {
@@ -132,6 +186,11 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   });
 
   const [threads, setThreads] = useState<ThreadRow[]>([]);
+  const [hasMoreThreads, setHasMoreThreads] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyLoadedRef = useRef(false);
+  const historyLoadingRef = useRef(false);
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [runners, setRunners] = useState<RunnerRow[]>([]);
@@ -139,14 +198,26 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [events, setEvents] = useState<StreamEvent[]>([]);
-  const [sentPrompts, setSentPrompts] = useState<string[]>([]);
+  const [sentPrompts, setSentPrompts] = useState<SessionPrompt[]>([]);
   const [liveText, setLiveText] = useState("");
   const [liveThinking, setLiveThinking] = useState("");
   const [approval, setApproval] = useState<PendingApproval | null>(null);
-  const [prompt, setPrompt] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const prompt = activeId ? drafts[activeId] ?? "" : "";
+  const setPrompt = useCallback((value: SetStateAction<string>) => {
+    if (!activeId) return;
+    setDrafts((previous) => {
+      const current = previous[activeId] ?? "";
+      const next = typeof value === "function" ? value(current) : value;
+      return current === next ? previous : { ...previous, [activeId]: next };
+    });
+  }, [activeId]);
   const [diff, setDiff] = useState<GitDiffResult | null>(null);
+  const [diffRevision, setDiffRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [wsState, setWsState] = useState<"connecting" | "open" | "reconnecting">("connecting");
+  const [sendPhase, setSendPhase] = useState<"waking" | "connecting" | null>(null);
+  const [rewindPending, setRewindPending] = useState<string | null>(null);
 
   const [showNewModal, setShowNewModal] = useState(false);
   const [newMode, setNewMode] = useState<"agent37" | "local">("agent37");
@@ -155,7 +226,9 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [newBranch, setNewBranch] = useState("main");
   const [newProvider, setNewProvider] = useState("opencode-go");
   const [newModel, setNewModel] = useState("deepseek-v4.1-flash");
+  const [newEffort, setNewEffort] = useState("off");
   const [newPrompt, setNewPrompt] = useState("");
+  const [newTitle, setNewTitle] = useState("");
   const [creating, setCreating] = useState(false);
 
   const [newKeyProvider, setNewKeyProvider] = useState("openrouter");
@@ -167,9 +240,61 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [repoSetupInput, setRepoSetupInput] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
+  const socketThreadRef = useRef<string | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const streamRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const modalRef = useRef<HTMLDivElement>(null);
   const lastSeqRef = useRef<number>(0);
-  const queuedPromptRef = useRef<string | null>(null);
+  const queuedPromptRef = useRef<{ threadId: string; text: string } | null>(null);
+  const sendingRef = useRef(false);
+  const unacknowledgedPromptRef = useRef<{ threadId: string; text: string; requestId: string } | null>(null);
+  const activeIdRef = useRef(activeId);
+  const eventCountRef = useRef(0);
+  const sessionPromptsRef = useRef(new Map<string, SessionPrompt[]>());
+  const sentPromptsRef = useRef(sentPrompts);
   const activeThread = threads.find((t) => t.id === activeId) ?? null;
+  const activeThreadRef = useRef(activeThread);
+  activeThreadRef.current = activeThread;
+  activeIdRef.current = activeId;
+  eventCountRef.current = events.length;
+  sentPromptsRef.current = sentPrompts;
+
+  useEffect(() => {
+    const input = composerRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+  }, [prompt, view]);
+
+  useEffect(() => {
+    stickToBottom.current = true;
+  }, [activeId]);
+
+  useEffect(() => {
+    if (stickToBottom.current && streamRef.current) {
+      streamRef.current.scrollTop = streamRef.current.scrollHeight;
+    }
+  }, [events, sentPrompts, liveText, liveThinking, approval, activeId]);
+
+  useEffect(() => {
+    if (!showNewModal) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const modal = modalRef.current;
+    const focusable = () => Array.from(modal?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex='0']") ?? []);
+    focusable()[0]?.focus();
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setShowNewModal(false);
+      if (e.key !== "Tab") return;
+      const elements = focusable();
+      const first = elements[0];
+      const last = elements[elements.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+    }
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); previous?.focus(); };
+  }, [showNewModal]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -188,7 +313,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         codeApi.listProviders(),
       ]);
       setUnauth(false);
-      setThreads(list);
+      setThreads((previous) => {
+        if (!historyLoadedRef.current) return list;
+        const ids = new Set(list.map((thread) => thread.id));
+        return [...list, ...previous.filter((thread) => !ids.has(thread.id))]
+          .sort(newestThreadFirst);
+      });
+      if (!historyLoadedRef.current) setHasMoreThreads(list.length === 200);
       setRepos(repoList);
       setProviders(provList);
       const savedDefault = provList.find((p) => p.provider !== "github" && p.is_default)
@@ -196,6 +327,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       if (savedDefault) {
         setNewProvider(savedDefault.provider);
         setNewModel(savedDefault.default_model || defaultModelForProvider(savedDefault.provider));
+        setNewEffort("off");
       }
       if (list.length === 0) {
         setView((v) => (v === "settings" ? "settings" : "onboarding"));
@@ -213,6 +345,32 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       setLoaded(true);
     }
   }, []);
+
+  const loadMoreThreads = useCallback(async () => {
+    const cursor = threads.at(-1);
+    if (!cursor || historyLoadingRef.current || !hasMoreThreads) return;
+    historyLoadingRef.current = true;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const page = await codeApi.listThreads(cursor);
+      if (page.length === 200 && page.at(-1)?.id === cursor.id) {
+        throw new Error("Thread history could not advance. Try loading again.");
+      }
+      historyLoadedRef.current = true;
+      setThreads((previous) => {
+        const ids = new Set(previous.map((thread) => thread.id));
+        return [...previous, ...page.filter((thread) => !ids.has(thread.id))]
+          .sort(newestThreadFirst);
+      });
+      setHasMoreThreads(page.length === 200);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "Could not load more threads.");
+    } finally {
+      historyLoadingRef.current = false;
+      setHistoryLoading(false);
+    }
+  }, [threads, hasMoreThreads]);
 
   async function refreshSettings() {
     try {
@@ -261,11 +419,12 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   useEffect(() => {
     if (!activeId) return;
     setEvents([]);
-    setSentPrompts([]);
+    setSentPrompts(sessionPromptsRef.current.get(activeId) ?? []);
     setLiveText("");
     setLiveThinking("");
     setApproval(null);
     setDiff(null);
+    setRewindPending(null);
     lastSeqRef.current = 0;
 
     let cancelled = false;
@@ -277,20 +436,34 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       setWsState((prev) => (prev === "open" ? "reconnecting" : "connecting"));
       const ws = new WebSocket(codeApi.threadWsUrl(activeId, lastSeqRef.current));
       wsRef.current = ws;
+      socketThreadRef.current = activeId;
       ws.onopen = () => {
         retryMs = 1000;
         setWsState("open");
-        if (queuedPromptRef.current) {
-          const text = queuedPromptRef.current;
-          queuedPromptRef.current = null;
-          ws.send(JSON.stringify({ kind: "prompt", text }));
-          setSentPrompts((prev) => [...prev, text]);
-        }
       };
       ws.onmessage = (msg) => {
+        if (cancelled || socketThreadRef.current !== activeId) return;
         try {
           const ev = JSON.parse(msg.data as string) as StreamEvent;
+          if (ev.kind === "error") setRewindPending(null);
           if (ev.seq > lastSeqRef.current) lastSeqRef.current = ev.seq;
+          if (ev.kind === "error" && ev.seq === 0 && String(ev.payload.message ?? "").includes("Runner is offline")) {
+            const pending = unacknowledgedPromptRef.current;
+            if (pending?.threadId === activeId) {
+              unacknowledgedPromptRef.current = null;
+              setPrompt((draft) => draft && draft !== pending.text ? `${pending.text}\n\n${draft}` : pending.text);
+              setSentPrompts((prev) => {
+                return prev.filter((p) => p.requestId !== pending.requestId);
+              });
+            }
+            setError("The runner is offline. Your draft is preserved. Try sending again.");
+            return;
+          }
+          if (ev.kind !== "error") unacknowledgedPromptRef.current = null;
+          if (ev.kind === "user_prompt" && ev.payload.request_id) {
+            const requestId = String(ev.payload.request_id);
+            setSentPrompts((prev) => prev.filter((prompt) => prompt.requestId !== requestId));
+          }
           if (ev.kind === "text_delta") {
             setLiveText((prev) => prev + String(ev.payload.text ?? ""));
             return;
@@ -302,7 +475,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           if (ev.kind === "done") {
             setLiveText("");
             setLiveThinking("");
+            setDiffRevision((revision) => revision + 1);
             void refreshAll();
+          }
+          if (ev.kind === "rewound") setDiffRevision((revision) => revision + 1);
+          if (ev.kind === "state_changed" && ev.payload.state) {
+            const state = String(ev.payload.state);
+            setThreads((prev) => prev.map((thread) => thread.id === activeId ? { ...thread, agent_state: state } : thread));
           }
           if (ev.kind === "approval_required") {
             setApproval({
@@ -318,7 +497,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         }
       };
       ws.onclose = () => {
-        if (wsRef.current === ws) wsRef.current = null;
+        if (wsRef.current === ws) { wsRef.current = null; socketThreadRef.current = null; }
         if (cancelled) return;
         setWsState("reconnecting");
         timer = window.setTimeout(() => {
@@ -331,30 +510,104 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     connect();
     return () => {
       cancelled = true;
+      sessionPromptsRef.current.set(activeId, sentPromptsRef.current);
       if (timer !== undefined) window.clearTimeout(timer);
       wsRef.current?.close();
       wsRef.current = null;
+      socketThreadRef.current = null;
     };
   }, [activeId, refreshAll]);
 
+  useEffect(() => {
+    if (!activeId || wsState !== "open" || !activeThread || (activeThread.runner_mode === "agent37" && activeThread.sandbox_state !== "running")) return;
+    let cancelled = false;
+    void codeApi.getDiff(activeId).then((result) => {
+      if (!cancelled && activeIdRef.current === activeId) setDiff(result);
+    }).catch(() => {
+      // A sleeping or disconnected runner cannot provide a live workspace diff.
+    });
+    return () => { cancelled = true; };
+  }, [activeId, wsState, activeThread?.runner_mode, activeThread?.sandbox_state, diffRevision]);
+
   const sendCmd = useCallback((cmd: Record<string, unknown>) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      setError("Runner socket is not connected yet — wake sandbox or start `ruy runner`.");
-      return;
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || socketThreadRef.current !== activeIdRef.current) {
+      setError("The thread connection is unavailable. Try again when it reconnects.");
+      return false;
     }
     setError(null);
     wsRef.current.send(JSON.stringify(cmd));
+    return true;
+  }, []);
+
+  const ensureRunnerReady = useCallback(async (thread: ThreadRow) => {
+    if (thread.runner_mode !== "agent37") return;
+    const alreadyReady = thread.sandbox_state === "running" && (await codeApi.threadReady(thread.id)).ready;
+    if (!alreadyReady) {
+      setSendPhase("waking");
+      await codeApi.wakeThread(thread.id);
+      setThreads((prev) => prev.map((t) => t.id === thread.id ? { ...t, sandbox_state: "running" } : t));
+    }
+    setSendPhase("connecting");
+    for (let attempt = 0; attempt < 45 && activeIdRef.current === thread.id; attempt++) {
+      if ((await codeApi.threadReady(thread.id)).ready) return;
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 1000));
+    }
+    throw new Error("The sandbox is still connecting. Try again.");
   }, []);
 
   const sendPromptText = useCallback(
-    (text: string) => {
+    async (text: string) => {
       const clean = text.trim();
-      if (!clean) return;
-      setSentPrompts((prev) => [...prev, clean]);
-      sendCmd({ kind: "prompt", text: clean });
+      const thread = activeThreadRef.current;
+      if (!clean || !thread || sendingRef.current) return false;
+      sendingRef.current = true;
+      setError(null);
+      try {
+        await ensureRunnerReady(thread);
+        if (activeIdRef.current !== thread.id) return false;
+        const requestId = crypto.randomUUID();
+        if (!sendCmd({ kind: "prompt", text: clean, request_id: requestId })) return false;
+        setDiff(null);
+        unacknowledgedPromptRef.current = { threadId: thread.id, text: clean, requestId };
+        setSentPrompts((prev) => [...prev, { text: clean, afterEvent: eventCountRef.current, requestId }]);
+        return true;
+      } catch (err) {
+        if (activeIdRef.current === thread.id) setError(friendlyError(err instanceof Error ? err.message : "Could not send message. Try again."));
+        return false;
+      } finally {
+        sendingRef.current = false;
+        setSendPhase(null);
+      }
     },
-    [sendCmd],
+    [ensureRunnerReady, sendCmd],
   );
+
+  async function rewindTurn(id: string) {
+    const thread = activeThreadRef.current;
+    if (!thread || sendingRef.current) return;
+    if (!window.confirm("Rewind the latest turn? Files changed since its checkpoint will be restored. Changes made after that checkpoint may be lost.")) return;
+    sendingRef.current = true;
+    setError(null);
+    try {
+      await ensureRunnerReady(thread);
+      if (activeIdRef.current === thread.id && sendCmd({ kind: "rewind", steps: 1 })) setRewindPending(id);
+    } catch (err) {
+      if (activeIdRef.current === thread.id) setError(friendlyError(err instanceof Error ? err.message : "Could not rewind turn."));
+    } finally {
+      sendingRef.current = false;
+      setSendPhase(null);
+    }
+  }
+
+  useEffect(() => {
+    if (sendingRef.current || wsState !== "open" || !activeId || queuedPromptRef.current?.threadId !== activeId || socketThreadRef.current !== activeId || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    const text = queuedPromptRef.current.text;
+    queuedPromptRef.current = null;
+    setPrompt(text);
+    void sendPromptText(text).then((sent) => {
+      if (sent) setPrompt((draft) => draft === text ? "" : draft);
+    });
+  }, [activeId, wsState, sendPhase, sendPromptText]);
 
   async function handleCreateThread() {
     setCreating(true);
@@ -370,23 +623,21 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         repoId = saved.id;
       }
       const created = await codeApi.createThread({
-        title: newPrompt.trim().slice(0, 60) || newRepoSlug.trim() || `Thread ${threads.length + 1}`,
+        title: newTitle.trim() || newRepoSlug.trim() || (repos.find((repo) => repo.id === repoId)?.full_name ?? `Thread ${threads.length + 1}`),
         repo_id: repoId,
         base_branch: newBranch.trim() || "main",
         runner_mode: newMode,
         provider: newProvider,
         model: newModel,
+        reasoning_effort: newEffort,
       });
-      if (newPrompt.trim()) queuedPromptRef.current = newPrompt.trim();
+      if (newPrompt.trim()) queuedPromptRef.current = { threadId: created.id, text: newPrompt.trim() };
       setThreads((prev) => [created, ...prev]);
       setActiveId(created.id);
       setShowNewModal(false);
       setNewPrompt("");
+      setNewTitle("");
       setView("threads");
-      if (newMode === "agent37") {
-        await codeApi.wakeThread(created.id);
-        await refreshAll();
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start thread");
     } finally {
@@ -398,20 +649,10 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     if (!activeId) return;
     try {
       setError(null);
-      setDiff(await codeApi.getDiff(activeId));
+      const result = await codeApi.getDiff(activeId);
+      if (activeIdRef.current === activeId) setDiff(result);
     } catch (err) {
       setError(friendlyError(err instanceof Error ? err.message : "Could not load diff"));
-    }
-  }
-
-  async function handleWake() {
-    if (!activeId) return;
-    try {
-      setError(null);
-      await codeApi.wakeThread(activeId);
-      await refreshAll();
-    } catch (err) {
-      setError(friendlyError(err instanceof Error ? err.message : "Failed to wake sandbox"));
     }
   }
 
@@ -446,7 +687,18 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     );
   }
 
-  const timeline = buildTimeline(events);
+  const timeline = buildTimeline(events, sentPrompts);
+  const isRunning = !!activeThread
+    && (activeThread.runner_mode === "local" || activeThread.sandbox_state === "running")
+    && wsState === "open"
+    && ["running", "streaming", "awaiting_approval"].includes(activeThread.agent_state);
+  const lastResponse = timeline.at(-1)?.kind === "assistant" ? timeline.at(-1)?.id : undefined;
+  const groups: TimelineItem[][] = [];
+  for (const item of timeline) {
+    const last = groups[groups.length - 1];
+    if (item.kind === "tool" && last?.[0].kind === "tool") last.push(item);
+    else groups.push([item]);
+  }
   const isWide = view === "settings" || view === "onboarding";
 
   return (
@@ -473,7 +725,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 aria-label="Collapse sidebar"
                 onClick={() => setSidebarCollapsed(true)}
               >
-                ◧
+                <CodeIcon name="sidebar" size={17} />
               </button>
               <AppMenuButton />
             </div>
@@ -482,10 +734,9 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             <button
               type="button"
               className="code-btn primary"
-              style={{ flex: 1 }}
               onClick={() => setShowNewModal(true)}
             >
-              + New thread
+              <CodeIcon name="plus" size={16} /> New thread
             </button>
             <button
               type="button"
@@ -493,42 +744,33 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               onClick={() => setView("onboarding")}
               title="Setup guide"
             >
-              Guide
+              <CodeIcon name="book" size={16} /> Guide
             </button>
           </div>
-          <div className="code-thread-list">
-            {threads.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`code-thread-item${t.id === activeId && view === "threads" ? " is-active" : ""}`}
-                onClick={() => {
-                  setActiveId(t.id);
-                  setView("threads");
-                  setMobilePane("chat");
-                }}
-              >
-                <div className="code-thread-title">{t.title}</div>
-                <div className="code-thread-meta">
-                  <span className={`code-pill ${t.agent_state}`}>{t.agent_state}</span>
-                  <span>{t.runner_mode === "agent37" ? "cloud" : "local"}</span>
-                  {t.branch_name && <span>{t.branch_name}</span>}
-                </div>
-              </button>
-            ))}
-            {loaded && threads.length === 0 && (
-              <div style={{ padding: "12px 10px", fontSize: 12.5, color: "var(--color-muted)" }}>
-                No threads yet. Follow the setup guide to start your first one.
-              </div>
-            )}
-          </div>
+          <ThreadHistory
+            threads={threads}
+            repos={repos}
+            activeId={activeId}
+            activePromptText={[...events.filter((event) => event.kind === "user_prompt").map((event) => String(event.payload.text ?? "")), ...sentPrompts.map((prompt) => prompt.text)].join("\n")}
+            selected={view === "threads"}
+            loaded={loaded}
+            hasMore={hasMoreThreads}
+            loadingMore={historyLoading}
+            error={historyError}
+            onLoadMore={() => void loadMoreThreads()}
+            onSelect={(id) => {
+              setActiveId(id);
+              setView("threads");
+              setMobilePane("chat");
+            }}
+          />
           <button
             type="button"
             className="suite-settings-entry"
             aria-current={view === "settings" ? "page" : undefined}
             onClick={() => setView("settings")}
           >
-            Settings &amp; keys
+            <CodeIcon name="settings" size={17} /> Settings &amp; keys
           </button>
         </aside>
 
@@ -546,7 +788,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               repos={repos}
               onProviderSaved={refreshAll}
               onThreadStarted={(thread, initialPrompt) => {
-                if (initialPrompt) queuedPromptRef.current = initialPrompt;
+                if (initialPrompt) queuedPromptRef.current = { threadId: thread.id, text: initialPrompt };
                 setThreads((prev) => [thread, ...prev]);
                 setActiveId(thread.id);
                 setView("threads");
@@ -583,21 +825,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               <h3>BYOK Model Providers &amp; AI Gateways (0% Markup)</h3>
               <div className="code-row" style={{ marginBottom: 8 }}>
                 <select className="code-select" value={newKeyProvider} onChange={(e) => setNewKeyProvider(e.target.value)}>
-                  {[
-                    ["openrouter", "OpenRouter"],
-                    ["vercel", "Vercel AI Gateway"],
-                    ["cloudflare", "Cloudflare AI Gateway"],
-                    ["anthropic", "Anthropic"],
-                    ["openai", "OpenAI"],
-                    ["gemini", "Google Gemini"],
-                    ["deepseek", "DeepSeek"],
-                    ["xai", "xAI"],
-                    ["opencode-go", "OpenCode Go"],
-                    ["custom", "Custom OpenAI-Compatible"],
-                    ["github", "GitHub Token (private repos & PRs)"],
-                  ].map(([id, label]) => (
-                    <option key={id} value={id}>{label}</option>
-                  ))}
+                  {MODEL_PROVIDERS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                  <option value="github">GitHub Token (private repos &amp; PRs)</option>
                 </select>
                 <input
                   type="password"
@@ -768,15 +997,15 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                       aria-label="Expand sidebar"
                       onClick={() => setSidebarCollapsed(false)}
                     >
-                      ◧
+                      <CodeIcon name="sidebar" />
                     </button>
                   )}
                   <AppMenuButton />
-                  <strong>{activeThread?.title ?? "Select a thread"}</strong>
+                  <strong className="code-topbar-title">{activeThread?.title ?? "Workspace"}</strong>
                   {activeThread && (
-                    <span className="code-topbar-meta">
-                      {activeThread.provider}/{activeThread.model} · {activeThread.sandbox_state}
-                      {wsState === "reconnecting" ? " · reconnecting…" : ""}
+                    <span className="code-topbar-meta" role="img" title={`Sandbox ${activeThread.sandbox_state}; connection ${wsState}`} aria-label={`Sandbox ${activeThread.sandbox_state}; connection ${wsState}`}>
+                      <span className={`code-connection-dot ${wsState === "open" ? "is-connected" : ""}`} />
+                      <span className="code-topbar-status-text">{wsState === "open" ? `Sandbox ${activeThread.sandbox_state}` : wsState}</span>
                     </span>
                   )}
                 </div>
@@ -784,71 +1013,76 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   <div className="code-row">
                     <button
                       type="button"
-                      className="code-btn code-tablet-toggle"
-                      onClick={() => setInspectorOpen((o) => !o)}
+                      className="code-btn code-inspector-toggle"
+                      aria-expanded={inspectorOpen}
+                      onClick={() => {
+                        if (window.matchMedia("(max-width: 819px)").matches) setMobilePane("inspector");
+                        else setInspectorOpen((o) => !o);
+                      }}
                     >
-                      {inspectorOpen ? "Hide Review" : "Review / Portal"}
-                    </button>
-                    {activeThread.runner_mode === "agent37" && (
-                      <button type="button" className="code-btn" onClick={() => void handleWake()}>
-                        Wake Sandbox
-                      </button>
-                    )}
-                    <button type="button" className="code-btn" onClick={() => sendCmd({ kind: "rewind", steps: 1 })}>
-                      Rewind
-                    </button>
-                    <button type="button" className="code-btn" onClick={() => sendCmd({ kind: "cancel" })}>
-                      Stop
-                    </button>
-                    <button type="button" className="code-btn primary" onClick={() => void handleOpenPr()}>
-                      {activeThread.pr_url ? "View PR" : "Open PR"}
+                      <CodeIcon name="panel" size={16} /> {inspectorOpen ? "Hide review" : "Review"}
                     </button>
                   </div>
                 )}
               </header>
 
-              <div className="code-stream">
-                {error && <div className="code-card approval">{error}</div>}
-                {sentPrompts.map((p, i) => (
-                  <div key={`u-${i}`} className="code-card user">
-                    <div className="code-label">You</div>
-                    {p}
+              <div className="code-stream" ref={streamRef} onScroll={(e) => {
+                const el = e.currentTarget;
+                stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              }}>
+                {!events.length && !sentPrompts.length && !liveText && !liveThinking && !approval && !error && (
+                  <div className="code-welcome">
+                    <div className="code-welcome-mark"><CodeIcon name="terminal" size={30} /></div>
+                    <div className="code-welcome-kicker">Prefill Code</div>
+                    <h1>What should we build?</h1>
+                    <p>Describe a task and your coding agent can explore the workspace, make changes, and run checks.</p>
+                    <div className="code-suggestions">
+                      {([
+                        ["spark", "Build a feature", "Implement a feature in this repository."],
+                        ["bug", "Fix a bug", "Investigate and fix a bug in this repository."],
+                        ["test", "Run tests", "Run the test suite and investigate any failures."],
+                      ] as const).map(([icon, title, text]) => (
+                        <button key={title} type="button" onClick={() => { setPrompt(text); composerRef.current?.focus(); }}>
+                          <CodeIcon name={icon} size={18} /><span>{title}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                ))}
-                {timeline.map((item) =>
-                  item.kind === "tool" ? (
-                    <details key={item.id} className="code-card tool" open={item.status === "running"}>
-                      <summary className="code-tool-summary">
-                        <span>{item.title}</span>
-                        <span className={`code-pill ${item.status === "running" ? "running" : ""}`}>
-                          {item.status}
-                        </span>
-                      </summary>
-                      {item.body && <pre className="code-tool-body">{item.body}</pre>}
-                    </details>
+                )}
+                {error && <div className="code-card approval" role="alert">{error}</div>}
+                {groups.map((group) => {
+                  const item = group[0];
+                  if (group.length > 1) return <ToolGroup key={item.id} items={group} />;
+                  return item.kind === "user" ? (
+                    <div key={item.id} className="code-card user">
+                      <div className="code-label">You</div>
+                      {item.body}
+                    </div>
+                  ) : item.kind === "tool" ? (
+                    <ToolCard key={item.id} title={item.title} body={item.body} status={item.status} />
                   ) : item.kind === "assistant" ? (
-                    <div key={item.id} className="code-card">
-                      <div className="code-label">ruy</div>
-                      <MarkdownView text={item.body} />
+                    <div key={item.id} className="code-response-turn">
+                      <ResponseCard text={item.body} />
+                      {!!item.changes?.length && <TurnChanges changes={item.changes} />}
+                      {item.id === lastResponse && !isRunning && rewindPending !== item.id && (
+                        <button type="button" className="code-turn-action" disabled={!!sendPhase} onClick={() => void rewindTurn(item.id)}>Rewind turn</button>
+                      )}
                     </div>
                   ) : (
-                    <div key={item.id} className="code-card approval">
-                      <strong>{item.title}</strong>: {item.body}
-                    </div>
-                  ),
-                )}
+                    <StatusCard key={item.id} title={item.title} body={item.body} />
+                  );
+                })}
                 {liveThinking && (
-                  <details className="code-card tool">
-                    <summary className="code-tool-summary">Thinking...</summary>
-                    <pre className="code-tool-body">{liveThinking}</pre>
-                  </details>
+                  <ToolCard title="Thinking" body={liveThinking} status="running" />
                 )}
                 {liveText && (
-                  <div className="code-card">
-                    <div className="code-label">ruy</div>
-                    <MarkdownView text={liveText} />
-                  </div>
+                  <ResponseCard text={liveText} streaming />
                 )}
+                {diff && !isRunning && <WorkspaceChanges diff={diff} onReview={() => {
+                  setRightTab("review");
+                  setInspectorOpen(true);
+                  if (window.matchMedia("(max-width: 819px)").matches) setMobilePane("inspector");
+                }} />}
                 {approval && (
                   <div className="code-card approval">
                     <div className="code-label">Approval required · {approval.risk}</div>
@@ -893,20 +1127,40 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
 
               <form
                 className="code-composer"
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   if (!prompt.trim()) return;
-                  sendPromptText(prompt);
-                  setPrompt("");
+                  const submitted = prompt;
+                  if (await sendPromptText(submitted)) setPrompt((draft) => draft === submitted ? "" : draft);
                 }}
               >
-                <input
-                  className="code-input"
-                  placeholder="Ask ruy to implement a feature, fix a bug, or run tests..."
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-                <button type="submit" className="code-btn primary">Send</button>
+                <div className="code-compose-box">
+                  <textarea
+                    ref={composerRef}
+                    className="code-compose-input"
+                    aria-label="Message Prefill Code"
+                    placeholder="Ask Prefill Code to do something…"
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    rows={1}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        e.currentTarget.form?.requestSubmit();
+                      }
+                    }}
+                  />
+                  <div className="code-compose-footer">
+                    <span role="status">{sendPhase === "waking" ? "Waking sandbox…" : sendPhase === "connecting" ? "Connecting to sandbox…" : activeThread ? activeThread.model : "No thread selected"}</span>
+                    <div className="code-row">
+                      {isRunning && <button type="button" className="code-btn" onClick={() => sendCmd({ kind: "cancel" })}>Stop</button>}
+                      <button type="submit" className="code-send" aria-label="Send message" disabled={!prompt.trim() || !activeThread || !!sendPhase}>
+                        <CodeIcon name="arrow" size={17} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="code-compose-hint">Enter to send <span>·</span> Shift + Enter for a new line</div>
               </form>
             </main>
 
@@ -928,6 +1182,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     Live Portal
                   </button>
                 </div>
+                {activeThread && <button type="button" className="code-btn" onClick={() => void handleOpenPr()}>{activeThread.pr_url ? "View PR" : "Open PR"}</button>}
               </div>
               {rightTab === "review" ? (
                 <ReviewPanel
@@ -936,7 +1191,14 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   onSendReview={(reviewPrompt) => sendPromptText(reviewPrompt)}
                 />
               ) : activeId ? (
-                <PortalPanel threadId={activeId} onVisualComment={(note) => sendPromptText(note)} />
+                <PortalPanel threadId={activeId} onVisualComment={(note) => {
+                  void sendPromptText(note).then((sent) => {
+                    if (!sent) {
+                      setPrompt((draft) => draft ? `${draft}\n\n${note}` : note);
+                      setMobilePane("chat");
+                    }
+                  });
+                }} />
               ) : (
                 <div style={{ padding: 16, fontSize: 12.5, color: "var(--color-muted)" }}>
                   Select a thread to open its Portal.
@@ -988,8 +1250,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
 
         {showNewModal && (
           <div className="code-modal-backdrop" onClick={() => setShowNewModal(false)}>
-            <div className="code-modal" onClick={(e) => e.stopPropagation()}>
-              <div className="code-label" style={{ marginBottom: 0 }}>New coding thread</div>
+            <div className="code-modal" ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="code-new-thread-title" onClick={(e) => e.stopPropagation()}>
+              <h2 id="code-new-thread-title">New coding thread</h2>
+              <p className="code-modal-description">Choose a workspace and model for your coding task.</p>
+              <label className="code-field-label">
+                Thread title <span>(optional, visible in history)</span>
+                <input className="code-input" value={newTitle} maxLength={100} onChange={(e) => setNewTitle(e.target.value)} placeholder="e.g. Improve API tests" />
+              </label>
               <div className="code-row">
                 <button
                   type="button"
@@ -1001,7 +1268,10 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 <button
                   type="button"
                   className={`code-file-chip${newMode === "local" ? " is-active" : ""}`}
-                  onClick={() => setNewMode("local")}
+                  onClick={() => {
+                    setNewMode("local");
+                    setNewEffort((effort) => ["low", "medium", "high", "off"].includes(effort) ? effort : "off");
+                  }}
                 >
                   Local Runner
                 </button>
@@ -1039,27 +1309,16 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   onChange={(e) => setNewBranch(e.target.value)}
                 />
               </div>
-              <div className="code-row">
-                <select
-                  className="code-select"
-                  value={newProvider}
-                  onChange={(e) => {
-                    const p = e.target.value;
-                    setNewProvider(p);
-                    setNewModel(defaultModelForProvider(p));
-                  }}
-                >
-                  {["opencode-go", "openrouter", "vercel", "cloudflare", "anthropic", "openai", "gemini", "deepseek", "xai", "custom"].map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
-                <input
-                  className="code-input"
-                  placeholder="Model name"
-                  value={newModel}
-                  onChange={(e) => setNewModel(e.target.value)}
-                />
-              </div>
+              <ModelPicker
+                value={{ provider: newProvider, model: newModel, effort: newEffort }}
+                providers={providers}
+                cloud={newMode === "agent37"}
+                onChange={({ provider, model, effort }) => {
+                  setNewProvider(provider);
+                  setNewModel(model);
+                  setNewEffort(effort);
+                }}
+              />
               <textarea
                 className="code-textarea"
                 placeholder="Initial task prompt (optional)"
@@ -1073,7 +1332,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 <button
                   type="button"
                   className="code-btn primary"
-                  disabled={creating}
+                  disabled={creating || !newModel.trim()}
                   onClick={() => void handleCreateThread()}
                 >
                   {creating ? "Starting..." : "Start thread"}
