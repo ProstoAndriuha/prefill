@@ -1,3 +1,4 @@
+import { SuiteWordmark } from "../../../../../prefill-web/src/SuiteWordmark";
 import { removeReading } from "./storage";
 import { bookKey, format as bookFormat, type RecordRow } from "./books/model";
 import { AppMenuButton } from "../AppRail";
@@ -404,11 +405,8 @@ function AccountMenu({ me, onAccount, onSettings, onLogout }: { me: Me; onAccoun
   return (
     <div className="account-menu-wrap" ref={wrap}>
       <button type="button" className="account-btn" aria-haspopup="menu" aria-expanded={open} aria-label="Account menu" title={me.user.email} onClick={() => setOpen((v) => !v)}>
-        <span aria-hidden className="account-avatar">
-          {initial}
-        </span>
+        <span aria-hidden className="account-avatar" data-initial={initial} />
         <span className="max-lg:hidden">Account</span>
-        <span aria-hidden>▾</span>
       </button>
       {open && (
         <div role="menu" className="account-menu" aria-label="Account">
@@ -507,7 +505,7 @@ function DocsHome({ docs, onOpen, onCreate, onTemplate }: { docs: Item[]; onOpen
           <h2 id="docs-recent">Recent documents</h2>
         </div>
         {recent.length === 0 ? (
-          <p className="home-empty">No documents yet. Start from a blank page or pick a template below.</p>
+          <p className="home-empty">No documents yet. Start from a blank page or choose a template.</p>
         ) : (
           <div className="recent-cards">
             {recent.map((i) => {
@@ -601,7 +599,7 @@ function SheetsHome({ sheets, onOpen, onCreate, onTemplate }: { sheets: Item[]; 
           <h2 id="sheets-recent">Recent spreadsheets</h2>
         </div>
         {recent.length === 0 ? (
-          <p className="home-empty">No spreadsheets yet. Start blank or pick a template below.</p>
+          <p className="home-empty">No spreadsheets yet. Start blank or choose a template.</p>
         ) : (
           <div className="recent-cards">
             {recent.map((i) => (
@@ -1238,7 +1236,7 @@ export default function Suite(props: Props) {
   ) : (
     <label className="file-search">
       <BrowserIcon name="search" />
-      <input ref={query} className="search" aria-label="Search files" placeholder="Search files" value={search} onChange={(e) => find(e.target.value)} />
+      <input ref={query} className="search" aria-label="Search files" placeholder={phone ? "Search" : "Search files"} value={search} onChange={(e) => find(e.target.value)} />
       {search ? <button type="button" aria-label="Clear search" onClick={() => (find(""), query.current?.focus())}>×</button> : !phone && <kbd>{modKey} K</kbd>}
     </label>
   );
@@ -1299,11 +1297,7 @@ export default function Suite(props: Props) {
             ← <span className="max-sm:hidden">Back</span>
           </button>
         )}
-        <span className="prefill-brand">
-          <PrefillMark />
-          <span>prefill</span>
-          <span className="prefill-brand-app">{view === "Home" && !current ? "Home" : app === "drive" ? "Drive" : app === "docs" ? "Docs" : "Sheets"}</span>
-        </span>
+        <SuiteWordmark product={view === "Home" && !current ? "Home" : app === "drive" ? "Drive" : app === "docs" ? "Docs" : "Sheets"} />
         {view === "Home" && !current ? homeSearch : titleEl}
         <span className="status" aria-live="polite" key={status}>
           {status}
@@ -1534,6 +1528,7 @@ export default function Suite(props: Props) {
                   ] as [string, IconName][])) as [string, IconName][]).map(([v, icon]) => (
                 <button
                   key={v}
+                  className="suite-nav-item"
                   data-on={view === v && !folder}
                   aria-current={view === v && !folder ? "page" : undefined}
                   onClick={() => {
@@ -1552,6 +1547,8 @@ export default function Suite(props: Props) {
                 {SMART_FOLDERS.map(([v, icon]) => (
                   <button
                     key={v}
+                    className="suite-nav-item"
+                    aria-current={view === v ? "page" : undefined}
                     data-on={view === v}
                     onClick={() => {
                       home("", v);
@@ -1571,6 +1568,8 @@ export default function Suite(props: Props) {
                 {folders.map((f) => (
                   <button
                     key={f.id}
+                    className="suite-nav-item"
+                    aria-current={folder === f.id ? "page" : undefined}
                     data-on={folder === f.id}
                     onClick={() => {
                       home(f.id);
@@ -2464,16 +2463,5 @@ function FileDialog({
         </div>
       </div>
     </Modal>
-  );
-}
-
-
-/** The prefill pixel mark, used on Home's own header. */
-function PrefillMark() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 8 8" shapeRendering="crispEdges" aria-hidden className="prefill-mark">
-      <rect width="8" height="8" fill="currentColor" />
-      <path fill="var(--color-paper, #f7f6f2)" d="M1 1h4v1H1zM1 2h1v5H1zM5 2h1v2H5zM2 4h3v1H2zM6 6h1v1H6z" />
-    </svg>
   );
 }

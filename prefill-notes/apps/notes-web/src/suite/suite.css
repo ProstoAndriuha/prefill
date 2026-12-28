@@ -1,5 +1,6 @@
 .suite {
   --line: 1px solid var(--color-hair);
+  --hair: var(--color-hair);
   --paper: var(--color-paper);
   --ink: var(--color-ink);
   --side: var(--color-side);
@@ -133,14 +134,14 @@
     font-size: 13px;
     margin-top: 5px;
   }
-  nav,
-  .folders {
+  .rail nav,
+  .rail .folders {
     border-top: var(--line);
     margin: 18px 0 6px;
     padding: 14px 0;
   }
-  nav button,
-  .folders button,
+  .rail nav button,
+  .rail .folders button,
   .choice,
   .docoutline button {
     display: block;
@@ -155,11 +156,11 @@
     align-items: center;
     gap: 8px;
   }
-  nav button svg,
-  .folders button svg {
+  .rail nav button svg,
+  .rail .folders button svg {
     flex: none;
   }
-  nav button {
+  .rail nav button {
     min-height: 32px;
   }
   small,
@@ -1257,17 +1258,6 @@ html[data-accent="mono"] .suite { --brand: var(--ink); }
 .suite .rail .folders button[data-on="true"]::before { z-index: -1; background: var(--color-ink); }
 .suite .rail nav button[data-on="true"]::after,
 .suite .rail .folders button[data-on="true"]::after { z-index: -2; background: var(--brand); transform: translate(2px, 2px); }
-nav[aria-label="Settings"] button[aria-current="true"] {
-  position: relative; z-index: 0; background: transparent; box-shadow: none;
-  color: var(--color-paper); font-weight: 600;
-}
-nav[aria-label="Settings"] button[aria-current="true"]::before,
-nav[aria-label="Settings"] button[aria-current="true"]::after {
-  content: ""; position: absolute; inset: 1px 2px; z-index: -1; pointer-events: none;
-  clip-path: polygon(0 3px, 3px 3px, 3px 0, calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px));
-}
-nav[aria-label="Settings"] button[aria-current="true"]::before { background: var(--color-ink); }
-nav[aria-label="Settings"] button[aria-current="true"]::after { background: var(--brand); transform: translate(2px, 2px); z-index: -2; }
 .suite .rail .quota:hover { background: var(--color-hair); }
 .suite .rail .folder-ico { display: inline-flex; width: 16px; justify-content: center; flex: none; }
 .suite .rail-count { margin-left: auto; font: 10.5px var(--font-mono); color: var(--muted); }
@@ -1276,7 +1266,8 @@ nav[aria-label="Settings"] button[aria-current="true"]::after { background: var(
 .suite .mast { min-height: 52px; gap: 8px; padding: 8px 14px; }
 .suite .mast-back { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 4px 8px; }
 .suite .mast .title { min-width: 60px; font-size: 14px; font-weight: 550; border: 1px solid transparent; background: transparent; padding: 5px 6px; }
-.suite .mast .title:hover, .suite .mast .title:focus { border-color: var(--line); background: var(--paper); outline: none; }
+.suite .mast .title:hover, .suite .mast .title:focus { border-color: var(--color-hair); background: var(--paper); }
+.suite .mast .title:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .suite .title-btn { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 38px; padding: 0 8px; border: 1px solid var(--line); background: var(--paper); font-size: 14px; font-weight: 550; text-align: left; }
 .suite .title-btn span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suite .title-btn-caret { flex: none; font-size: 11px; color: var(--muted); }
@@ -1287,6 +1278,8 @@ nav[aria-label="Settings"] button[aria-current="true"]::after { background: var(
 .suite .mast-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; min-width: 210px; }
 .suite .account-menu-wrap { position: relative; flex: none; }
 .suite .account-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 8px; border: 1px solid var(--line); background: var(--paper); font-size: 13px; }
+.suite .account-avatar::before { content: attr(data-initial); }
+.suite .account-btn::after { content: "▾"; color: var(--muted); }
 .suite .account-avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; background: var(--ink); color: var(--paper); font: 600 12px var(--font-mono); }
 .suite .account-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 50; width: 250px; border: 1px solid var(--ink); background: var(--paper); box-shadow: 3px 3px 0 var(--ink); padding: 4px; }
 .suite .account-menu-who { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 10px; border-bottom: var(--line); margin-bottom: 4px; font-size: 12.5px; }
@@ -1788,9 +1781,6 @@ body.doc-focus .suite article { border: 0; margin-top: 0; min-height: 100vh; wid
 /* ── Prefill Home dashboard ─────────────────────────────────────────── */
 .suite.suite--rail { padding-left: var(--app-rail-w); }
 .suite[data-product="home"] { --brand: var(--color-ink); }
-.suite .prefill-brand { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-right: 6px; font-size: 18px; font-weight: 640; letter-spacing: -0.035em; }
-.suite .prefill-brand .prefill-mark { display: block; }
-.suite .prefill-brand-app { font: 11px var(--font-mono); font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--color-hair); }
 .suite .mast .home-search { flex: 1 1 auto; width: auto; max-width: 620px; height: 36px; }
 .suite .library--home {
   padding: 26px clamp(18px, 4.5vw, 56px) 40px;
@@ -1994,8 +1984,6 @@ html[data-accent="mono"] .suite .home-empty-mark { background: var(--color-side)
 }
 @media (width < 60rem) {
   .suite .home-search { font-size: 15px; }
-  .suite .prefill-brand { font-size: 16px; gap: 6px; }
-  .suite .prefill-brand-app { display: none; }
   .suite .library--home { padding: 20px 14px 36px; }
   .suite .home-dash { gap: 22px; }
   .suite .home-head { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
@@ -2080,7 +2068,9 @@ html[data-accent="mono"] .suite .home-empty-mark { background: var(--color-side)
   .suite .sheet-bottom-panel > button { min-height: 40px; }
 }
 @media screen and (max-width: 480px) {
-  .suite .mast .prefill-brand { display: none; }
+  .suite .mast .suite-wordmark-name { display: none; }
+  .suite .mast .suite-wordmark { gap: 4px; }
+  .suite .mast .suite-wordmark-product { padding-left: 4px; }
   .suite .doc-tools-compact { justify-content: safe space-between; }
   .suite .listing { padding-inline: 4px; gap: 4px; }
   .suite .sheet-bottom-panel > button { padding-inline: 6px; }
@@ -2097,8 +2087,9 @@ html[data-accent="mono"] .suite .home-empty-mark { background: var(--color-side)
 @media screen and (width < 60rem) {
   .suite .workspace { flex-direction: column; min-height: 0; }
   .suite .library { flex: 1; min-height: 0; overflow-y: auto; padding-inline: clamp(12px,4vw,32px); }
-  .suite .mast > .app-menu-button { order: 2; }
+  .suite .mast > .app-menu-button { order: -1; }
   .suite .mast:has(.app-menu-button:not([hidden])) .account-menu-wrap { display: none; }
+  .suite .mast .suite-wordmark { flex: none; }
   .suite .mast .search { border-radius: 10px; height: 40px; background: var(--side); }
   .suite .mast > button.mast-primary.mobile { width: auto; display: flex; gap: 4px; border-radius: 10px; height: 40px; }
   .suite .primary-label { font-size: 14px; }

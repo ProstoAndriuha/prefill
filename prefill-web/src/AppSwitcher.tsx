@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import "./suite-shell.css";
 import "./touch.css";
 
 // A wide phone in landscape still needs the full width for the editor.

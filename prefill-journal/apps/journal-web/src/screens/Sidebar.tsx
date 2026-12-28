@@ -155,8 +155,8 @@ export function Sidebar({
     <aside className="flex min-h-0 flex-1 flex-col bg-side">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-hair pr-2 pl-4">
         <span className="flex min-w-0 items-center gap-2">
-          <Logo />
           <AppMenuButton />
+          <Logo />
         </span>
         <span className="flex shrink-0">
           <span className="contents max-md:hidden">
@@ -232,7 +232,7 @@ export function Sidebar({
         type="button"
         onClick={onSettings}
         aria-current={place === "settings" ? "page" : undefined}
-        className={`flex h-9 shrink-0 items-center gap-2.5 border-t border-hair px-4 text-[13px] ${place === "settings" ? "bg-ink text-paper" : "text-muted hover:bg-hair/60 hover:text-ink"}`}
+        className="suite-settings-entry"
       >
         <Icon name="settings" />
         Settings
@@ -249,11 +249,11 @@ function Nav({ icon, label, hint, active = false, onClick }: { icon: IconName; l
       type="button"
       aria-current={active ? "page" : undefined}
       onClick={onClick}
-      className={`flex h-8 w-full items-center gap-2 px-2.5 text-left text-[13.5px] pointer-coarse:h-10 pointer-coarse:text-[15px] ${active ? "bg-ink text-paper" : "hover:bg-hair/50"}`}
+      className="suite-nav-item flex h-8 w-full items-center gap-2 px-2.5 text-left text-[13.5px] pointer-coarse:h-10 pointer-coarse:text-[15px]"
     >
       <Icon name={icon} />
       <span className="flex-1">{label}</span>
-      {hint && <span className="font-mono text-[11px] opacity-55 pointer-coarse:hidden">{hint}</span>}
+      {hint && <span className="font-mono text-[11px] text-muted pointer-coarse:hidden">{hint}</span>}
     </button>
   );
 }
@@ -265,7 +265,7 @@ function Row({ active, onClick, children, lead }: { active: boolean; onClick: ()
         type="button"
         aria-current={active ? "page" : undefined}
         onClick={onClick}
-        className={`flex h-8 w-full items-center gap-2 pr-2 pl-9 text-left text-[13px] whitespace-nowrap pointer-coarse:h-10 pointer-coarse:text-[15px] ${active ? "bg-ink text-paper" : "hover:bg-hair/50"}`}
+        className="suite-nav-item flex h-8 w-full items-center gap-2 pr-2 pl-9 text-left text-[13px] whitespace-nowrap pointer-coarse:h-10 pointer-coarse:text-[15px]"
       >
         {lead}
         {children}

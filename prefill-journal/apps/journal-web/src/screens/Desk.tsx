@@ -309,10 +309,11 @@ export function Desk({
         </div>
         <main className={`flex min-h-0 min-w-0 flex-1 flex-col ${showList ? "max-md:hidden" : ""}`}>
           {bare && (
-            <div className={`flex h-10 shrink-0 items-center border-b border-hair px-2 ${sidebar ? "md:hidden" : ""}`}>
+            <div className={`flex h-12 shrink-0 items-center border-b border-hair px-2 ${sidebar ? "md:hidden" : ""}`}>
               <span className="contents md:hidden">
-                <IconBtn icon="chevron-left" label="Back to the list" onClick={() => setShowList(true)} />
                 <AppMenuButton />
+                <IconBtn icon="chevron-left" label="Back to the list" onClick={() => setShowList(true)} />
+                <span className="ml-1 text-[15px] font-semibold tracking-tight">Journal</span>
               </span>
               <span className="contents max-md:hidden">
                 <IconBtn icon="sidebar" label="Show the sidebar (Alt B)" onClick={() => setSidebar(true)} />

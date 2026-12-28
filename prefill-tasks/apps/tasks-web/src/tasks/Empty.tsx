@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 
 /**
- * The shared empty-state panel for full screens: a notched card with a faint dotted paper
- * background, a pixel-art vignette, one clear headline and at most two actions. Keeps every
+ * The shared empty-state panel for full screens: dotted paper, a pixel-art vignette,
+ * one clear headline and at most two actions. Keeps every
  * empty Inbox, list, Today, Upcoming and Logbook screen feeling like part of the same desk.
  */
 export function Empty({ art, title, text, action }: { art: ReactNode; title: string; text: string; action?: ReactNode }) {
   return (
-    <div className="task-empty relative shrink-0 overflow-hidden border border-ink bg-card px-6 py-9 text-center shadow-[4px_4px_0_var(--color-ink)] max-md:shadow-[3px_3px_0_var(--color-ink)]">
+    <div className="task-empty relative shrink-0 overflow-hidden px-6 py-12 text-center max-md:mx-4 max-md:px-3 max-md:py-9">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 opacity-70 [background-image:radial-gradient(var(--color-hair)_1px,transparent_1.2px)] [background-size:14px_14px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_76%)]"
@@ -16,7 +16,7 @@ export function Empty({ art, title, text, action }: { art: ReactNode; title: str
         <div aria-hidden="true" className="mb-5 flex h-[112px] w-[196px] items-center justify-center">
           {art}
         </div>
-        <h2 className="text-[25px] font-semibold leading-[1.15] tracking-[-0.03em] text-ink max-md:text-[22px]">{title}</h2>
+        <h2 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.035em] text-ink max-md:text-[24px]">{title}</h2>
         <p className="mt-2.5 max-w-[360px] text-[14.5px] leading-[1.6] text-muted">{text}</p>
         {action && <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">{action}</div>}
       </div>

@@ -401,7 +401,7 @@ export function Sidebar({
     }
     const excerpt = previews ? excerptOf(p.data, 64) : "";
     return (
-      <li key={p.id} className={active ? "side-page side-page--on flex" : "side-page flex"}>
+      <li key={p.id} className="side-page flex">
         <button
           data-tree-row
           data-page-id={p.id}
@@ -419,7 +419,7 @@ export function Sidebar({
             (x, y) => ((menuAt.current = { x, y }), cm.at(x, y, pageMenu(p))),
           )}
           style={pad(depth)}
-          className={`flex min-h-8 pointer-coarse:min-h-10 pointer-coarse:text-[15px] min-w-0 flex-1 cursor-grab items-center gap-2 py-1 pr-2 text-left text-[13.5px] active:cursor-grabbing ${drag?.id === p.id ? "opacity-40" : ""} ${active ? "" : "hover:bg-hair/50"}`}
+          className={`suite-nav-item flex min-h-8 pointer-coarse:min-h-10 pointer-coarse:text-[15px] min-w-0 flex-1 cursor-grab items-center gap-2 py-1 pr-2 text-left text-[13.5px] active:cursor-grabbing ${drag?.id === p.id ? "opacity-40" : ""} ${active ? "" : "hover:bg-hair/50"}`}
         >
           <PageGlyph page={p.data} />
           <span className="flex min-w-0 flex-1 flex-col">
@@ -473,7 +473,7 @@ export function Sidebar({
             onContextMenu={(e) => showMenu(e, folderMenu(f))}
             onKeyDown={rowKeys(() => setRenaming(f.id), () => void removeFolder(f), (x, y) => ((menuAt.current = { x, y }), cm.at(x, y, folderMenu(f))), { id: f.id, open: isOpen })}
             style={pad(depth)}
-            className="flex h-8 pointer-coarse:h-10 min-w-0 flex-1 cursor-grab items-center gap-1.5 pr-1 text-left text-[13.5px] pointer-coarse:text-[15px] active:cursor-grabbing"
+            className="suite-nav-item flex h-8 pointer-coarse:h-10 min-w-0 flex-1 cursor-grab items-center gap-1.5 pr-1 text-left text-[13.5px] pointer-coarse:text-[15px] active:cursor-grabbing"
           >
             <Icon name={isOpen ? "chevron-down" : "chevron-right"} className="text-muted" />
             <span style={f.data.color ? { color: f.data.color } : undefined} className="flex">
@@ -519,8 +519,8 @@ export function Sidebar({
     <aside className="flex min-h-0 flex-1 flex-col bg-side">
       <div className="@container flex h-10 shrink-0 items-center justify-between gap-2 border-b border-hair pr-2 pl-4">
         <span className="flex min-w-0 items-center gap-2">
-          <Logo />
           <AppMenuButton />
+          <Logo />
         </span>
         <span className="flex shrink-0">
           <span className="contents max-md:hidden"><IconBtn icon="sidebar" label="Hide the sidebar (Alt B)" onClick={onCollapse} /></span>
@@ -547,7 +547,7 @@ export function Sidebar({
               </button>
             </div>
             {(["Starred", "Recently opened", "Trash"] as const).map((name) => (
-              <button key={name} onClick={() => library(name)} className="flex min-h-8 w-full items-center gap-2 px-2 text-left hover:bg-hair/60 pointer-coarse:min-h-10">
+              <button key={name} onClick={() => library(name)} className="suite-nav-item flex min-h-8 w-full items-center gap-2 px-2 text-left pointer-coarse:min-h-10">
                 <span aria-hidden className="flex w-4 justify-center">
                   {name === "Starred" ? "☆" : <Icon name={name === "Trash" ? "trash" : "undo"} />}
                 </span>
@@ -589,7 +589,7 @@ export function Sidebar({
           )}
         </nav>
       {onSettings && (
-        <button type="button" onClick={onSettings} className="flex h-9 shrink-0 items-center gap-2.5 border-t border-hair px-4 text-[13px] text-muted hover:bg-hair/60 hover:text-ink">
+        <button type="button" onClick={onSettings} className="suite-settings-entry">
           <Icon name="settings" />
           Settings
         </button>

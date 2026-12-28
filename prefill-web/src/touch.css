@@ -19,6 +19,7 @@
   .app-rail-offset .safe-top { padding-top: 0; }
   .app-rail-offset .sidebar-shell aside > div:has(.app-menu-button) { height: 48px; }
 }
+/* Keep the launcher target and keyboard focus inside compact headers. */
 button.app-menu-button {
   display: grid;
   place-items: center;
@@ -26,10 +27,17 @@ button.app-menu-button {
   width: 44px;
   height: 44px;
   padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   color: var(--color-ink);
-  border-radius: 12px;
 }
+button.app-menu-button:hover { background: color-mix(in srgb, var(--color-ink) 7%, transparent); }
 button.app-menu-button:active { background: var(--color-hair); }
+button.app-menu-button:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -3px;
+}
 #prefill-apps {
   margin: auto auto 0;
   width: min(100%, 480px);

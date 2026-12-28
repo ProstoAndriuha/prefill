@@ -1,3 +1,4 @@
+import { SuiteWordmark } from "../../../../../../prefill-web/src/SuiteWordmark";
 import { ApiError } from "../../api";
 import { Sash } from "../../Sash";
 import { Icon } from "../../icons";
@@ -102,8 +103,8 @@ function Cover({ item, b }: { item: Item; b: Reading }) {
   );
 }
 export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellProps) {
-  const [sidebar, resize] = useState(216),
-    start = useRef(216);
+  const [sidebar, resize] = useState(228),
+    start = useRef(228);
   const adjust = (n: number) => resize(Math.max(174, Math.min(388, n)));
   const [, refresh] = useReducer((n) => n + 1, 0);
   const [lib] = useState(() => new Library(me, refresh, onUsage));
@@ -360,6 +361,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
   const navButton = (target: BooksView, icon: Parameters<typeof ShelfGlyph>[0]["name"]) => (
     <button
       key={viewKey(target)}
+      className="suite-nav-item"
       aria-current={isSameView(target, view) ? "page" : undefined}
       onClick={() => {
         setView(target);
@@ -391,7 +393,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
         </div>
       )}
       <div className="bk-nav-group bk-nav-settings">
-        <button onClick={() => setPanel("Settings")}>
+        <button className="suite-nav-item" onClick={() => setPanel("Settings")}>
           <ShelfGlyph name="settings" />
           Settings
         </button>
@@ -500,10 +502,10 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
             <button className="bk-mobile" aria-label="Browse library" onClick={() => setPanel("Books")}>
               <Icon name="sidebar" />
             </button>
-            <strong>Books</strong>
+            <SuiteWordmark product="Books" />
             {sync}
-            <button className="bk-primary" disabled={!online || !!busy} onClick={() => setPanel("Add book")}>
-              ＋ Add book
+            <button className="bk-primary bk-head-add" aria-label="Add book" disabled={!online || !!busy} onClick={() => setPanel("Add book")}>
+              <span aria-hidden="true">＋</span> <span className="bk-add-label">Add book</span>
             </button>
           </header>
           <div className="bk-work">
@@ -515,7 +517,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
               onStart={() => (start.current = sidebar)}
               onMove={(delta) => adjust(start.current + delta)}
               onEnd={() => {}}
-              onReset={() => resize(216)}
+              onReset={() => resize(228)}
               onNudge={(d) => adjust(sidebar + d)}
             />
             <main

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Collapse, Gear, Mark, Plus, Swatch, ViewIcon } from "./pixels";
+import { Logo } from "../ui";
+import { Collapse, Gear, Plus, Swatch, ViewIcon } from "./pixels";
 import type { SaveState } from "./store";
 import { PATTERNS, type Entry, type List } from "./types";
 import { sameView, type Counts, type View } from "./views";
@@ -11,7 +12,7 @@ function Item({ active, onClick, children, count }: { active: boolean; onClick: 
       type="button"
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className="flex w-full items-center gap-2.5 px-2.5 py-[7px] text-left text-[14px] hover:bg-[color-mix(in_srgb,var(--color-hair)_40%,var(--color-side))]"
+      className="suite-nav-item flex w-full items-center gap-2.5 px-2.5 py-[7px] text-left text-[14px]"
     >
       {children}
       {count ? <span className="font-mono text-[11.5px] font-normal text-muted">{count}</span> : null}
@@ -60,11 +61,7 @@ export function Sidebar({
   return (
     <nav aria-label="Views and lists" className="flex h-full w-full flex-col border-r border-hair bg-side text-[14px]">
       <div className="flex h-10 flex-none items-center gap-2.5 border-b border-hair pl-4 pr-2">
-        <span className="flex min-w-0 items-center gap-2">
-          <Mark />
-          <span className="text-[15px] font-semibold tracking-tight">prefill</span>
-          <span className="border-l border-hair pl-2 font-mono text-[11px] font-medium uppercase tracking-[.06em] text-muted">Tasks</span>
-        </span>
+        <Logo />
         {onCollapse && (
           <button type="button" aria-label="Collapse sidebar" onClick={onCollapse} className="ml-auto grid size-7 place-items-center text-muted hover:text-ink">
             <Collapse />
@@ -135,11 +132,10 @@ export function Sidebar({
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5 border-t border-hair px-3 py-2.5 safe-bottom">
-        <button type="button" onClick={onSettings} className="flex items-center gap-2.5 p-1.5 text-left hover:bg-hair">
-          <span aria-hidden className="size-[26px] border border-ink bg-ink [background-image:conic-gradient(var(--color-paper)_25%,transparent_0_50%,var(--color-paper)_0_75%,transparent_0)] [background-size:6px_6px]" />
-          <span className="font-medium">Account &amp; settings</span>
-          <Gear className="ml-auto" />
+      <div className="flex flex-col safe-bottom">
+        <button type="button" onClick={onSettings} className="suite-settings-entry">
+          <Gear />
+          <span>Settings</span>
         </button>
         <SyncLine save={save} />
       </div>

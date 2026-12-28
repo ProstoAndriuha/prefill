@@ -591,24 +591,6 @@ html[data-product="journal"] { --brand: #E89570; }
 html[data-product="tasks"] { --brand: #69BE89; }
 html[data-accent="mono"] { --brand: var(--color-ink) !important; }
 
-/* current rows: a notched ink tile with a two-pixel accent step, never a side bar */
-.side-page { position: relative; z-index: 0; }
-.side-page--on { color: var(--color-paper); }
-.side-page--on::before,
-.side-page--on::after { content: ""; position: absolute; inset: 1px 2px; pointer-events: none; clip-path: polygon(0 3px, 3px 3px, 3px 0, calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px)); }
-.side-page--on::before { z-index: -1; background: var(--color-ink); }
-.side-page--on::after { z-index: -2; background: var(--brand); transform: translate(2px, 2px); }
-nav[aria-label="Settings"] button[aria-current="true"] {
-  position: relative; z-index: 0; background: transparent; box-shadow: none;
-  color: var(--color-paper); font-weight: 600;
-}
-nav[aria-label="Settings"] button[aria-current="true"]::before,
-nav[aria-label="Settings"] button[aria-current="true"]::after {
-  content: ""; position: absolute; inset: 1px 2px; z-index: -1; pointer-events: none;
-  clip-path: polygon(0 3px, 3px 3px, 3px 0, calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px));
-}
-nav[aria-label="Settings"] button[aria-current="true"]::before { background: var(--color-ink); }
-nav[aria-label="Settings"] button[aria-current="true"]::after { background: var(--brand); transform: translate(2px, 2px); z-index: -2; }
 
 /* pixel checklist checkboxes filled with the product accent */
 .page-body ul[data-type="taskList"] > li > label input {
@@ -714,92 +696,6 @@ html[data-accent="mono"] .task-progress .tp-bar i.on { background: var(--color-i
 html[data-theme] body, html[data-theme] .bg-paper, html[data-theme] .bg-side, html[data-theme] aside, html[data-theme] footer { transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease; }
 @media (prefers-reduced-motion: reduce) { .float-toolbar, .continue-card, .page-body ul[data-type="taskList"] > li > label input:checked::before { animation: none !important; transition: none !important; } }
 
-/* ── Persistent app rail (icon sidebar on the far left) ─────────────── */
-:root { --app-rail-w: 56px; }
-@media (max-width: 640px) { :root { --app-rail-w: 48px; } }
-.app-rail-offset { padding-left: var(--app-rail-w); box-sizing: border-box; }
-.app-rail {
-  position: fixed; inset: 0 auto 0 0; z-index: 70;
-  width: var(--app-rail-w); box-sizing: border-box;
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 9px 0 calc(9px + env(safe-area-inset-bottom));
-  background: var(--color-side); color: var(--color-ink);
-  border-right: 1px solid var(--color-hair);
-  font-family: var(--font-sans);
-}
-.app-rail-group { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; }
-.app-rail-rule { display: block; width: 26px; height: 1px; margin: 5px 0 4px; background: var(--color-hair); }
-.app-rail-fill { flex: 1; min-height: 8px; }
-.app-rail-utils { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; padding-top: 8px; border-top: 1px solid var(--color-hair); }
-aside.app-rail .app-rail-item {
-  --rail-accent: var(--color-ink);
-  position: relative; display: grid; place-items: center; flex: none;
-  width: 44px; height: 44px; padding: 0; margin: 0;
-  border: 0; border-radius: 0;
-  background: transparent; color: color-mix(in srgb, var(--rail-accent) 46%, var(--color-muted));
-  text-decoration: none; cursor: pointer;
-  transition: color 120ms steps(2), transform 70ms steps(2);
-}
-aside.app-rail .app-rail-tile { position: absolute; inset: 0; z-index: 0; pointer-events: none; filter: drop-shadow(2px 2px 0 var(--rail-shadow, transparent)); transition: filter 120ms steps(2); }
-aside.app-rail .app-rail-fill {
-  position: absolute; inset: 0; display: block; pointer-events: none; background: var(--rail-fill, transparent);
-  clip-path: polygon(0 3px, 3px 3px, 3px 0, calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px, 100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px));
-  box-shadow: inset 0 0 0 1px var(--rail-ring, transparent);
-  transition: background-color 120ms steps(2);
-}
-aside.app-rail .app-rail-item > svg { position: relative; z-index: 1; }
-aside.app-rail .app-rail-item:hover {
-  --rail-fill: color-mix(in srgb, var(--rail-accent) 15%, transparent);
-  color: color-mix(in srgb, var(--rail-accent) 55%, var(--color-ink));
-}
-aside.app-rail .app-rail-item:active { transform: translateY(1px); }
-aside.app-rail .app-rail-item.is-active {
-  --rail-fill: color-mix(in srgb, var(--rail-accent) 24%, var(--color-side));
-  --rail-ring: color-mix(in srgb, var(--rail-accent) 58%, var(--color-hair));
-  --rail-shadow: color-mix(in srgb, var(--rail-accent) 58%, var(--color-ink));
-  color: color-mix(in srgb, var(--rail-accent) 55%, var(--color-ink));
-}
-aside.app-rail .app-rail-home { --rail-accent: var(--color-ink); }
-aside.app-rail .app-rail-home.is-active {
-  --rail-fill: var(--color-ink);
-  --rail-ring: var(--color-ink);
-  --rail-shadow: color-mix(in srgb, var(--color-ink) 34%, transparent);
-  color: var(--color-paper);
-}
-aside.app-rail .app-rail-home.is-active:hover { --rail-fill: var(--color-ink); color: var(--color-paper); }
-aside.app-rail .app-rail-util { color: var(--color-muted); }
-aside.app-rail .app-rail-util:hover { background: var(--color-hair); color: var(--color-ink); }
-aside.app-rail .app-rail-avatar span {
-  display: grid; place-items: center; width: 28px; height: 28px;
-  border: 1px solid currentColor; border-radius: 2px;
-  background: var(--color-paper); color: var(--color-ink);
-  font: 600 12px var(--font-mono); line-height: 1;
-}
-aside.app-rail .app-rail-avatar:hover span { background: var(--color-side); }
-aside.app-rail .app-rail-item:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
-aside.app-rail .app-rail-item::after {
-  content: attr(data-tip); position: absolute; left: calc(100% + 9px); top: 50%;
-  transform: translate(-3px, -50%); opacity: 0; visibility: hidden; pointer-events: none;
-  padding: 4px 7px; border: 1px solid var(--color-ink); background: var(--color-ink); color: var(--color-paper);
-  box-shadow: 2px 2px 0 var(--color-hair);
-  font: 11px/1.3 var(--font-mono); white-space: nowrap; z-index: 5;
-  transition: opacity 100ms ease, transform 100ms ease, visibility 0s linear 100ms;
-}
-aside.app-rail .app-rail-item:hover::after, aside.app-rail .app-rail-item:focus-visible::after { opacity: 1; visibility: visible; transform: translate(0, -50%); transition: opacity 100ms ease, transform 100ms ease; }
-@media (max-width: 640px) {
-  .app-rail { padding-top: 7px; gap: 2px; }
-  aside.app-rail .app-rail-item { width: 40px; height: 40px; }
-  .app-rail-rule { margin: 3px 0 2px; }
-  aside.app-rail .app-rail-avatar span { width: 26px; height: 26px; font-size: 11px; }
-  aside.app-rail .app-rail-item::after { display: none; }
-}
-@media (max-height: 520px) {
-  .app-rail { padding-top: 5px; padding-bottom: 5px; gap: 1px; }
-  .app-rail-group, .app-rail-utils { gap: 1px; }
-  aside.app-rail .app-rail-item { width: 38px; height: 36px; }
-  .app-rail-rule { margin: 2px 0; }
-}
-@media print { .app-rail { display: none !important; } .app-rail-offset { padding-left: 0 !important; } }
 
 .float-toolbar { max-width: calc(100vw - 12px); overflow-x: auto; overscroll-behavior-x: contain; }
 .float-toolbar button { flex: none; white-space: nowrap; }

@@ -1,3 +1,4 @@
+import { SuiteWordmark } from "../../../../prefill-web/src/SuiteWordmark";
 import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 
@@ -33,13 +34,7 @@ export function Mark({ size = 22, inverted = false }: { size?: number; inverted?
 }
 
 export function Logo({ tagClass = "" }: { tagClass?: string }) {
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      <Mark size={20} />
-      <span className="text-[16px] font-semibold tracking-tight">prefill</span>
-      <span className={`font-mono text-[12px] text-muted ${tagClass}`}>Journal</span>
-    </span>
-  );
+  return <SuiteWordmark product="Journal" tagClass={tagClass} />;
 }
 
 /** A square icon button, the same as in Notes. */

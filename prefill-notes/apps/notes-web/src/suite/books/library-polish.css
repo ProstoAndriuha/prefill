@@ -638,3 +638,93 @@
   line-height: 1.5;
   white-space: nowrap;
 }
+
+/* The library uses the workspace controls while covers retain their print styling. */
+.bk:not(:has(.bk-reader)) .bk-head {
+  min-height: 54px;
+  padding: 7px 14px;
+  gap: 10px;
+  border-bottom: 1px solid var(--color-hair);
+}
+.bk:not(:has(.bk-reader)) .bk-head .suite-wordmark { flex: 1; }
+.bk:not(:has(.bk-reader)) .bk-head .app-menu-button { background: transparent; border: 0; }
+.bk:not(:has(.bk-reader)) .bk-head .app-menu-button:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+.bk:not(:has(.bk-reader)) .bk-work > aside,
+.bk:not(:has(.bk-reader)) .bk-nav { background: var(--color-side); }
+.bk:not(:has(.bk-reader)) .bk-nav { padding: 18px 12px; gap: 14px; }
+.bk:not(:has(.bk-reader)) .bk-nav button {
+  min-height: 38px;
+  padding: 6px 12px;
+  gap: 10px;
+  border-radius: 8px;
+  font: 500 14px/1.3 var(--font-sans);
+}
+.bk:not(:has(.bk-reader)) .bk-nav .suite-nav-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--color-ink) 11%, var(--color-side));
+  box-shadow: inset 3px 0 0 var(--color-ink);
+  font-weight: 600;
+}
+.bk:not(:has(.bk-reader)) .bk-nav .suite-nav-item:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+.bk:not(:has(.bk-reader)) .bk-work main { padding: 24px clamp(16px, 3.5vw, 56px) 36px; }
+.bk:not(:has(.bk-reader)) .bk-toolbar { margin-bottom: 20px; }
+.bk:not(:has(.bk-reader)) .bk-toolbar h1,
+.bk .bkd-intro h1 {
+  font: 600 26px/1.15 var(--font-sans);
+  letter-spacing: -.04em;
+}
+.bk:not(:has(.bk-reader)) .bk-search,
+.bk:not(:has(.bk-reader)) .bkd-search input {
+  border: 1px solid var(--color-hair);
+  border-radius: 8px;
+  background: var(--color-side);
+}
+.bk:not(:has(.bk-reader)) .bk-toolbar :is(select, button):not(.app-menu-button),
+.bk:not(:has(.bk-reader)) .bkd-controls select,
+.bk:not(:has(.bk-reader)) .bkd-filter-toggle {
+  border: 1px solid var(--color-hair);
+  border-radius: 8px;
+  background: var(--color-paper);
+}
+.bk:not(:has(.bk-reader)) button.bk-primary,
+.bk:not(:has(.bk-reader)) .bk-upload,
+.bk .bkd-detail-actions a.bk-primary {
+  border-radius: 8px;
+  border: 1px solid var(--color-ink);
+  min-height: 38px;
+}
+.bk:not(:has(.bk-reader)) .bk-dialog {
+  border: 1px solid var(--color-ink);
+  border-radius: 8px;
+  box-shadow: 4px 4px 0 var(--color-ink);
+}
+.bk:not(:has(.bk-reader)) .bk-dialog button:not(.bk-primary) {
+  border: 1px solid var(--color-hair);
+  border-radius: 8px;
+  background: var(--color-paper);
+}
+.bk .bk-empty { max-width: 440px; padding: clamp(32px, 8vh, 90px) 4px; }
+.bk .bk-empty .bkd-library-art { width: 110px; margin-bottom: 12px; }
+.bk .bk-empty h2 { font-size: 20px; }
+.bk .bk-empty p { margin: 8px 0 16px; font-size: 14px; }
+.bk .bk-empty-actions { gap: 8px; }
+.bk:not(:has(.bk-reader)) .bk-empty-actions > button:not(.bk-primary) {
+  border-radius: 8px;
+  min-height: 38px;
+  background: var(--color-paper);
+}
+@media (max-width: 700px) {
+  .bk:not(:has(.bk-reader)) .bk-head { padding-inline: 8px; gap: 6px; }
+  .bk:not(:has(.bk-reader)) .bk-work main { padding: 18px 14px 28px; }
+  .bk:not(:has(.bk-reader)) .bk-toolbar h1,
+  .bk .bkd-intro h1 { font-size: 23px; }
+  .bk:not(:has(.bk-reader)) .bk-nav button { min-height: 42px; }
+}
+
+@media (max-width: 480px) {
+  .bk:not(:has(.bk-reader)) .bk-head .suite-wordmark { gap: 4px; }
+  .bk:not(:has(.bk-reader)) .bk-head .suite-wordmark-name { display: none; }
+  .bk:not(:has(.bk-reader)) .bk-head .suite-wordmark-product { padding-left: 4px; }
+}
