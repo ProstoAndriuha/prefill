@@ -3,6 +3,7 @@ import type { JSONContent } from "@tiptap/react";
 import { fileKind } from "../notes/files";
 import { bytes, describeAttachmentError, isFile, type AttachmentFailure, type Data, type Item } from "./storage";
 import { parseCSV } from "./grid";
+import { workspaceFileType } from "./import-formats";
 
 const PdfPreview = lazy(() => import("../screens/PdfPreview"));
 
@@ -15,6 +16,8 @@ export function kindOf(item: Item): Kind {
   if (d.type === "docs") return "docs";
   if (d.type === "sheets") return "sheets";
   const name = d.name ?? "";
+  if (isFile(item) && /\.(docx|odt|html|htm)$/i.test(name)) return "docs";
+  if (isFile(item) && workspaceFileType(name) === "sheets" && !/\.csv$/i.test(name)) return "sheets";
   if (/\.csv$/i.test(name)) return "csv";
   if (/\.(md|markdown)$/i.test(name)) return "markdown";
   if (/\.epub$/i.test(name) || d.mime === "application/epub+zip") return "epub";
@@ -434,6 +437,7 @@ export function FilePreview({ item, image, onOpenApp, onDownload }: { item: Item
     if (mdText === null) return <p className="preview-note">Reading…</p>;
     return <pre className="file-text-preview">{mdText}</pre>;
   }
+  if (isFile(item) && onOpenApp) return <p className="preview-note">Open an editable copy in its workspace app. The original file stays unchanged.</p>;
   if (kind === "docs") return <pre className="file-text-preview">{excerpt(docText(d), 900) || "Empty document"}</pre>;
   if (kind === "sheets") return <SheetThumb data={d} version={item.version} className="sheet-thumb-lg" />;
   if (kind === "folder") return <p className="preview-note">Folder · {item.data.name}</p>;

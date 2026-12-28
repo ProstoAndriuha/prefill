@@ -2147,3 +2147,96 @@ html[data-accent="mono"] .suite .home-empty-mark { background: var(--color-side)
   .suite .library-tabs button { flex-direction: row; height: 42px; gap: 8px; }
   .suite .rail.expanded, .suite .rail-scrim { top: calc(var(--switcher-height, 0px) + 44px); }
 }
+
+/* Library and editor chrome */
+.suite[data-product] .mast {
+  min-height: 52px;
+  padding: 0 16px;
+  gap: 10px;
+}
+.suite[data-product] .mast .title {
+  font: 500 14px/1.4 var(--font-sans);
+  border-radius: 8px;
+}
+.suite[data-product] .mast .title-btn,
+.suite[data-product] .mast :is(.mast-action, .mast-menu-btn, .mast-back, .account-btn),
+.suite[data-product] :is(.crumb-tools select, .layout-toggle, .browser-new, .file-search) {
+  border-radius: 8px;
+}
+.suite[data-screen="library"] .rail {
+  background: color-mix(in srgb, var(--color-side) 75%, var(--color-paper));
+  border-right-color: var(--color-hair);
+}
+.suite[data-screen="library"] .rail nav button,
+.suite[data-screen="library"] .rail .folders button {
+  min-height: 38px;
+  border-radius: 8px;
+  font: 500 14px/1.35 var(--font-sans);
+}
+.suite[data-screen="library"] .rail :is(nav, .folders) button[data-on="true"] {
+  background: color-mix(in srgb, var(--color-ink) 9%, var(--color-side));
+  box-shadow: none;
+  font-weight: 600;
+}
+.suite[data-screen="library"] .library {
+  padding: clamp(22px, 3vw, 44px) clamp(18px, 3.5vw, 56px);
+}
+.suite[data-screen="library"] .crumb-title h1 {
+  font: 650 clamp(25px, 2.5vw, 34px)/1.16 var(--font-sans);
+  letter-spacing: -.045em;
+}
+.suite[data-screen="library"] :is(.crumb-sub, .listing > span:not(:first-child), .card-sub) {
+  font-family: var(--font-sans);
+}
+.suite[data-screen="library"] :is(.file-card, .recent-card, .template-card) {
+  border: 1px solid var(--color-hair);
+  border-radius: 12px;
+  box-shadow: none;
+  background: var(--color-paper);
+  overflow: hidden;
+}
+.suite[data-screen="library"] :is(.file-card, .recent-card, .template-card):hover {
+  border-color: color-mix(in srgb, var(--color-ink) 35%, var(--color-hair));
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+.suite[data-screen="library"] .listing:not(.labels) {
+  border-bottom: 1px solid var(--color-hair);
+  min-height: 54px;
+}
+.suite[data-screen="library"] .empty {
+  padding: 24px;
+  max-width: 440px;
+  margin: 10vh auto;
+  border: 1px solid var(--color-hair);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-side) 60%, var(--color-paper));
+}
+.suite :is(.doc-menu, .account-menu, .mast-menu, .sheet-menu, dialog, .palette-box) {
+  border-radius: 12px;
+  border-color: var(--color-hair);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--color-ink) 13%, transparent);
+}
+.suite :is(.doc-menu, .account-menu, .mast-menu, .sheet-menu) button {
+  border-radius: 8px;
+}
+@media (max-width: 59.99rem) {
+  .suite[data-product] .mast { padding: 0 8px; gap: 6px; }
+  .suite[data-screen="library"] .library { padding: 20px 14px 28px; }
+  .suite .library-tabs {
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--color-hair);
+    background: var(--color-paper);
+  }
+  .suite .library-tabs button {
+    min-height: 56px;
+    border-radius: 12px;
+    font: 500 12px/1.2 var(--font-sans);
+  }
+  .suite .library-tabs button[aria-current] {
+    background: color-mix(in srgb, var(--color-ink) 8%, var(--color-paper));
+    color: var(--color-ink);
+    font-weight: 650;
+  }
+}

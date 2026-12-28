@@ -10,7 +10,7 @@ import { localDay, pageDays, usage, wordCount } from "../journal/look";
 import { NEW_JOURNAL, useJournals, type SaveState } from "../journal/store";
 import type { Entry, Journal } from "../journal/types";
 import { setTheme, THEMES, useTheme, type ThemeId } from "../theme";
-import { Dither, FormError, IconBtn, Loading, ToolButton } from "../ui";
+import { Dither, FormError, IconBtn, Loading, Logo, ToolButton } from "../ui";
 import { Calendar } from "./Calendar";
 import { Editor, ribbonDay } from "./Editor";
 import { JournalForm, type JournalPick } from "./JournalForm";
@@ -312,8 +312,8 @@ export function Desk({
             <div className={`flex h-12 shrink-0 items-center border-b border-hair px-2 ${sidebar ? "md:hidden" : ""}`}>
               <span className="contents md:hidden">
                 <AppMenuButton />
+                <Logo />
                 <IconBtn icon="chevron-left" label="Back to the list" onClick={() => setShowList(true)} />
-                <span className="ml-1 text-[15px] font-semibold tracking-tight">Journal</span>
               </span>
               <span className="contents max-md:hidden">
                 <IconBtn icon="sidebar" label="Show the sidebar (Alt B)" onClick={() => setSidebar(true)} />
@@ -492,22 +492,11 @@ function Empty({ onDaily, onOwn }: { onDaily: () => void; onOwn: () => void }) {
         className="pointer-events-none absolute inset-0 opacity-80 [background-image:radial-gradient(var(--color-hair)_1px,transparent_1.2px)] [background-size:16px_16px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_74%)]"
       />
       <div className="relative flex w-full max-w-[560px] flex-col items-center text-center">
-        <svg
-          viewBox="0 0 34 22"
-          aria-hidden="true"
-          shapeRendering="crispEdges"
-          className="mb-6 h-auto w-[248px] max-w-full text-ink drop-shadow-[5px_5px_0_var(--color-hair)]"
-        >
-          <g transform="translate(1 1)" fill="var(--color-hair)" opacity=".85">
-            <path d="M5 6h11v12H5zM18 6h11v12H18z" />
-            <path d="M4 5h26v1H4zM4 18h26v1H4zM4 5h1v14H4zM29 5h1v14h-1zM25 3h2v6h-2zM4 5h26v14H4z" />
-          </g>
-          <path fill="var(--color-paper)" d="M5 6h11v12H5zM18 6h11v12H18z" />
-          <path
-            fill="currentColor"
-            d="M25 3h2v8h-2zM4 5h26v1H4zM4 18h26v1H4zM4 5h1v14H4zM29 5h1v14h-1zM16 5h2v14h-2zM6 7h8v1H6zM6 9h9v1H6zM6 11h7v1H6zM6 13h8v1H6zM6 15h5v1H6zM19 7h4v1h-4zM19 9h8v1h-8zM19 11h5v1h-5zM19 13h7v1h-7zM19 15h4v1h-4zM2 7h1v3H2zM1 8h3v1H1zM31 10h1v3h-1zM30 11h3v1h-3zM32 4h1v1h-1zM1 15h1v1H1z"
-          />
-        </svg>
+        <span className="welcome-symbol" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 6c-3-2-6-2-9-1v13c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1zM12 6v13"/>
+          </svg>
+        </span>
         <p className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Journal · your first pages</p>
         <h2 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.035em] text-ink max-md:text-[24px]">Start with one journal.</h2>
         <p className="mt-3 max-w-[390px] text-[14.5px] leading-[1.65] text-muted">

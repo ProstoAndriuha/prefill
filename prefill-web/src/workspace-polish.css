@@ -1,0 +1,206 @@
+/* Shared workspace controls use the same restrained surfaces as Prefill Code. */
+:where(.suite, .sidebar-shell, .code-shell, .bk) {
+  --workspace-radius: 7px;
+  --workspace-hover: color-mix(in srgb, var(--color-ink) 5%, var(--color-paper));
+}
+
+/* Match Code's quiet sidebar, paper headers and compact control typography. */
+.app-rail-offset .sidebar-shell,
+.suite .rail,
+.suite .workspace > .rail {
+  background-color: var(--color-side);
+  border-color: var(--color-hair);
+}
+
+.suite .mast,
+.app-rail-offset .tool-dock,
+.app-rail-offset .workspace-header {
+  background-color: var(--color-paper);
+  border-color: var(--color-hair);
+}
+
+.suite .mast,
+.suite .crumb,
+.app-rail-offset .tool-dock {
+  gap: 10px;
+}
+
+.app-rail-offset nav[aria-label="Views and lists"] {
+  background: var(--color-side);
+  border-color: var(--color-hair);
+}
+
+.app-rail-offset .workspace-header {
+  gap: 10px;
+  padding-inline: 18px;
+}
+
+.app-rail-offset .workspace-header .nbtn {
+  border-radius: 7px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.app-rail-offset .suite-nav-item,
+.suite .suite-nav-item {
+  min-height: 34px;
+  gap: 8px;
+  font-family: var(--font-sans);
+  letter-spacing: -.01em;
+}
+
+.suite :is(.mast-action, .mast-menu-btn, .doc-menu-btn, .sheet-menu-btn),
+.app-rail-offset :is(.action, .suite-nav-item) {
+  font-family: var(--font-sans);
+  font-weight: 500;
+  letter-spacing: -.01em;
+}
+
+.suite .crumb-title h1,
+.app-rail-offset .journal-welcome h2 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -.035em;
+}
+
+/* Menus can be rendered through portals outside the workspace. */
+:is([role="menu"], .browser-new-menu, .mast-menu, .doc-menu) {
+  border-color: var(--color-hair);
+  border-radius: 10px;
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--color-ink) 14%, transparent);
+}
+
+:is([role="menu"], .browser-new-menu, .mast-menu) :is(button, [role="menuitem"]) {
+  border-radius: 6px;
+}
+
+:where(.suite, .sidebar-shell, .bk) .suite-nav-item {
+  border-radius: var(--workspace-radius, 7px);
+}
+
+:is(.suite, .app-rail-offset, .bk) :is(.action, .doc-menu-btn, .sheet-menu-btn, .mast-menu-btn, .mast-action, .mast-back) {
+  border-radius: 7px;
+}
+
+:is(.suite, .app-rail-offset, .bk) :is(.task-card, .file-card, .dialog-body) {
+  border-radius: 10px;
+}
+
+:is(.app-rail-offset) .task-card {
+  border-color: var(--color-hair);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+
+:where(.suite, .app-rail-offset, .bk) :is(.mast, .tool-dock) {
+  border-color: var(--color-hair);
+}
+
+:where(.suite, .sidebar-shell, .bk) :is(.tools, .crumb-tools, .sheet-actions) :is(button, select) {
+  border-radius: var(--workspace-radius, 7px);
+}
+
+/* Reserve space for the indicator independently of the text and native UI. */
+:is(.suite, .app-rail-offset, .bk, .code-shell, .dialog-body, .tool-dock)
+  select:not([multiple]):not([size]):not(.theme-picker select) {
+  appearance: none;
+  padding-inline-end: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 43%, var(--color-muted) 44% 62%, transparent 63%),
+    linear-gradient(135deg, transparent 43%, var(--color-muted) 44% 62%, transparent 63%);
+  background-position: right 14px center, right 9px center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
+
+:is(.suite, .app-rail-offset, .bk, .code-shell, .dialog-body, .tool-dock)
+  select:not([multiple]):not([size]):not(.theme-picker select):focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+/* Text indicators get breathing room at the trailing edge of their controls. */
+.suite .title-btn-caret {
+  margin-inline-start: 4px;
+  line-height: 1;
+}
+
+.suite .doc-menu-btn > span[aria-hidden] {
+  margin-inline-start: 3px;
+  line-height: 1;
+}
+
+.dropdown-indicator {
+  display: inline-block;
+  flex: none;
+  margin-inline-start: 4px;
+  line-height: 1;
+  color: var(--color-muted);
+}
+
+button:has(> .dropdown-indicator) {
+  padding-inline-end: 12px;
+}
+
+@media (width < 60rem), (pointer: coarse) {
+  .app-rail-offset .suite-nav-item { min-height: 40px; }
+  .app-rail-offset .tool-dock { gap: 6px; }
+  .app-rail-offset .workspace-header { padding-inline: 12px; }
+  :is(.suite, .app-rail-offset, .bk, .code-shell, .dialog-body, .tool-dock)
+    select:not([multiple]):not([size]):not(.theme-picker select) {
+    padding-inline-end: 36px;
+    background-position: right 16px center, right 11px center;
+    min-height: 40px;
+  }
+}
+
+/* Shared workspace surfaces */
+:is(.suite, .bk, .code-shell, .sidebar-shell) {
+  --workspace-panel: color-mix(in srgb, var(--color-side) 72%, var(--color-paper));
+  --workspace-radius: 8px;
+  font-family: var(--font-sans);
+}
+aside.app-rail {
+  background: var(--color-side);
+  border-color: var(--color-hair);
+}
+aside.app-rail .app-rail-item {
+  border-radius: 8px;
+}
+aside.app-rail .app-rail-item.is-active {
+  --rail-fill: color-mix(in srgb, var(--color-ink) 9%, var(--color-side));
+  --rail-ring: transparent;
+  --rail-shadow: transparent;
+  color: var(--color-ink);
+}
+:is(.suite, .bk, .code-shell) :is(.mast, .bk-head, .tool-dock) {
+  min-height: 52px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--color-hair);
+  background: var(--color-paper);
+}
+:is(.suite, .bk, .code-shell) .suite-wordmark {
+  font-family: var(--font-sans);
+  gap: 7px;
+}
+:is(.suite, .bk, .code-shell) .suite-wordmark-product {
+  font: 600 14px/1.3 var(--font-sans);
+  text-transform: none;
+  letter-spacing: -.02em;
+  color: var(--color-ink);
+}
+:is(.suite, .bk, .code-shell) :is(button, select, input):focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+:is(.suite, .bk, .code-shell) :is(.doc-menu, .account-menu, .mast-menu, .sheet-menu, .bk-dialog) {
+  border-radius: 12px;
+  border-color: var(--color-hair);
+  background: var(--color-paper);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--color-ink) 13%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  aside.app-rail .app-rail-tile { transition: none; }
+}

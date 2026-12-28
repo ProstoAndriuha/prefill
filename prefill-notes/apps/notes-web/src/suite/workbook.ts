@@ -53,10 +53,19 @@ export function openWorkbook(data: WorkbookData) {
 
 export async function importWorkbook(file?: File) {
   await initialize();
-  const model =
-    file && /\.xlsx$/i.test(file.name)
-      ? Model.fromXlsx(new Uint8Array(await file.arrayBuffer()), "Workbook", "en", "UTC", "en")
-      : openWorkbook({ tabs: [{ name: "Sheet 1", cells: file ? insert({}, parseCSV(await file.text())) : {} }] });
+  let model: Model;
+  if (!file) model = openWorkbook({ tabs: [{ name: "Sheet 1", cells: {} }] });
+  else if (/\.xlsx$/i.test(file.name)) {
+    model = Model.fromXlsx(new Uint8Array(await file.arrayBuffer()), "Workbook", "en", "UTC", "en");
+  } else if (/\.ods$/i.test(file.name)) {
+    const { parseOds } = await import("./ods.ts");
+    model = openWorkbook({ tabs: parseOds(new Uint8Array(await file.arrayBuffer())) });
+  } else if (/\.(csv|tsv)$/i.test(file.name)) {
+    const rows = parseCSV(await file.text(), /\.tsv$/i.test(file.name) ? "\t" : ",");
+    if (rows.reduce((n, row) => n + row.length, 0) > 100000 || rows.some((row) => row.length > 16384) || rows.length > 1048576)
+      throw Error("This table contains too many cells to import.");
+    model = openWorkbook({ tabs: [{ name: "Sheet 1", cells: insert({}, rows) }] });
+  } else throw Error("Choose an XLSX, ODS, CSV or TSV spreadsheet.");
   try {
     return encode(model);
   } finally {
