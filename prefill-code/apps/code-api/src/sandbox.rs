@@ -255,6 +255,10 @@ impl SandboxProvider for Agent37Provider {
     }
 }
 
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 /// Builds the bootstrap + detached launch command for an Agent37 sandbox:
 /// 1) Auto-installs `ruy` from `public_origin/api/bin/ruy` if missing.
 /// 2) Clones the repo into `/workspace` if `repo_full_name` is set and `/workspace/.git` is absent.
@@ -301,7 +305,11 @@ pub fn daemon_launch_command(
         "openai"
     };
     parts.push(format!(
-        "(pkill -f '[r]uy daemon' >/dev/null 2>&1 || true) && nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{cli_provider}' --model '{model}' --base-url '{llm_base_url}' --reasoning '{reasoning}' --mode '{cli_mode}' >/tmp/ruy-daemon.log 2>&1 &"
+        "(pkill -f '[r]uy daemon' >/dev/null 2>&1 || true) && nohup \"$HOME/.local/bin/ruy\" daemon --connect '{public_ws_url}' --thread-id '{thread_id}' --workspace \"$HOME/workspace\" --provider '{cli_provider}' --model {quoted_model} --base-url '{llm_base_url}' --reasoning {quoted_reasoning} --mode '{cli_mode}' >/tmp/ruy-daemon.log 2>&1 &",
+        quoted_model = shell_quote(model),
+        // Older Ruy binaries accept only off/low/medium/high. Advanced effort
+        // is applied by the Code proxy using the persisted thread selection.
+        quoted_reasoning = shell_quote(if matches!(reasoning, "xhigh" | "max") { "off" } else { reasoning }),
     ));
     parts.join(" && ")
 }
@@ -530,6 +538,30 @@ pub fn spawn_idle_reaper(state: AppState, idle_sleep_secs: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quotes_model_and_reasoning_as_single_shell_arguments() {
+        let cmd = daemon_launch_command(
+            "https://example.test/code", "wss://example.test", "https://example.test/llm",
+            Uuid::nil(), "openai", "model'; echo unsafe", "low'bad", "auto",
+            None, "main", None, None,
+        );
+        assert!(cmd.contains("--model 'model'\\''; echo unsafe'"));
+        assert!(cmd.contains("--reasoning 'low'\\''bad'"));
+    }
+
+    #[test]
+    fn advanced_efforts_use_compatible_runner_argument() {
+        for effort in ["xhigh", "max"] {
+            let cmd = daemon_launch_command(
+                "https://example.test/code", "wss://example.test", "https://example.test/llm",
+                Uuid::nil(), "opencode-go", "deepseek-v4.1-flash", effort, "auto",
+                None, "main", None, None,
+            );
+            assert!(cmd.contains("--reasoning 'off'"));
+            assert!(!cmd.contains(&format!("--reasoning '{effort}'")));
+        }
+    }
 
     #[test]
     fn builds_daemon_launch_command() {

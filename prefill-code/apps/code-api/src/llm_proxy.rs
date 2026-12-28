@@ -8,15 +8,18 @@ use futures_util::StreamExt;
 use serde_json::Value;
 
 use crate::{
-    accounts::db_error,
-    providers::resolve_upstream,
-    util::ApiError,
-    AppState,
+    accounts::db_error, model_catalog, providers::resolve_upstream, util::ApiError, AppState,
 };
 
 fn extract_jwt(headers: &HeaderMap) -> Option<&str> {
-    if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(tok) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
+    if let Some(auth) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(tok) = auth
+            .strip_prefix("Bearer ")
+            .or_else(|| auth.strip_prefix("bearer "))
+        {
             return Some(tok.trim());
         }
     }
@@ -54,14 +57,36 @@ async fn proxy_request(
     let token = extract_jwt(headers).ok_or(ApiError::UNAUTHORIZED)?;
     let claims = state.tokens.verify(token, "code-llm")?;
 
-    let thread_provider: String =
-        sqlx::query_scalar("SELECT provider FROM threads WHERE id = $1 AND user_id = $2")
-            .bind(claims.tid)
-            .bind(claims.uid)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(db_error)?
-            .ok_or(ApiError::UNAUTHORIZED)?;
+    let (thread_provider, thread_model, effort): (String, String, String) = sqlx::query_as(
+        "SELECT provider, model, reasoning_effort FROM threads WHERE id = $1 AND user_id = $2",
+    )
+    .bind(claims.tid)
+    .bind(claims.uid)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(db_error)?
+    .ok_or(ApiError::UNAUTHORIZED)?;
+
+    let advanced = matches!(effort.as_str(), "xhigh" | "max");
+    // Advanced selections are validated and persisted at thread creation.
+    // No external catalog request is necessary during a running conversation.
+    let anthropic_effort = thread_provider == "anthropic"
+        && is_anthropic
+        && matches!(effort.as_str(), "low" | "medium" | "high")
+        && model_catalog::anthropic_effort_transport(&thread_model);
+    let router_effort = thread_provider == "openrouter"
+        && !is_anthropic
+        && matches!(effort.as_str(), "low" | "medium" | "high");
+    let body = if advanced || anthropic_effort || router_effort {
+        let mut json: Value = serde_json::from_slice(&body).map_err(|_| ApiError::BAD_REQUEST)?;
+        if json.get("model").and_then(Value::as_str) != Some(thread_model.as_str()) {
+            return Err(ApiError::BAD_REQUEST);
+        }
+        translate_effort(&mut json, &thread_provider, &effort, is_anthropic)?;
+        Bytes::from(serde_json::to_vec(&json).map_err(|_| ApiError::SERVER)?)
+    } else {
+        body
+    };
 
     let upstream = resolve_upstream(state, claims.uid, &thread_provider).await?;
     let target_url = format!("{}/{}", upstream.base_url.trim_end_matches('/'), suffix);
@@ -73,15 +98,13 @@ async fn proxy_request(
         .body(body);
 
     if is_anthropic || upstream.provider == "anthropic" {
-        req = req
-            .header("x-api-key", &upstream.api_key)
-            .header(
-                "anthropic-version",
-                headers
-                    .get("anthropic-version")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("2023-06-01"),
-            );
+        req = req.header("x-api-key", &upstream.api_key).header(
+            "anthropic-version",
+            headers
+                .get("anthropic-version")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("2023-06-01"),
+        );
         if let Some(beta) = headers.get("anthropic-beta").and_then(|v| v.to_str().ok()) {
             req = req.header("anthropic-beta", beta);
         }
@@ -147,6 +170,37 @@ async fn proxy_request(
         .map_err(|_| ApiError::SERVER)
 }
 
+// Apply the selected effort only after checking the provider/model catalog.
+// Anthropic documents output_config.effort, OpenRouter documents the unified
+// reasoning object, and OpenAI-compatible APIs use reasoning_effort.
+fn translate_effort(
+    body: &mut Value,
+    provider: &str,
+    effort: &str,
+    is_anthropic: bool,
+) -> Result<(), ApiError> {
+    if !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max") {
+        return Err(ApiError::BAD_REQUEST);
+    }
+    let obj = body.as_object_mut().ok_or(ApiError::BAD_REQUEST)?;
+    if provider == "anthropic" && is_anthropic {
+        obj.remove("thinking");
+        let config = obj
+            .entry("output_config")
+            .or_insert_with(|| serde_json::json!({}));
+        config
+            .as_object_mut()
+            .ok_or(ApiError::BAD_REQUEST)?
+            .insert("effort".into(), serde_json::json!(effort));
+    } else if provider == "openrouter" {
+        obj.remove("reasoning_effort");
+        obj.insert("reasoning".into(), serde_json::json!({ "effort": effort }));
+    } else {
+        obj.insert("reasoning_effort".into(), serde_json::json!(effort));
+    }
+    Ok(())
+}
+
 fn sniff_sse_usage(chunk: &[u8]) -> Option<(i64, i64, i64)> {
     let text = std::str::from_utf8(chunk).ok()?;
     for line in text.lines() {
@@ -163,7 +217,9 @@ fn sniff_sse_usage(chunk: &[u8]) -> Option<(i64, i64, i64)> {
 }
 
 fn extract_usage_tuple(val: &Value) -> Option<(i64, i64, i64)> {
-    let usage = val.get("usage").or_else(|| val.get("message")?.get("usage"))?;
+    let usage = val
+        .get("usage")
+        .or_else(|| val.get("message")?.get("usage"))?;
     let input = usage
         .get("prompt_tokens")
         .or_else(|| usage.get("input_tokens"))
@@ -244,6 +300,28 @@ async fn persist_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translates_verified_efforts_to_provider_wire_formats() {
+        let mut anthropic = serde_json::json!({
+            "model": "claude", "thinking": {"type": "enabled", "budget_tokens": 8192},
+            "output_config": {"format": {"type": "json_schema"}}
+        });
+        translate_effort(&mut anthropic, "anthropic", "max", true).unwrap();
+        assert!(anthropic.get("thinking").is_none());
+        assert_eq!(anthropic["output_config"]["effort"], "max");
+        assert_eq!(anthropic["output_config"]["format"]["type"], "json_schema");
+
+        let mut router = serde_json::json!({"model": "openai/gpt", "reasoning_effort": "low"});
+        translate_effort(&mut router, "openrouter", "xhigh", false).unwrap();
+        assert!(router.get("reasoning_effort").is_none());
+        assert_eq!(router["reasoning"]["effort"], "xhigh");
+
+        let mut go = serde_json::json!({"model": "deepseek-v4.1-flash"});
+        translate_effort(&mut go, "opencode-go", "max", false).unwrap();
+        assert_eq!(go["reasoning_effort"], "max");
+        assert!(translate_effort(&mut go, "opencode-go", "invalid", false).is_err());
+    }
 
     #[test]
     fn extracts_openai_and_anthropic_usage() {
