@@ -20,7 +20,9 @@ const load = (k: string) => {
 // ── Reading settings ────────────────────────────────────────────
 const dark = matchMedia('(prefers-color-scheme: dark)');
 function applyPrefs() {
-  const theme = load('prefill:theme') ?? 'auto';
+  const saved = load('prefill:theme') || load('prefill-theme');
+  const theme = saved === 'light' ? 'paper' :
+    saved && ['auto', 'paper', 'sepia', 'dark', 'nord', 'terminal'].includes(saved) ? saved : 'auto';
   const size = load('prefill:size') ?? 'm';
   const width = load('prefill:width') ?? 'normal';
   const real = theme === 'auto' ? (dark.matches ? 'dark' : 'paper') : theme;

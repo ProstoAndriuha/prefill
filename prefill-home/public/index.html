@@ -33,7 +33,11 @@
     <script>
       document.documentElement.classList.add('js');
       try {
-        const t = localStorage.getItem('prefill:theme');
+        // Home supports light and dark. Map either public or workspace themes to that scheme.
+        const publicTheme = localStorage.getItem('prefill:theme');
+        const theme = publicTheme || localStorage.getItem('prefill-theme');
+        const t = ['dark', 'nord', 'terminal'].includes(theme) ? 'dark' :
+          ['light', 'paper', 'sepia'].includes(theme) ? 'light' : null;
         if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches))
           document.documentElement.classList.add('dark');
       } catch {}

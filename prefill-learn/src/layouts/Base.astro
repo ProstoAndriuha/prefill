@@ -84,7 +84,9 @@ const groups = [
       // Before first paint, so the page doesn't flash the wrong theme or layout.
       try {
         const d = document.documentElement;
-        let t = localStorage.getItem('prefill:theme') || 'auto';
+        const saved = localStorage.getItem('prefill:theme') || localStorage.getItem('prefill-theme');
+        let t = saved === 'light' ? 'paper' :
+          saved && ['auto', 'paper', 'sepia', 'dark', 'nord', 'terminal'].includes(saved) ? saved : 'auto';
         if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'paper';
         d.dataset.theme = t;
         d.dataset.scheme = ['dark', 'nord', 'terminal'].includes(t) ? 'dark' : 'light';
