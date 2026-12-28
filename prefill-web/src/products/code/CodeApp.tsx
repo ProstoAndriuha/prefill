@@ -146,6 +146,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [prompt, setPrompt] = useState("");
   const [diff, setDiff] = useState<GitDiffResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [wsState, setWsState] = useState<"connecting" | "open" | "reconnecting">("connecting");
 
   const [showNewModal, setShowNewModal] = useState(false);
   const [newMode, setNewMode] = useState<"agent37" | "local">("agent37");
@@ -166,6 +167,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [repoSetupInput, setRepoSetupInput] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
+  const lastSeqRef = useRef<number>(0);
   const queuedPromptRef = useRef<string | null>(null);
   const activeThread = threads.find((t) => t.id === activeId) ?? null;
 
@@ -264,48 +266,73 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     setLiveThinking("");
     setApproval(null);
     setDiff(null);
+    lastSeqRef.current = 0;
 
-    const ws = new WebSocket(codeApi.threadWsUrl(activeId, 0));
-    wsRef.current = ws;
-    ws.onopen = () => {
-      if (queuedPromptRef.current) {
-        const text = queuedPromptRef.current;
-        queuedPromptRef.current = null;
-        ws.send(JSON.stringify({ kind: "prompt", text }));
-        setSentPrompts((prev) => [...prev, text]);
-      }
-    };
-    ws.onmessage = (msg) => {
-      try {
-        const ev = JSON.parse(msg.data as string) as StreamEvent;
-        if (ev.kind === "text_delta") {
-          setLiveText((prev) => prev + String(ev.payload.text ?? ""));
-          return;
+    let cancelled = false;
+    let retryMs = 1000;
+    let timer: number | undefined;
+
+    function connect() {
+      if (cancelled || !activeId) return;
+      setWsState((prev) => (prev === "open" ? "reconnecting" : "connecting"));
+      const ws = new WebSocket(codeApi.threadWsUrl(activeId, lastSeqRef.current));
+      wsRef.current = ws;
+      ws.onopen = () => {
+        retryMs = 1000;
+        setWsState("open");
+        if (queuedPromptRef.current) {
+          const text = queuedPromptRef.current;
+          queuedPromptRef.current = null;
+          ws.send(JSON.stringify({ kind: "prompt", text }));
+          setSentPrompts((prev) => [...prev, text]);
         }
-        if (ev.kind === "thinking_delta") {
-          setLiveThinking((prev) => prev + String(ev.payload.text ?? ""));
-          return;
+      };
+      ws.onmessage = (msg) => {
+        try {
+          const ev = JSON.parse(msg.data as string) as StreamEvent;
+          if (ev.seq > lastSeqRef.current) lastSeqRef.current = ev.seq;
+          if (ev.kind === "text_delta") {
+            setLiveText((prev) => prev + String(ev.payload.text ?? ""));
+            return;
+          }
+          if (ev.kind === "thinking_delta") {
+            setLiveThinking((prev) => prev + String(ev.payload.text ?? ""));
+            return;
+          }
+          if (ev.kind === "done") {
+            setLiveText("");
+            setLiveThinking("");
+            void refreshAll();
+          }
+          if (ev.kind === "approval_required") {
+            setApproval({
+              id: String(ev.payload.id ?? ""),
+              name: String(ev.payload.name ?? ""),
+              risk: String(ev.payload.risk ?? "write"),
+              preview: String(ev.payload.preview ?? ""),
+            });
+          }
+          setEvents((prev) => [...prev, ev]);
+        } catch {
+          // ignore malformed frame
         }
-        if (ev.kind === "done") {
-          setLiveText("");
-          setLiveThinking("");
-          void refreshAll();
-        }
-        if (ev.kind === "approval_required") {
-          setApproval({
-            id: String(ev.payload.id ?? ""),
-            name: String(ev.payload.name ?? ""),
-            risk: String(ev.payload.risk ?? "write"),
-            preview: String(ev.payload.preview ?? ""),
-          });
-        }
-        setEvents((prev) => [...prev, ev]);
-      } catch {
-        // ignore malformed frame
-      }
-    };
+      };
+      ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
+        if (cancelled) return;
+        setWsState("reconnecting");
+        timer = window.setTimeout(() => {
+          retryMs = Math.min(retryMs * 2, 10000);
+          connect();
+        }, retryMs);
+      };
+    }
+
+    connect();
     return () => {
-      ws.close();
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      wsRef.current?.close();
       wsRef.current = null;
     };
   }, [activeId, refreshAll]);
@@ -749,6 +776,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   {activeThread && (
                     <span className="code-topbar-meta">
                       {activeThread.provider}/{activeThread.model} · {activeThread.sandbox_state}
+                      {wsState === "reconnecting" ? " · reconnecting…" : ""}
                     </span>
                   )}
                 </div>

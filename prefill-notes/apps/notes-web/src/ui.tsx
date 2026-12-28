@@ -1,4 +1,5 @@
 import { SuiteWordmark } from "../../../../prefill-web/src/SuiteWordmark";
+import { APP_NAME } from "./base";
 import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 
 /** The standard loading mark: a small animated dither. Colour follows the text around it. */
@@ -23,7 +24,7 @@ export function Loading({ label }: { label: string }) {
 
 /** `tagClass` lets a narrow place hide the "Notes" tag. */
 export function Logo({ tagClass = "" }: { tagClass?: string }) {
-  return <SuiteWordmark product="Notes" tagClass={tagClass} />;
+  return <SuiteWordmark product={APP_NAME} tagClass={tagClass} />;
 }
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: ReactNode };
