@@ -1,21 +1,18 @@
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
 use chrono::Utc;
+use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{
-    accounts::{db_error, session_user},
-    util::ApiError,
-    vault::TokenClaims,
-    AppState,
-};
+use crate::{accounts::db_error, util::ApiError, vault::TokenClaims, AppState};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -174,11 +171,11 @@ impl SandboxProvider for Agent37Provider {
         let url = format!("{}/instances/{sandbox_id}", self.base_url);
         let key = self.api_key.clone();
         Box::pin(async move {
-            http.delete(&url)
-                .bearer_auth(&key)
-                .send()
-                .await?
-                .error_for_status()?;
+            let response = http.delete(&url).bearer_auth(&key).send().await?;
+            // A previously completed deletion may have lost its response.
+            if response.status() != reqwest::StatusCode::NOT_FOUND {
+                response.error_for_status()?;
+            }
             Ok(())
         })
     }
@@ -250,7 +247,10 @@ impl SandboxProvider for Agent37Provider {
                 return Ok(None);
             }
             let val: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-            Ok(val.get("url").and_then(Value::as_str).map(ToOwned::to_owned))
+            Ok(val
+                .get("url")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned))
         })
     }
 }
@@ -319,15 +319,32 @@ pub async fn wake_thread(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(thread_id): Path<Uuid>,
+    body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
-    let user = session_user(&state, &headers).await?;
+    let user = state.accounts.session_fresh(&headers).await?;
+    #[derive(Deserialize)]
+    struct WakeOptions {
+        weight: Option<i64>,
+    }
+    let options: WakeOptions = if body.is_empty() {
+        WakeOptions { weight: None }
+    } else {
+        serde_json::from_slice(&body).map_err(|_| ApiError::BAD_REQUEST)?
+    };
+
     let Some(provider) = state.sandbox.clone() else {
-        return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "sandbox_unconfigured"));
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sandbox_unconfigured",
+        ));
     };
 
     #[derive(sqlx::FromRow)]
     struct WakeRow {
         sandbox_id: Option<String>,
+        runner_mode: String,
+        sandbox_state: String,
+        compute_requested_weight: i64,
         base_branch: String,
         branch_name: Option<String>,
         provider: String,
@@ -338,7 +355,7 @@ pub async fn wake_thread(
         setup_script: Option<String>,
     }
     let row = sqlx::query_as::<_, WakeRow>(
-        "SELECT t.sandbox_id, t.base_branch, t.branch_name, t.provider, t.model,
+        "SELECT t.sandbox_id, t.runner_mode, t.sandbox_state, t.compute_requested_weight, t.base_branch, t.branch_name, t.provider, t.model,
                 t.reasoning_effort, t.permission_mode, r.full_name AS repo_full_name,
                 r.setup_script
          FROM threads t
@@ -352,41 +369,89 @@ pub async fn wake_thread(
     .map_err(db_error)?
     .ok_or(ApiError::NOT_FOUND)?;
 
-    let (sandbox_id, preview_url) = match row.sandbox_id {
-        Some(existing) => {
-            let info = provider.start(&existing).await.map_err(|e| {
-                tracing::error!(error = %e, sandbox_id = %existing, "agent37 start failed");
-                ApiError(StatusCode::BAD_GATEWAY, "sandbox_start_failed")
-            })?;
-            (existing, info.preview_url)
-        }
-        None => {
-            let info = provider
-                .create(SandboxCreateSpec {
-                    name: format!("prefill-{}", &thread_id.simple().to_string()[..8]),
-                    template: state.default_sandbox_template.clone(),
-                    vcpu: 2,
-                    memory_mb: 4096,
-                })
-                .await
-                .map_err(|e| {
-                    tracing::error!(error = %e, "agent37 create failed");
-                    ApiError(StatusCode::BAD_GATEWAY, "sandbox_create_failed")
-                })?;
-            sqlx::query(
-                "UPDATE threads
-                 SET sandbox_id = $1, sandbox_provider = 'agent37', preview_url = COALESCE($2, preview_url)
-                 WHERE id = $3",
-            )
-            .bind(&info.id)
-            .bind(&info.preview_url)
+    if row.sandbox_state == "stopping" {
+        return Err(ApiError(StatusCode::CONFLICT, "compute_already_running"));
+    }
+    let reconnecting = row.sandbox_state == "running";
+    if row.runner_mode != "agent37" {
+        return Err(ApiError::BAD_REQUEST);
+    }
+    let stored_weight: Option<i64> = sqlx::query_scalar("SELECT weight FROM prefill_compute.disks WHERE app='code' AND resource_id=$1 AND user_id=$2")
+        .bind(thread_id).bind(user.id).fetch_optional(&state.db).await.map_err(db_error)?;
+    let weight = options
+        .weight
+        .or(stored_weight)
+        .unwrap_or(row.compute_requested_weight);
+    if reconnecting
+        && (weight > prefill_compute::Limits::for_plan(&user.plan).max_weight
+            || stored_weight.is_some_and(|size| size != weight))
+    {
+        return Err(ApiError(StatusCode::CONFLICT, "compute_size_unavailable"));
+    }
+    let reservation = if reconnecting {
+        let run: Option<(Uuid, chrono::DateTime<Utc>)> = sqlx::query_as(
+            "SELECT id,deadline FROM prefill_compute.runs WHERE app='code' AND resource_id=$1 AND user_id=$2 AND state='running' AND deadline>now()"
+        ).bind(thread_id).bind(user.id).fetch_optional(&state.db).await.map_err(db_error)?;
+        let (id, deadline) =
+            run.ok_or(ApiError(StatusCode::CONFLICT, "compute_already_running"))?;
+        prefill_compute::Reservation { id, deadline }
+    } else {
+        prefill_compute::reserve(&state.db, user.id, &user.plan, "code", thread_id, weight)
+            .await
+            .map_err(compute_error)?
+    };
+    let still_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM threads WHERE id=$1 AND user_id=$2)")
             .bind(thread_id)
-            .execute(&state.db)
+            .bind(user.id)
+            .fetch_one(&state.db)
             .await
             .map_err(db_error)?;
-            (info.id, info.preview_url)
+    if !still_exists && reconnecting {
+        return Err(ApiError::NOT_FOUND);
+    }
+    if !still_exists {
+        prefill_compute::finish(&state.db, reservation.id, false)
+            .await
+            .map_err(db_error)?;
+        prefill_compute::forget_disk(&state.db, "code", thread_id)
+            .await
+            .map_err(db_error)?;
+        return Err(ApiError::NOT_FOUND);
+    }
+    let existing = row.sandbox_id.clone();
+    let started = match existing {
+        Some(existing) if reconnecting => Ok((existing, None)),
+        Some(existing) => provider
+            .start(&existing)
+            .await
+            .map(|info| (existing, info.preview_url)),
+        None => provider
+            .create(SandboxCreateSpec {
+                name: format!("prefill-{}", &thread_id.simple().to_string()[..8]),
+                template: state.default_sandbox_template.clone(),
+                vcpu: (weight * 2) as u8,
+                memory_mb: (weight * 4096) as u32,
+            })
+            .await
+            .map(|info| (info.id, info.preview_url)),
+    };
+    let (sandbox_id, preview_url) = match started {
+        Ok(info) => info,
+        Err(e) => {
+            // A provider timeout can mean a VM was created. Keep the reservation for
+            // operator reconciliation instead of releasing capacity for an unknown VM.
+            tracing::error!(error = %e, run_id = %reservation.id, "sandbox start uncertain");
+            return Err(ApiError(StatusCode::BAD_GATEWAY, "sandbox_start_failed"));
         }
     };
+    // Persist the provider id before any bootstrap, so the reaper can stop it.
+    if let Err(e) = sqlx::query("UPDATE threads SET sandbox_id=$1, sandbox_provider='agent37', preview_url=COALESCE($2,preview_url) WHERE id=$3")
+        .bind(&sandbox_id).bind(&preview_url).bind(thread_id).execute(&state.db).await {
+        let _ = provider.stop(&sandbox_id).await;
+        tracing::error!(error = %e, "could not persist sandbox id");
+        return Err(db_error(e));
+    }
     if let Some(ref purl) = preview_url {
         let _ = sqlx::query("UPDATE threads SET preview_url = $1 WHERE id = $2")
             .bind(purl)
@@ -411,7 +476,10 @@ pub async fn wake_thread(
 
     let ws_url = format!(
         "{}/api/ws/runner",
-        state.public_origin.replace("https://", "wss://").replace("http://", "ws://")
+        state
+            .public_origin
+            .replace("https://", "wss://")
+            .replace("http://", "ws://")
     );
     let llm_url = format!("{}/llm/v1", state.public_origin);
     let cmd = daemon_launch_command(
@@ -426,7 +494,11 @@ pub async fn wake_thread(
         row.repo_full_name.as_deref(),
         &row.base_branch,
         row.branch_name.as_deref(),
-        row.setup_script.as_deref(),
+        if reconnecting {
+            None
+        } else {
+            row.setup_script.as_deref()
+        },
     );
     let mut exec_env = vec![
         ("RUY_RUNNER_TOKEN".into(), runner_jwt),
@@ -441,13 +513,16 @@ pub async fn wake_thread(
         let basic = STANDARD.encode(format!("x-access-token:{gh_tok}"));
         exec_env.push(("GIT_CLONE_AUTH".into(), basic));
     }
-    let exec_out = provider
-        .exec(&sandbox_id, &cmd, exec_env)
-        .await
-        .map_err(|e| {
+    let exec_out = match provider.exec(&sandbox_id, &cmd, exec_env).await {
+        Ok(output) => output,
+        Err(e) => {
             tracing::error!(error = %e, sandbox_id = %sandbox_id, "agent37 exec failed");
-            ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed")
-        })?;
+            if provider.stop(&sandbox_id).await.is_ok() {
+                let _ = prefill_compute::finish(&state.db, reservation.id, true).await;
+            }
+            return Err(ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed"));
+        }
+    };
     if exec_out.exit_code != 0 {
         tracing::error!(
             sandbox_id = %sandbox_id,
@@ -456,6 +531,9 @@ pub async fn wake_thread(
             stderr = %exec_out.stderr,
             "sandbox bootstrap exited non-zero"
         );
+        if provider.stop(&sandbox_id).await.is_ok() {
+            let _ = prefill_compute::finish(&state.db, reservation.id, true).await;
+        }
         return Err(ApiError(StatusCode::BAD_GATEWAY, "sandbox_exec_failed"));
     }
 
@@ -468,7 +546,19 @@ pub async fn wake_thread(
     .await
     .map_err(db_error)?;
 
-    Ok(Json(json!({ "sandbox_id": sandbox_id, "sandbox_state": "running" })))
+    prefill_compute::running(&state.db, reservation.id)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(
+        json!({ "sandbox_id": sandbox_id, "sandbox_state": "running", "deadline": reservation.deadline, "weight": weight }),
+    ))
+}
+
+fn compute_error(error: prefill_compute::Error) -> ApiError {
+    match error {
+        prefill_compute::Error::Limit(code) => ApiError(StatusCode::CONFLICT, code),
+        prefill_compute::Error::Db(e) => db_error(e),
+    }
 }
 
 /// Spawns the idle auto-sleep reaper that stops inactive Agent37 sandboxes to save compute cost.
@@ -477,57 +567,147 @@ pub fn spawn_idle_reaper(state: AppState, idle_sleep_secs: u64) {
         return;
     };
     prefill_service_config::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
         loop {
             tick.tick().await;
-            let rows: Vec<(Uuid, Uuid, String)> = match sqlx::query_as(
-                "SELECT id, user_id, sandbox_id FROM threads
-                 WHERE sandbox_state = 'running'
-                   AND agent_state = 'idle'
-                   AND sandbox_id IS NOT NULL
-                   AND last_active_at < now() - make_interval(secs => $1)
+            // Stop pre-metering VMs after rollout. Their disks remain available for
+            // the user to wake again under the new reservation policy.
+            let legacy: Vec<(Uuid, Uuid, String)> = match sqlx::query_as(
+                "WITH candidates AS (
+                  SELECT t.id FROM threads t WHERE t.runner_mode='agent37'
+                    AND t.sandbox_id IS NOT NULL AND (t.sandbox_state='running'
+                      OR (t.sandbox_state='stopping' AND t.updated_at < now()-interval '60 seconds'))
+                    AND NOT EXISTS (SELECT 1 FROM prefill_compute.runs r WHERE r.app='code'
+                      AND r.resource_id=t.id AND r.state IN ('starting','running','stopping'))
+                  FOR UPDATE OF t SKIP LOCKED LIMIT 25
+                ) UPDATE threads t SET sandbox_state='stopping',updated_at=now()
+                  FROM candidates c WHERE t.id=c.id RETURNING t.id,t.user_id,t.sandbox_id"
+            ).fetch_all(&state.db).await {
+                Ok(rows) => rows,
+                Err(e) => { tracing::error!(error = %e, "legacy sandbox query failed"); continue; }
+            };
+            for (tid, uid, sid) in legacy {
+                if provider.stop(&sid).await.is_ok() {
+                    let _ = sqlx::query("INSERT INTO prefill_compute.disks(app,resource_id,user_id,retention_hours,weight,expires_at)
+                        SELECT 'code',$1,$2,24,compute_requested_weight,now()+interval '24 hours' FROM threads WHERE id=$1
+                        ON CONFLICT(app,resource_id) DO NOTHING")
+                        .bind(tid).bind(uid).execute(&state.db).await;
+                    let _ = sqlx::query(
+                        "UPDATE threads SET sandbox_state='sleeping',updated_at=now() WHERE id=$1",
+                    )
+                    .bind(tid)
+                    .execute(&state.db)
+                    .await;
+                }
+            }
+            // Only explicitly temporary workspaces may be destroyed on expiry.
+            let expired: Vec<(Uuid, Uuid, String)> = match sqlx::query_as(
+                "SELECT t.id,t.user_id,t.sandbox_id FROM threads t JOIN prefill_compute.disks d
+                 ON d.app='code' AND d.resource_id=t.id AND d.user_id=t.user_id
+                 WHERE t.compute_auto_delete AND t.sandbox_id IS NOT NULL AND d.expires_at<=now()
                  LIMIT 25",
             )
-            .bind(idle_sleep_secs as f64)
             .fetch_all(&state.db)
             .await
             {
-                Ok(r) => r,
+                Ok(rows) => rows,
                 Err(e) => {
-                    tracing::error!(error = %e, "idle reaper query failed");
-                    continue;
+                    tracing::error!(error = %e, "expired disk query failed");
+                    Vec::new()
                 }
             };
-            for (tid, uid, sid) in rows {
+            for (tid, uid, sid) in expired {
+                match prefill_compute::claim_expired(&state.db, uid, "code", tid).await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        tracing::error!(error = ?e, "could not claim expired disk");
+                        continue;
+                    }
+                }
+                if let Err(e) = provider.destroy(&sid).await {
+                    tracing::warn!(error = %e, sandbox_id = %sid, "expired disk deletion failed");
+                    continue;
+                }
+                let cleanup = async {
+                    let mut tx = state.db.begin().await?;
+                    sqlx::query("UPDATE threads SET sandbox_id=NULL,preview_url=NULL,sandbox_state='expired',updated_at=now()
+                        WHERE id=$1 AND sandbox_id=$2")
+                        .bind(tid).bind(&sid).execute(&mut *tx).await?;
+                    sqlx::query("DELETE FROM prefill_compute.disks WHERE app='code' AND resource_id=$1")
+                        .bind(tid).execute(&mut *tx).await?;
+                    tx.commit().await
+                }.await;
+                if let Err(e) = cleanup {
+                    tracing::error!(error = %e, "expired disk cleanup failed");
+                }
+            }
+            // Revalidate entitlements while VMs run. If accounts is unavailable, stop
+            // rather than risk continuing past a revoked spending limit.
+            let users: Vec<Uuid> = match sqlx::query_scalar(
+                "SELECT DISTINCT user_id FROM prefill_compute.runs WHERE app='code' AND state IN ('starting','running')"
+            ).fetch_all(&state.db).await {
+                Ok(users) => users,
+                Err(e) => { tracing::error!(error = %e, "compute users query failed"); continue; }
+            };
+            let revoked: Vec<Uuid> = stream::iter(users)
+                .map(|uid| {
+                    let state = &state;
+                    async move {
+                        let allowed = match state.accounts.compute_plan(uid).await {
+                            Ok(plan) => match prefill_compute::usage(&state.db, uid, &plan).await {
+                                Ok(usage) => {
+                                    let allowance = usage.limits.hours_monthly.saturating_mul(3600)
+                                        .saturating_add(usage.overage_cap_cents.saturating_mul(900));
+                                    let oversized: bool = sqlx::query_scalar(
+                                        "SELECT EXISTS(SELECT 1 FROM prefill_compute.runs WHERE user_id=$1 AND state IN ('starting','running','stopping') AND weight>$2)"
+                                    ).bind(uid).bind(usage.limits.max_weight).fetch_one(&state.db).await.unwrap_or(true);
+                                    usage.used_weighted_seconds.saturating_add(usage.reserved_weighted_seconds) <= allowance
+                                        && usage.active <= usage.limits.concurrent && !oversized
+                                }
+                                Err(_) => false,
+                            },
+                            Err(_) => false,
+                        };
+                        if allowed { None } else { Some(uid) }
+                    }
+                }).buffer_unordered(16).filter_map(|x| async move { x }).collect().await;
+            // Claim before stopping. Other replicas may run this reaper concurrently.
+            let rows: Vec<(Uuid, Uuid, Uuid, String)> = match sqlx::query_as(
+                "WITH candidates AS (
+                    SELECT r.id FROM prefill_compute.runs r JOIN threads t ON t.id=r.resource_id
+                    WHERE r.app='code' AND r.state IN ('running','stopping','starting')
+                      AND t.sandbox_id IS NOT NULL
+                      AND ((r.state='running' AND r.user_id=ANY($2)) OR (r.state='stopping' AND r.stopping_at < now()-interval '60 seconds') OR (r.state<>'stopping' AND r.deadline <= now())
+                        OR (r.state='running' AND t.agent_state='idle'
+                           AND t.last_active_at < now()-make_interval(secs=>$1)))
+                    FOR UPDATE OF r SKIP LOCKED LIMIT 25
+                 ), claimed AS (
+                    UPDATE prefill_compute.runs r SET state='stopping', stopping_at=now()
+                    FROM candidates c WHERE r.id=c.id RETURNING r.id,r.user_id,r.resource_id
+                 )
+                 SELECT c.id,c.user_id,c.resource_id,t.sandbox_id
+                 FROM claimed c JOIN threads t ON t.id=c.resource_id"
+            ).bind(idle_sleep_secs.min(300) as f64).bind(&revoked).fetch_all(&state.db).await {
+                Ok(r) => r,
+                Err(e) => { tracing::error!(error = %e, "compute reaper query failed"); continue; }
+            };
+            for (run, _uid, tid, sid) in rows {
                 match provider.stop(&sid).await {
                     Ok(()) => {
-                        let _ = sqlx::query(
-                            "UPDATE threads
-                             SET sandbox_state = 'sleeping',
-                                 sandbox_active_s = sandbox_active_s + $1,
-                                 updated_at = now()
-                             WHERE id = $2",
-                        )
-                        .bind(idle_sleep_secs as i64)
-                        .bind(tid)
-                        .execute(&state.db)
-                        .await;
-                        // Agent37 2vCPU/4GB ~$0.006/hr -> ~1.7 micros/sec
-                        let cost_micros = ((idle_sleep_secs as i64) * 2).max(1);
-                        let _ = sqlx::query(
-                            "INSERT INTO credit_ledger (user_id, thread_id, entry_type, amount_micros, metadata)
-                             VALUES ($1, $2, 'sandbox_usage', $3, $4)",
-                        )
-                        .bind(uid)
-                        .bind(tid)
-                        .bind(-cost_micros)
-                        .bind(json!({ "sandbox_id": sid, "seconds": idle_sleep_secs }))
-                        .execute(&state.db)
-                        .await;
-                        tracing::info!(thread_id = %tid, sandbox_id = %sid, "auto-slept idle sandbox");
+                        let update = async {
+                            sqlx::query("UPDATE threads SET sandbox_state='sleeping',updated_at=now() WHERE id=$1")
+                                .bind(tid).execute(&state.db).await?;
+                            sqlx::query("UPDATE prefill_compute.disks SET expires_at=now()+make_interval(hours=>retention_hours::int) WHERE app='code' AND resource_id=$1")
+                                .bind(tid).execute(&state.db).await?;
+                            prefill_compute::finish(&state.db, run, true).await
+                        }.await;
+                        if let Err(e) = update {
+                            tracing::error!(error = %e, "compute settlement failed");
+                        }
                     }
                     Err(e) => {
-                        tracing::warn!(error = %e, sandbox_id = %sid, "failed to stop idle sandbox");
+                        tracing::warn!(error = %e, sandbox_id = %sid, "failed to stop sandbox")
                     }
                 }
             }
@@ -542,9 +722,18 @@ mod tests {
     #[test]
     fn quotes_model_and_reasoning_as_single_shell_arguments() {
         let cmd = daemon_launch_command(
-            "https://example.test/code", "wss://example.test", "https://example.test/llm",
-            Uuid::nil(), "openai", "model'; echo unsafe", "low'bad", "auto",
-            None, "main", None, None,
+            "https://example.test/code",
+            "wss://example.test",
+            "https://example.test/llm",
+            Uuid::nil(),
+            "openai",
+            "model'; echo unsafe",
+            "low'bad",
+            "auto",
+            None,
+            "main",
+            None,
+            None,
         );
         assert!(cmd.contains("--model 'model'\\''; echo unsafe'"));
         assert!(cmd.contains("--reasoning 'low'\\''bad'"));
@@ -554,9 +743,18 @@ mod tests {
     fn advanced_efforts_use_compatible_runner_argument() {
         for effort in ["xhigh", "max"] {
             let cmd = daemon_launch_command(
-                "https://example.test/code", "wss://example.test", "https://example.test/llm",
-                Uuid::nil(), "opencode-go", "deepseek-v4.1-flash", effort, "auto",
-                None, "main", None, None,
+                "https://example.test/code",
+                "wss://example.test",
+                "https://example.test/llm",
+                Uuid::nil(),
+                "opencode-go",
+                "deepseek-v4.1-flash",
+                effort,
+                "auto",
+                None,
+                "main",
+                None,
+                None,
             );
             assert!(cmd.contains("--reasoning 'off'"));
             assert!(!cmd.contains(&format!("--reasoning '{effort}'")));

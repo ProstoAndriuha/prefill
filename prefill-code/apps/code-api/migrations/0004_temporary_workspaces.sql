@@ -1,0 +1,1 @@
+ALTER TABLE threads ADD COLUMN IF NOT EXISTS compute_auto_delete BOOLEAN NOT NULL DEFAULT false;

@@ -640,6 +640,8 @@ async fn accept_prompt(
     let data = PromptData { thread_id, request_id, text: text.to_owned() };
     let sealed = seal_prompt(&state.vault, user_id, &data)?;
     let seq = insert_event(&mut tx, thread_id, "user_prompt", &sealed).await?;
+    sqlx::query("UPDATE threads SET last_active_at=now() WHERE id=$1")
+        .bind(thread_id).execute(&mut *tx).await.map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     let event = BroadcastEvent {
         seq,

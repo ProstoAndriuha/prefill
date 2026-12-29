@@ -1,5 +1,5 @@
 import { SuiteWordmark } from "../../../../prefill-web/src/SuiteWordmark";
-import { APP_NAME } from "./base";
+import { APP_NAME, suiteAuth } from "./base";
 import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 
 /** The standard loading mark: a small animated dither. Colour follows the text around it. */
@@ -117,7 +117,7 @@ export function AuthPage({ title, subtitle, children, footer }: { title: string;
     <main className="grid min-h-dvh place-items-center px-4 py-12">
       <div className="enter w-full max-w-[420px] [--enter-y:8px]">
         <div className="mb-8 flex justify-center">
-          <Logo />
+          {suiteAuth ? <SuiteWordmark product="Account" /> : <Logo />}
         </div>
         <Card>
           <div className="p-7 sm:p-8">

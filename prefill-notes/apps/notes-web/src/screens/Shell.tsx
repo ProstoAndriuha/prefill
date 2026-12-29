@@ -855,7 +855,7 @@ export function Shell({
         <button
           type="button"
           onClick={() => onOpenSecurity("plan")}
-          className={`flex items-center gap-2 px-2.5 hover:bg-hair/60 ${plan.storage_used_bytes / plan.storage_limit_bytes >= 0.9 ? "font-semibold text-ink" : "text-muted"}`}
+          className={`flex items-center gap-2 px-2.5 hover:bg-hair/60 ${plan.storage_used_bytes / plan.storage_limit_bytes >= 0.8 ? "font-semibold text-ink" : "text-muted"}`}
           title={`${plan.name} plan: ${formatBytes(plan.storage_used_bytes)} of ${formatBytes(plan.storage_limit_bytes)}. Open plan and storage.`}
         >
           <Icon name="disk" />

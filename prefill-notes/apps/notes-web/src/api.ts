@@ -58,11 +58,12 @@ async function call<T>(path: string, body?: unknown, method?: "PUT" | "DELETE"):
 export type RemoteRecord = { id: string; version: number; seq: number; deleted: boolean; ciphertext: string };
 export type Written = { version: number; seq: number; storage_used_bytes: number };
 
-export type PlanInfo = { id: string; name: string; paid: boolean; storage_limit_bytes: number; price_monthly_cents: number; price_yearly_cents: number };
+export type PlanInfo = { id: string; name: string; paid: boolean; storage_limit_bytes: number; compute_hours_monthly: number; price_monthly_cents: number; price_yearly_cents: number };
 export type Billing = {
+  overage_enabled: boolean;
   enabled: boolean;
   plans: PlanInfo[];
-  current: { plan_id: string; interval: "month" | "year" | null; status: string | null; renews_at: string | null; cancels: boolean; can_manage: boolean; files_deletion_at: string | null; subscribed: boolean; storage_used_bytes: number };
+  current: { compute_overage_active: boolean; compute_overage_cap_cents: number; plan_id: string; interval: "month" | "year" | null; status: string | null; renews_at: string | null; cancels: boolean; can_manage: boolean; files_deletion_at: string | null; subscribed: boolean; storage_used_bytes: number };
 };
 
 export type DeviceSession = { id: string; device: string; created_at: string; last_seen_at: string; current: boolean };
@@ -138,10 +139,11 @@ export const api = {
   confirmEmailChange: (token: string) => call<{ ok: true }>("/api/auth/confirm-email-change", { token }),
   billing: () => call<Billing>("/api/billing"),
   /** One plan covers every prefill app, so only the billing period is chosen. */
-  checkout: (interval: "month" | "year") => call<{ url: string }>("/api/billing/checkout", { interval }),
-  changePlan: (interval: "month" | "year") => call<{ ok: true }>("/api/billing/change", { interval }),
+  checkout: (plan_id: string, interval: "month" | "year") => call<{ url: string }>("/api/billing/checkout", { plan_id, interval }),
+  changePlan: (plan_id: string, interval: "month" | "year") => call<{ ok: true }>("/api/billing/change", { plan_id, interval }),
   cancelPlan: () => call<{ ok: true }>("/api/billing/cancel", {}),
   resumePlan: () => call<{ ok: true }>("/api/billing/resume", {}),
+  computeOverage: (cap_cents: number) => call<{ url: string | null }>("/api/billing/overage", { cap_cents }),
   billingPortal: () => call<{ url: string }>("/api/billing/portal", {}),
   blobsInfo: () => call<{ enabled: boolean; max_bytes: number }>("/api/blobs"),
   reserveBlob: (id: string, size: number) => call<{ url: string }>("/api/blobs", { id, size }),

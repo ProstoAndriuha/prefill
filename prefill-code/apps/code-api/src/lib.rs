@@ -87,6 +87,12 @@ pub async fn connect(database_url: &str, schema: &str) -> anyhow::Result<PgPool>
         .await?;
     ensure_schema(&db, schema).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
+    prefill_compute::initialize(&db).await?;
+    // Register retained environments created before compute metering was introduced.
+    sqlx::query("INSERT INTO prefill_compute.disks(app,resource_id,user_id,retention_hours,weight,expires_at)
+        SELECT 'code',id,user_id,24,compute_requested_weight,updated_at+interval '24 hours'
+        FROM threads WHERE runner_mode='agent37' AND sandbox_state='sleeping' AND sandbox_id IS NOT NULL
+        ON CONFLICT(app,resource_id) DO NOTHING").execute(&db).await?;
     Ok(db)
 }
 
@@ -127,6 +133,7 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/providers/{id}", delete(providers::delete))
         .route("/api/usage", get(usage::summary))
+        .route("/api/compute", get(usage::compute))
         .route("/llm/v1/chat/completions", post(llm_proxy::chat_completions))
         .route("/llm/v1/messages", post(llm_proxy::anthropic_messages))
         .layer(

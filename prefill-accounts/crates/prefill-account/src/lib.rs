@@ -74,11 +74,25 @@ pub struct Session {
 pub struct Plan {
     pub id: String,
     pub name: String,
-    /// True on the paid plan.
+    /// True on a paid plan.
     pub paid: bool,
     pub storage_limit_bytes: i64,
     pub storage_used_bytes: i64,
+    /// Included compute hours per monthly allowance cycle.
+    #[serde(default = "default_compute_hours")]
+    pub compute_hours_monthly: i64,
+    /// UTC RFC3339 bounds of the current compute allowance cycle.
+    #[serde(default)]
+    pub compute_cycle_start: String,
+    #[serde(default)]
+    pub compute_cycle_end: String,
+    #[serde(default)]
+    pub compute_overage_active: bool,
+    #[serde(default)]
+    pub compute_overage_cap_cents: i64,
 }
+
+fn default_compute_hours() -> i64 { 5 }
 
 impl Session {
     /// Refuse with `403 email_unverified` until the address is confirmed.
@@ -168,13 +182,34 @@ impl Accounts {
         &self.app
     }
 
+    /// Fetch current entitlements for a user from a trusted background scheduler.
+    pub async fn compute_plan(&self, user: uuid::Uuid) -> Result<Plan, Error> {
+        let response = self.http.get(format!("{}/internal/plan/{user}", self.base))
+            .bearer_auth(&self.token).send().await.map_err(|_| Error::Unavailable)?;
+        if response.status() != StatusCode::OK {
+            return Err(Error::Unavailable);
+        }
+        response.json().await.map_err(|_| Error::Unavailable)
+    }
+
     /// Who sent this request, from the session cookie.
     pub async fn session(&self, headers: &HeaderMap) -> Result<Session, Error> {
+        self.session_checked(headers, false).await
+    }
+
+    /// Fetch current entitlements directly for operations that authorize billable resources.
+    pub async fn session_fresh(&self, headers: &HeaderMap) -> Result<Session, Error> {
+        self.session_checked(headers, true).await
+    }
+
+    async fn session_checked(&self, headers: &HeaderMap, fresh: bool) -> Result<Session, Error> {
         let token = cookie_token(headers).ok_or(Error::Unauthorized)?;
         let key: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-        if let Some((at, s)) = self.cache.lock().await.get(&key) {
-            if at.elapsed() < CACHE_FOR {
-                return Ok(s.clone());
+        if !fresh {
+            if let Some((at, s)) = self.cache.lock().await.get(&key) {
+                if at.elapsed() < CACHE_FOR {
+                    return Ok(s.clone());
+                }
             }
         }
         let res = self

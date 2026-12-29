@@ -109,6 +109,36 @@ pub struct PlanOut {
     storage_limit_bytes: i64,
     /// Across every app.
     storage_used_bytes: i64,
+    compute_hours_monthly: i64,
+    compute_cycle_start: String,
+    compute_cycle_end: String,
+    compute_overage_active: bool,
+    compute_overage_cap_cents: i64,
+}
+
+/// Fresh entitlement lookup for trusted resource schedulers.
+pub async fn plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+) -> Result<Json<PlanOut>, ApiError> {
+    if !allowed(&state, &headers) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    let u = auth::load_user(&state.db, id).await?;
+    let (start, end) = crate::compute_cycle::bounds(u.plan_id != "free", u.compute_cycle_anchor_at, chrono::Utc::now());
+    Ok(Json(PlanOut {
+        paid: u.plan_id != "free",
+        id: u.plan_id,
+        name: u.plan_name,
+        storage_limit_bytes: u.storage_limit_bytes,
+        storage_used_bytes: u.storage_used_bytes,
+        compute_hours_monthly: u.compute_hours_monthly,
+        compute_cycle_start: start.to_rfc3339(),
+        compute_cycle_end: end.to_rfc3339(),
+        compute_overage_active: u.compute_overage_active && state.billing.as_ref().is_some_and(|b| b.overage_enabled()),
+        compute_overage_cap_cents: u.compute_overage_cap_cents,
+    }))
 }
 
 /// Who a session token belongs to. 401 when the session is gone or expired.
@@ -122,6 +152,7 @@ pub async fn session(State(state): State<AppState>, headers: HeaderMap) -> Resul
         .filter(|t| !t.is_empty() && t.len() <= 128)
         .ok_or(ApiError(StatusCode::UNAUTHORIZED, "unauthorized"))?;
     let u = auth::user_for_token(&state, token).await?;
+    let (start, end) = crate::compute_cycle::bounds(u.plan_id != "free", u.compute_cycle_anchor_at, chrono::Utc::now());
     Ok(Json(SessionUser {
         id: u.id,
         email: u.email,
@@ -132,6 +163,11 @@ pub async fn session(State(state): State<AppState>, headers: HeaderMap) -> Resul
             name: u.plan_name,
             storage_limit_bytes: u.storage_limit_bytes,
             storage_used_bytes: u.storage_used_bytes,
+            compute_hours_monthly: u.compute_hours_monthly,
+            compute_cycle_start: start.to_rfc3339(),
+            compute_cycle_end: end.to_rfc3339(),
+            compute_overage_active: u.compute_overage_active && state.billing.as_ref().is_some_and(|b| b.overage_enabled()),
+            compute_overage_cap_cents: u.compute_overage_cap_cents,
         },
     }))
 }

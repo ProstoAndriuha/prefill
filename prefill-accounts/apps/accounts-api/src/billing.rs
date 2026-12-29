@@ -7,7 +7,8 @@
 //! Billing is off until `POLAR_ACCESS_TOKEN` and `POLAR_WEBHOOK_SECRET` are set; the endpoints then
 //! answer `501 billing_unavailable` and the apps say paid plans aren't open yet.
 //!
-//! The plan has two Polar products, named here: `POLAR_PRODUCT_MONTHLY` and `POLAR_PRODUCT_YEARLY`.
+//! Personal and Pro each have monthly and yearly Polar products. The optional compute
+//! overage product is a separate metered subscription.
 //! A trial, if any, is set on those products in Polar. `POLAR_SERVER=sandbox` uses Polar's
 //! isolated test environment.
 //!
@@ -17,6 +18,9 @@
 //! never take their plan away.
 
 use std::collections::HashMap;
+
+pub(crate) mod overage;
+pub use overage::{configure as configure_overage, deliver_pending as deliver_overage};
 
 use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, Json};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -32,8 +36,8 @@ use crate::{
     AppState,
 };
 
-/// The one paid plan. Its row in `plans` holds the storage limit and the prices shown.
-pub const PAID_PLAN: &str = "prefill";
+/// Legacy prefill subscriptions retain Personal entitlements.
+pub const PERSONAL: &str = "personal";
 
 /// Refuse webhook deliveries whose timestamp is further than this from now, to blunt replays.
 const TOLERANCE_SECS: i64 = 300;
@@ -46,12 +50,17 @@ pub struct Billing {
     token: String,
     webhook_secret: String,
     api: &'static str,
-    /// "month" | "year" -> Polar product id
-    products: HashMap<&'static str, String>,
+    /// (plan, interval) -> Polar product id.
+    products: HashMap<(&'static str, &'static str), String>,
+    legacy_products: HashMap<String, (&'static str, &'static str)>,
+    overage_product: Option<String>,
     http: reqwest::Client,
 }
 
 impl Billing {
+    pub fn overage_enabled(&self) -> bool {
+        self.overage_product.is_some()
+    }
     /// None when Polar isn't configured. Half a configuration is an error, so a typo fails at boot.
     pub fn from_config(config: &prefill_service_config::Config) -> anyhow::Result<Option<Self>> {
         let get = |k: &str| config.var(k).ok().filter(|v| !v.is_empty());
@@ -69,24 +78,41 @@ impl Billing {
             Some(other) => anyhow::bail!("POLAR_SERVER must be `production` or `sandbox`, got {other:?}"),
         };
         let mut products = HashMap::new();
-        for (interval, var) in [("month", "POLAR_PRODUCT_MONTHLY"), ("year", "POLAR_PRODUCT_YEARLY")] {
-            let id = get(var).ok_or_else(|| anyhow::anyhow!("{var} is required when Polar is configured"))?;
-            products.insert(interval, id);
+        let mut legacy_products = HashMap::new();
+        for (plan, interval, var, legacy) in [
+            ("personal", "month", "POLAR_PRODUCT_PERSONAL_MONTHLY", Some("POLAR_PRODUCT_MONTHLY")),
+            ("personal", "year", "POLAR_PRODUCT_PERSONAL_YEARLY", Some("POLAR_PRODUCT_YEARLY")),
+            ("pro", "month", "POLAR_PRODUCT_PRO_MONTHLY", None),
+            ("pro", "year", "POLAR_PRODUCT_PRO_YEARLY", None),
+        ] {
+            let old = legacy.and_then(get);
+            let id = get(var).or_else(|| old.clone()).ok_or_else(|| anyhow::anyhow!("{var} is required when Polar is configured"))?;
+            if let Some(old) = old { legacy_products.insert(old, (plan, interval)); }
+            products.insert((plan, interval), id);
         }
-        anyhow::ensure!(products["month"] != products["year"], "POLAR_PRODUCT_MONTHLY and POLAR_PRODUCT_YEARLY must differ");
+        let unique: std::collections::HashSet<_> = products.values().collect();
+        anyhow::ensure!(unique.len() == products.len(), "Polar plan products must differ");
+        for (id, target) in &legacy_products {
+            anyhow::ensure!(!products.iter().any(|(k, v)| v == id && k != target), "Legacy Polar product conflicts with a plan");
+        }
+        let overage_product = get("POLAR_COMPUTE_OVERAGE_PRODUCT");
+        anyhow::ensure!(!overage_product.as_ref().is_some_and(|id| products.values().any(|v| v == id) || legacy_products.contains_key(id)), "Compute overage product must be separate from plan products");
         tracing::info!(api, "billing is on");
-        Ok(Some(Self { token, webhook_secret, api, products, http: reqwest::Client::new() }))
+        Ok(Some(Self { token, webhook_secret, api, products, legacy_products, overage_product, http: reqwest::Client::new() }))
     }
 
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
-        let products = HashMap::from([("month", "prod_month".to_owned()), ("year", "prod_year".to_owned())]);
-        Self { token: String::new(), webhook_secret: String::new(), api: "http://127.0.0.1:9", products, http: reqwest::Client::new() }
+        let products = HashMap::from([
+            (("personal", "month"), "prod_month".to_owned()), (("personal", "year"), "prod_year".to_owned()),
+            (("pro", "month"), "pro_month".to_owned()), (("pro", "year"), "pro_year".to_owned()),
+        ]);
+        Self { token: String::new(), webhook_secret: "test-secret".into(), api: "http://127.0.0.1:9", products, legacy_products: HashMap::new(), overage_product: None, http: reqwest::Client::new() }
     }
 
-    /// The interval a Polar product bills at, when it is one of ours.
-    fn interval_for_product(&self, product: &str) -> Option<&'static str> {
+    fn plan_for_product(&self, product: &str) -> Option<(&'static str, &'static str)> {
         self.products.iter().find(|(_, id)| id.as_str() == product).map(|(k, _)| *k)
+            .or_else(|| self.legacy_products.get(product).copied())
     }
 
     async fn post(&self, path: &str, body: &Value) -> Result<Value, ApiError> {
@@ -145,6 +171,7 @@ pub struct PlanInfo {
     /// True for the paid plan, whatever price it shows (a price may not be set yet).
     paid: bool,
     storage_limit_bytes: i64,
+    compute_hours_monthly: i64,
     price_monthly_cents: i32,
     price_yearly_cents: i32,
 }
@@ -169,25 +196,28 @@ pub struct Current {
     /// RFC 3339. Set when the plan has ended with more stored than the free plan holds: the day
     /// the files are deleted.
     files_deletion_at: Option<String>,
+    compute_overage_active: bool,
+    compute_overage_cap_cents: i64,
 }
 
 #[derive(Serialize)]
 pub struct BillingInfo {
     enabled: bool,
+    overage_enabled: bool,
     plans: Vec<PlanInfo>,
     current: Current,
 }
 
 pub async fn info(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<BillingInfo>, ApiError> {
     let user = auth::session_user(&state, &headers).await?;
-    let plans = sqlx::query_as::<_, (String, String, i64, i32, i32)>(
-        "SELECT id, name, storage_limit_bytes, price_monthly_cents, price_yearly_cents FROM plans ORDER BY storage_limit_bytes",
+    let plans = sqlx::query_as::<_, (String, String, i64, i64, i32, i32)>(
+        "SELECT id, name, storage_limit_bytes, compute_hours_monthly, price_monthly_cents, price_yearly_cents FROM plans ORDER BY storage_limit_bytes",
     )
     .fetch_all(&state.db)
     .await
     .map_err(auth::db_error)?
     .into_iter()
-    .map(|(id, name, storage_limit_bytes, price_monthly_cents, price_yearly_cents)| PlanInfo { paid: id != "free", id, name, storage_limit_bytes, price_monthly_cents, price_yearly_cents })
+    .map(|(id, name, storage_limit_bytes, compute_hours_monthly, price_monthly_cents, price_yearly_cents)| PlanInfo { paid: id != "free", id, name, storage_limit_bytes, compute_hours_monthly, price_monthly_cents, price_yearly_cents })
     .collect();
     let row = sqlx::query_as::<_, (Option<String>, Option<String>, Option<chrono::DateTime<chrono::Utc>>, bool, Option<String>, Option<String>)>(
         "SELECT plan_interval, billing_status, plan_renews_at, plan_cancels, billing_customer_id, billing_subscription_id FROM users WHERE id = $1",
@@ -204,7 +234,11 @@ pub async fn info(State(state): State<AppState>, headers: HeaderMap) -> Result<J
     .await
     .map_err(auth::db_error)?;
     let files_deletion_at = over_since.filter(|_| deleted_at.is_none()).map(|since| crate::lapse::deletion_date(since, notices, noticed_at).to_rfc3339());
+    let (overage_active, overage_cap): (bool, i64) = sqlx::query_as(
+        "SELECT compute_overage_active, compute_overage_cap_cents FROM users WHERE id=$1"
+    ).bind(user.id).fetch_one(&state.db).await.map_err(auth::db_error)?;
     Ok(Json(BillingInfo {
+        overage_enabled: state.billing.as_ref().is_some_and(|b| b.overage_product.is_some()),
         enabled: state.billing.is_some(),
         plans,
         current: Current {
@@ -218,13 +252,27 @@ pub async fn info(State(state): State<AppState>, headers: HeaderMap) -> Result<J
             storage_used_bytes: user.storage_used_bytes,
             storage_limit_bytes: user.storage_limit_bytes,
             files_deletion_at,
+            compute_overage_active: overage_active && overage_cap > 0 && user.plan_id != "free"
+                && state.billing.as_ref().is_some_and(|b| b.overage_enabled()),
+            compute_overage_cap_cents: overage_cap,
         },
     }))
 }
 
 #[derive(Deserialize)]
 pub struct CheckoutRequest {
+    #[serde(default = "default_plan")]
+    plan_id: String,
     interval: String,
+}
+
+fn default_plan() -> String { PERSONAL.to_owned() }
+fn plan_of(text: &str) -> Result<&'static str, ApiError> {
+    match text {
+        "personal" => Ok("personal"),
+        "pro" => Ok("pro"),
+        _ => Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request")),
+    }
 }
 
 fn interval_of(text: &str) -> Result<&'static str, ApiError> {
@@ -250,7 +298,8 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, Json(re
         return Err(ApiError(StatusCode::FORBIDDEN, "email_unverified"));
     }
     let interval = interval_of(&req.interval)?;
-    let sub: Option<String> = sqlx::query_scalar("SELECT billing_subscription_id FROM users WHERE id = $1")
+    let plan = plan_of(&req.plan_id)?;
+    let (sub, customer): (Option<String>, Option<String>) = sqlx::query_as("SELECT billing_subscription_id,billing_customer_id FROM users WHERE id = $1")
         .bind(user.id)
         .fetch_one(&state.db)
         .await
@@ -261,17 +310,22 @@ pub async fn checkout(State(state): State<AppState>, headers: HeaderMap, Json(re
     }
     // The user's id is Polar's external customer id, and rides along as metadata that Polar copies
     // onto the subscription, so a webhook can always be matched back to the account.
+    let mut body = json!({
+        "products": [billing.products[&(plan, interval)]],
+        "customer_email": user.email,
+        "metadata": { "app_user_id": user.id.to_string() },
+        "success_url": format!("{}/?billing=success", crate::internal::app_url(&state, &headers)),
+        "return_url": format!("{}/?billing=cancelled", crate::internal::app_url(&state, &headers)),
+    });
+    if let Some(customer) = customer {
+        body["customer_id"] = json!(customer);
+    } else {
+        body["external_customer_id"] = json!(user.id.to_string());
+    }
     let session = billing
         .post(
             "/checkouts/",
-            &json!({
-                "products": [billing.products[interval]],
-                "external_customer_id": user.id.to_string(),
-                "customer_email": user.email,
-                "metadata": { "app_user_id": user.id.to_string() },
-                "success_url": format!("{}/?billing=success", crate::internal::app_url(&state, &headers)),
-                "return_url": format!("{}/?billing=cancelled", crate::internal::app_url(&state, &headers)),
-            }),
+            &body,
         )
         .await?;
     let url = session["url"].as_str().ok_or(ApiError(StatusCode::BAD_GATEWAY, "billing_error"))?;
@@ -309,6 +363,7 @@ async fn live_subscription(state: &AppState, user: Uuid) -> Result<String, ApiEr
 
 #[derive(Deserialize)]
 pub struct ChangeRequest {
+    plan_id: Option<String>,
     interval: String,
 }
 
@@ -321,10 +376,27 @@ pub async fn change(State(state): State<AppState>, headers: HeaderMap, Json(req)
         return Err(ApiError::RATE_LIMITED);
     }
     let interval = interval_of(&req.interval)?;
-    let sub = live_subscription(&state, user.id).await?;
+    let plan = plan_of(req.plan_id.as_deref().unwrap_or(&user.plan_id))?;
+    // Storage reservations lock the same account row. Check the target allowance
+    // after taking that lock so a concurrent reservation cannot bypass this check.
+    let mut tx = state.db.begin().await.map_err(auth::db_error)?;
+    let (sub, current_limit): (Option<String>, i64) = sqlx::query_as(
+        "SELECT u.billing_subscription_id,p.storage_limit_bytes FROM users u
+         JOIN plans p ON p.id=u.plan_id WHERE u.id=$1 FOR UPDATE OF u")
+        .bind(user.id).fetch_one(&mut *tx).await.map_err(auth::db_error)?;
+    let sub = sub.ok_or(ApiError(StatusCode::CONFLICT, "no_subscription"))?;
+    let target_limit: i64 = sqlx::query_scalar("SELECT storage_limit_bytes FROM plans WHERE id=$1")
+        .bind(plan).fetch_one(&mut *tx).await.map_err(auth::db_error)?;
+    if target_limit < current_limit {
+        let used: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(sum(bytes),0)::bigint FROM storage_usage WHERE user_id=$1")
+            .bind(user.id).fetch_one(&mut *tx).await.map_err(auth::db_error)?;
+        if used > target_limit { return Err(ApiError(StatusCode::CONFLICT, "storage_full")); }
+    }
     billing
-        .patch(&format!("/subscriptions/{sub}"), &json!({ "product_id": billing.products[interval], "proration_behavior": "prorate" }))
+        .patch(&format!("/subscriptions/{sub}"), &json!({ "product_id": billing.products[&(plan, interval)], "proration_behavior": "prorate" }))
         .await?;
+    tx.commit().await.map_err(auth::db_error)?;
     tracing::info!(user = %user.id, interval, "interval change requested");
     Ok(Json(Done { ok: true }))
 }
@@ -354,13 +426,13 @@ pub async fn resume(State(state): State<AppState>, headers: HeaderMap) -> Result
 
 /// Before an account is deleted: end its subscription so it isn't billed again.
 pub async fn cancel_for_deletion(state: &AppState, user: Uuid) -> Result<(), ApiError> {
-    let sub: Option<String> = sqlx::query_scalar("SELECT billing_subscription_id FROM users WHERE id = $1")
+    let (sub, overage): (Option<String>, Option<String>) = sqlx::query_as("SELECT billing_subscription_id,compute_overage_subscription_id FROM users WHERE id = $1")
         .bind(user)
         .fetch_one(&state.db)
         .await
         .map_err(auth::db_error)?;
-    let Some(sub) = sub else { return Ok(()) };
     let Some(billing) = state.billing.as_ref() else { return Ok(()) };
+    for sub in [sub, overage].into_iter().flatten() {
     // DELETE revokes the subscription at once in Polar.
     let res = billing
         .http
@@ -376,6 +448,7 @@ pub async fn cancel_for_deletion(state: &AppState, user: Uuid) -> Result<(), Api
     if !res.status().is_success() && res.status() != StatusCode::NOT_FOUND {
         tracing::error!(status = %res.status(), "polar would not revoke the subscription");
         return Err(ApiError(StatusCode::BAD_GATEWAY, "billing_error"));
+    }
     }
     Ok(())
 }
@@ -427,6 +500,10 @@ pub async fn webhook(State(state): State<AppState>, headers: HeaderMap, body: By
     if kind == "order.refunded" {
         // Access follows the subscription's own status, which Polar changes and reports itself.
         tracing::info!(order = event["data"]["id"].as_str().unwrap_or(""), "order refunded");
+    }
+    if subscription_event && billing.overage_product.as_deref() == event["data"]["product_id"].as_str().or_else(|| event["data"]["product"]["id"].as_str()) && billing.overage_product.is_some() {
+        overage::apply(&state.db, delivery, kind, &event["data"], at).await?;
+        return Ok(Json(Done { ok: true }));
     }
     if !subscription_event {
         return Ok(Json(Done { ok: true })); // everything else is acknowledged and ignored
@@ -518,10 +595,13 @@ pub(crate) async fn apply_subscription(db: &sqlx::PgPool, billing: &Billing, del
     };
     let status = sub["status"].as_str().unwrap_or("");
     let product = sub["product_id"].as_str().or_else(|| sub["product"]["id"].as_str()).unwrap_or("");
-    let interval = billing.interval_for_product(product)
-        .or_else(|| (exact && product == NOTES_PLUS_YEARLY).then_some("year"));
-    if interval.is_none() && !product.is_empty() {
+    let entitlement = billing.plan_for_product(product)
+        .or_else(|| (exact && product == NOTES_PLUS_YEARLY).then_some((PERSONAL, "year")));
+    let interval = entitlement.map(|(_, interval)| interval);
+    if interval.is_none() {
         tracing::error!(product, "subscription for a product we don't know");
+        tx.commit().await.map_err(auth::db_error)?;
+        return Ok(());
     }
     let effect = effect(status, kind == "subscription.revoked", interval);
     let skip = if at < last_at {
@@ -537,9 +617,13 @@ pub(crate) async fn apply_subscription(db: &sqlx::PgPool, billing: &Billing, del
         return Ok(());
     }
     let renews = sub["current_period_end"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&chrono::Utc));
+    let anchor = ["started_at", "current_period_start"].iter()
+        .find_map(|key| sub[*key].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()))
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .or_else(|| chrono::DateTime::from_timestamp_millis(at));
     let cancels = sub["cancel_at_period_end"].as_bool().unwrap_or(false);
     let (plan, interval, paid) = match effect {
-        Effect::Paid(i) => (PAID_PLAN, Some(i), true),
+        Effect::Paid(i) => (entitlement.expect("paid effect has a known product").0, Some(i), true),
         Effect::Free => ("free", None, false),
         Effect::None => {
             tx.commit().await.map_err(auth::db_error)?;
@@ -549,7 +633,10 @@ pub(crate) async fn apply_subscription(db: &sqlx::PgPool, billing: &Billing, del
     sqlx::query(
         "UPDATE users SET plan_id = $2, plan_interval = $3, billing_status = $4, plan_renews_at = $5, plan_cancels = $6,
                           billing_customer_id = COALESCE($7, billing_customer_id),
-                          billing_subscription_id = $8, billing_event_at = $9
+                          billing_subscription_id = $8, billing_event_at = $9,
+                          compute_cycle_anchor_at = CASE WHEN $11 THEN
+                              CASE WHEN billing_subscription_id = $8 THEN COALESCE(compute_cycle_anchor_at, $10)
+                                   ELSE $10 END ELSE NULL END
          WHERE id = $1",
     )
     .bind(user)
@@ -561,9 +648,15 @@ pub(crate) async fn apply_subscription(db: &sqlx::PgPool, billing: &Billing, del
     .bind((!customer.is_empty()).then_some(customer))
     .bind(if paid { Some(sub_id).filter(|s| !s.is_empty()) } else { None })
     .bind(at)
+    .bind(anchor)
+    .bind(paid)
     .execute(&mut *tx)
     .await
     .map_err(auth::db_error)?;
+    if !paid {
+        sqlx::query("UPDATE users SET compute_overage_cap_cents=0, compute_overage_pending_cap_cents=0 WHERE id=$1")
+            .bind(user).execute(&mut *tx).await.map_err(auth::db_error)?;
+    }
     if paid {
         // Paying again stops the countdown to deleting files.
         sqlx::query("UPDATE users SET cleanup_keep='{}', cleanup_warned='{}', over_since = NULL, over_notices = 0, over_noticed_at = NULL, files_deleted_at = NULL WHERE id = $1")

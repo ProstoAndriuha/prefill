@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-const products = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks"];
+const products = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks", "code"];
 const landings = ["notes", "journal", "tasks"];
 const env = { ...process.env };
 for (const product of landings) {
@@ -52,7 +52,7 @@ function offlineFiles(product) {
 }
 rmSync("dist/app/.vite", { recursive: true, force: true });
 for (const product of products) {
-  const source = ["drive", "docs", "sheets", "books"].includes(product) ? "notes" : product;
+  const source = ["drive", "docs", "sheets", "books", "code"].includes(product) ? "notes" : product;
   cpSync(`prefill-${source}/apps/${source}-web/public`, `dist/app/${product}`, {
     recursive: true,
     filter: (path) => product === "books" || !path.endsWith("/free-books"),

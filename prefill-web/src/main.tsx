@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { mount } from "./mount";
-import { configureDocument, productFromPath } from "./product";
+import { canonicalPath, configureDocument, productFromPath } from "./product";
 import { isTasksLoadFailure, TasksLoadFailure } from "./tasks-load-failure";
 
 const products = {
@@ -18,7 +18,9 @@ const products = {
   code: lazy(() => import("./products/code")),
 };
 
-const product = productFromPath(location.pathname);
+const path = canonicalPath(location.pathname);
+if (path !== location.pathname) history.replaceState(history.state, "", path + location.search + location.hash);
+const product = productFromPath(path);
 configureDocument(product);
 const Product = products[product];
 const reporters = {

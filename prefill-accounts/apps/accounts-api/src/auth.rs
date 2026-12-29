@@ -104,6 +104,10 @@ pub(crate) struct UserRow {
     pub(crate) plan_id: String,
     pub(crate) plan_name: String,
     pub(crate) storage_limit_bytes: i64,
+    pub(crate) compute_hours_monthly: i64,
+    pub(crate) compute_cycle_anchor_at: Option<DateTime<Utc>>,
+    pub(crate) compute_overage_active: bool,
+    pub(crate) compute_overage_cap_cents: i64,
     pub(crate) storage_used_bytes: i64,
 }
 
@@ -112,7 +116,9 @@ macro_rules! select_user {
         concat!(
             "SELECT u.id, u.email, u.email_verified_at, (u.recovery_auth_hash IS NOT NULL) AS recovery_key_set, u.auth_salt, u.auth_hash, u.kdf_salt, u.kdf_opslimit, u.kdf_memlimit_kib,
                     u.wrapped_account_key, u.public_key, u.wrapped_private_key,
-                    u.plan_id, p.name AS plan_name, p.storage_limit_bytes,
+                    u.plan_id, p.name AS plan_name, p.storage_limit_bytes, p.compute_hours_monthly, u.compute_cycle_anchor_at,
+                    (u.compute_overage_active AND u.compute_overage_cap_cents > 0 AND u.plan_id <> 'free') AS compute_overage_active,
+                    u.compute_overage_cap_cents,
                     COALESCE((SELECT sum(s.bytes) FROM storage_usage s WHERE s.user_id = u.id), 0)::BIGINT AS storage_used_bytes
              FROM users u JOIN plans p ON p.id = u.plan_id WHERE ",
             $where
@@ -135,6 +141,9 @@ struct MePlan {
     name: String,
     storage_limit_bytes: i64,
     storage_used_bytes: i64,
+    compute_hours_monthly: i64,
+    compute_overage_active: bool,
+    compute_overage_cap_cents: i64,
 }
 
 #[derive(Serialize)]
@@ -168,7 +177,7 @@ impl From<UserRow> for Me {
                 public_key: b64_encode(&u.public_key),
                 wrapped_private_key: b64_encode(&u.wrapped_private_key),
             },
-            plan: MePlan { id: u.plan_id, name: u.plan_name, storage_limit_bytes: u.storage_limit_bytes, storage_used_bytes: u.storage_used_bytes },
+            plan: MePlan { id: u.plan_id, name: u.plan_name, storage_limit_bytes: u.storage_limit_bytes, storage_used_bytes: u.storage_used_bytes, compute_hours_monthly: u.compute_hours_monthly, compute_overage_active: u.compute_overage_active, compute_overage_cap_cents: u.compute_overage_cap_cents },
         }
     }
 }

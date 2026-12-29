@@ -8,6 +8,7 @@ members = [
     "prefill-journal/apps/journal-api",
     "prefill-tasks/apps/tasks-api",
     "prefill-code/apps/code-api",
+    "prefill-compute",
     "prefill-accounts/crates/prefill-account",
     "prefill-api",
     "service-config",

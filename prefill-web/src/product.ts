@@ -12,8 +12,16 @@ const descriptions: Record<ProductId, string> = {
   code: "Async cloud coding agent threads powered by ruy and isolated sandboxes.",
 };
 
+export const isSuiteAuth = (path: string) => /^\/(login|signup|recover)\/?$/.test(path);
+
+// Repair previously cached redirects before the app reads the URL or consumes a handoff.
+export function canonicalPath(path: string) {
+  return path.replace(/^\/notes\/code(?=\/|$)/, "/code").replace(/^\/(login|signup|recover)\/$/, "/$1");
+}
+
 export function productFromPath(path: string): ProductId {
-  const id = path.split("/")[1];
+  if (isSuiteAuth(path)) return "drive";
+  const id = canonicalPath(path).split("/")[1];
   return PRODUCT_IDS.find((product) => product === id) ?? "notes";
 }
 

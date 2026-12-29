@@ -9,8 +9,8 @@ const db = new URL("postgres://postgres@127.0.0.1:55493/prefill_preview");
 db.password = (await readFile(root + ".preview/postgres.env", "utf8")).match(/^POSTGRES_PASSWORD=(.+)$/m)[1];
 if (!["127.0.0.1", "localhost"].includes(db.hostname)) throw Error("Use a disposable local database");
 const port = 19400;
-const modules = ["accounts", "notes", "drive", "journal", "tasks"];
-const apps = ["notes", "journal", "tasks", "drive", "docs", "sheets", "books"];
+const modules = ["accounts", "notes", "drive", "journal", "tasks", "code"];
+const apps = ["notes", "journal", "tasks", "drive", "docs", "sheets", "books", "code"];
 const base = "http://127.0.0.1:19405";
 const env = {
   DATABASE_URL: db.href,
@@ -38,20 +38,40 @@ child.on("close", async (code) => {
 });
 createServer(async (req, res) => {
   const url = new URL(req.url, base);
+  if (url.pathname === "/pricing") {
+    res.writeHead(308, { Location: "/pricing/" + url.search });
+    return res.end();
+  }
+  if (["/", "/pricing/", "/pricing/pricing.css", "/pricing/pricing.js", "/styles.css", "/favicon.svg"].includes(url.pathname)) {
+    const file = url.pathname + (url.pathname.endsWith("/") ? "index.html" : "");
+    const type = {html: "text/html", css: "text/css", js: "text/javascript", svg: "image/svg+xml"}[file.split(".").at(-1)];
+    try {
+      const data = await readFile(root + "prefill-home/public" + file);
+      res.writeHead(200, { "Content-Type": type });
+      return res.end(data);
+    } catch {
+      res.writeHead(404);
+      return res.end();
+    }
+  }
+  if (/^\/(login|signup|recover)\/?$/.test(url.pathname)) {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    return res.end(await readFile(root + "dist/app/index.html"));
+  }
   const [, app, ...tail] = url.pathname.split("/");
   if (!apps.includes(app)) {
     res.writeHead(404);
     return res.end();
   }
   if (!tail.length) {
-    res.writeHead(308, { Location: "/" + app + "/" });
+    res.writeHead(308, { Location: "/" + app + "/" + url.search });
     return res.end();
   }
   if (tail[0] === "internal" || tail[0] === "bugs") {
     res.writeHead(404);
     return res.end();
   }
-  if (tail[0] === "api") {
+  if (tail[0] === "api" || (app === "code" && ["portal", "llm"].includes(tail[0]))) {
     const service = ["auth", "account", "billing"].includes(tail[1]) ? "accounts" : modules.includes(app) ? app : "drive";
     const proxy = request(
       {

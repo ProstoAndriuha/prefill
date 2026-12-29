@@ -9,6 +9,7 @@ mod account;
 mod activity;
 mod auth;
 mod billing;
+mod compute_cycle;
 mod internal;
 mod lapse;
 mod observe;
@@ -154,10 +155,12 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/api/billing/checkout", post(billing::checkout))
         .route("/api/billing/portal", post(billing::portal))
         .route("/api/billing/change", post(billing::change))
+        .route("/api/billing/overage", post(billing::configure_overage))
         .route("/api/billing/cancel", post(billing::cancel))
         .route("/api/billing/resume", post(billing::resume))
         .route("/api/billing/webhook", post(billing::webhook))
         .route("/internal/session", get(internal::session))
+        .route("/internal/plan/{id}", get(internal::plan))
         .route("/internal/usage", post(internal::adjust).put(internal::recount))
         // One line per request: status and time, inside the request's own span (id, route).
         .layer(
@@ -365,6 +368,20 @@ pub async fn prepare(
                     Ok(0) => {}
                     Ok(n) => tracing::info!(deleted = n, "removed unverified accounts older than 7 days"),
                     Err(e) => tracing::error!(error = %e, "unverified account cleanup failed"),
+                }
+            }
+        });
+    }
+    if state.billing.is_some() {
+        let state = state.clone();
+        prefill_service_config::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(30));
+            loop {
+                tick.tick().await;
+                if let Some(billing) = state.billing.as_ref() {
+                    if let Err(e) = billing::deliver_overage(&state.db, billing).await {
+                        tracing::error!(error = %e, "delivering compute overage failed");
+                    }
                 }
             }
         });

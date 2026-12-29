@@ -25,6 +25,11 @@ import { recordedChanges, type TurnChange } from "./diffStats";
 import "./code.css";
 
 function friendlyError(raw: string): string {
+  if (raw.includes("compute_quota_exhausted")) return "Your monthly cloud compute allowance is exhausted. Use a local runner or review your plan.";
+  if (raw.includes("compute_disk_limit")) return "Your retained cloud disk limit is reached. Delete an unused cloud thread to free a slot.";
+  if (raw.includes("compute_concurrency_limit")) return "Your cloud concurrency limit is reached. Wait for another machine to sleep.";
+  if (raw.includes("compute_size_unavailable")) return "This machine size is unavailable on your current plan.";
+  if (raw.includes("compute_already_running")) return "This cloud machine is already starting or running. Try reconnecting shortly.";
   if (raw.includes("runner_offline")) {
     return "The runner is offline. Check the runner connection and try sending again.";
   }
@@ -222,6 +227,22 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [rewindPending, setRewindPending] = useState<string | null>(null);
 
   const [showNewModal, setShowNewModal] = useState(false);
+  const [newWeight, setNewWeight] = useState(1);
+  const [maxWeight, setMaxWeight] = useState(1);
+  const [retentionHours, setRetentionHours] = useState(24);
+  const [temporaryWorkspace, setTemporaryWorkspace] = useState(false);
+  useEffect(() => {
+    if (!showNewModal) return;
+    let cancelled = false;
+    void codeApi.compute().then((usage) => {
+      if (!cancelled) {
+        setMaxWeight(usage.limits.max_weight);
+        setRetentionHours(usage.limits.retention_hours);
+        setNewWeight((weight) => Math.min(weight, usage.limits.max_weight));
+      }
+    }).catch(() => { if (!cancelled) { setMaxWeight(1); setNewWeight(1); } });
+    return () => { cancelled = true; };
+  }, [showNewModal]);
   const [newMode, setNewMode] = useState<"agent37" | "local">("agent37");
   const [newRepoId, setNewRepoId] = useState("");
   const [newRepoSlug, setNewRepoSlug] = useState("");
@@ -686,6 +707,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         repo_id: repoId,
         base_branch: newBranch.trim() || "main",
         runner_mode: newMode,
+        compute_weight: newMode === "agent37" ? newWeight : undefined,
+        compute_auto_delete: newMode === "agent37" && temporaryWorkspace,
         provider: newProvider,
         model: newModel,
         reasoning_effort: newEffort,
@@ -696,6 +719,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       setShowNewModal(false);
       setNewPrompt("");
       setNewTitle("");
+      setTemporaryWorkspace(false);
       setView("threads");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start thread");
@@ -1402,6 +1426,28 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   onChange={(e) => setNewBranch(e.target.value)}
                 />
               </div>
+              {newMode === "agent37" && (
+                <label className="code-field-label">
+                  Cloud machine
+                  <select className="code-select" value={newWeight} onChange={(e) => setNewWeight(Number(e.target.value))}>
+                    {[1, 2, 4].filter((weight) => weight <= maxWeight).map((weight) => (
+                      <option key={weight} value={weight}>
+                        {weight * 2} vCPU · {weight * 4} GB RAM · {weight}× compute
+                      </option>
+                    ))}
+                  </select>
+                  <small>Machine size stays fixed while its disk is retained.</small>
+                </label>
+              )}
+              {newMode === "agent37" && (
+                <label className="code-file-chip">
+                  <input type="checkbox" checked={temporaryWorkspace} onChange={(e) => setTemporaryWorkspace(e.target.checked)} />
+                  Delete cloud disk after {retentionHours} hours asleep
+                </label>
+              )}
+              {newMode === "agent37" && temporaryWorkspace && (
+                <small>Temporary workspaces permanently lose uncommitted files when the disk expires. Save changes to your repository first.</small>
+              )}
               <ModelPicker
                 value={{ provider: newProvider, model: newModel, effort: newEffort }}
                 providers={providers}

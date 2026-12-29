@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pricing · prefill</title>
+  <meta name="description" content="Compare prefill Free, Personal and Pro plans for shared storage and cloud compute. Self hosting is free.">
+  <link rel="canonical" href="https://prefill.here/pricing/">
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/pricing/pricing.css">
+  <script>try { if (['dark','nord','terminal'].includes(localStorage.getItem('prefill-theme')) || (!localStorage.getItem('prefill-theme') && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark'); } catch {}</script>
+  <script src="/pricing/pricing.js" defer></script>
+</head>
+<body>
+  <header class="pricing-header"><div class="wrap"><a class="pricing-brand" href="/">P<span>.</span> prefill</a><a class="text-link" href="/">Back to home</a></div></header>
+  <main class="wrap pricing-page">
+    <div class="pricing-intro"><p class="pricing-kicker">Plans and pricing</p><h1>One plan for your workspace.</h1>
+      <p>Choose shared storage and monthly cloud compute for every prefill app. Local runs are unlimited.</p></div>
+    <div class="pricing-period" role="group" aria-label="Billing period">
+      <button type="button" data-period="month" aria-pressed="true">Monthly</button>
+      <button type="button" data-period="year" aria-pressed="false">Yearly</button>
+    </div>
+    <div class="pricing-cards">
+      <article class="pricing-card">
+        <h2>Free</h2><p class="pricing-amount">$0 <small>forever</small></p>
+        <ul><li>100 MB shared storage</li><li>5 hours of cloud compute monthly</li><li>Standard cloud VM</li><li>All prefill apps</li></ul>
+        <a class="pricing-cta" href="/signup">Create a free account</a>
+      </article>
+      <article class="pricing-card pricing-featured">
+        <h2>Personal</h2><p class="pricing-amount"><span data-month="$5" data-year="$50">$5</span> <small class="period-label">/ month</small></p>
+        <ul><li>100 GB shared storage</li><li>100 hours of cloud compute monthly</li><li>Standard cloud VM</li><li>All prefill apps</li></ul>
+        <a class="pricing-cta primary" data-plan="personal" href="/signup?plan=personal&amp;period=month">Start with Personal</a>
+        <a class="text-link pricing-login" data-plan="personal" data-auth="login" href="/login?plan=personal&amp;period=month">Already have an account? Sign in</a>
+      </article>
+      <article class="pricing-card">
+        <h2>Pro</h2><p class="pricing-amount"><span data-month="$15" data-year="$150">$15</span> <small class="period-label">/ month</small></p>
+        <ul><li>500 GB shared storage</li><li>500 hours of cloud compute monthly</li><li>Standard, 2× and 4× cloud VMs</li><li>All prefill apps</li></ul>
+        <a class="pricing-cta" data-plan="pro" href="/signup?plan=pro&amp;period=month">Start with Pro</a>
+        <a class="text-link pricing-login" data-plan="pro" data-auth="login" href="/login?plan=pro&amp;period=month">Already have an account? Sign in</a>
+      </article>
+    </div>
+    <p class="pricing-note">Prices in USD. Yearly billing includes two months free. Cloud VMs stop after 5 minutes of idle time. Larger VMs use weighted hours. Paid plans can opt in to additional compute at $0.04 per weighted hour with a monthly spending cap when overage is available. Otherwise runs stop at the monthly allowance.</p>
+    <section class="pricing-details" aria-label="Usage details">
+      <details><summary>How do cloud hours work?</summary><p>One hour on a standard machine (2 vCPU, 4 GB RAM) uses one hour of your shared allowance. On Pro, 4 vCPU with 8 GB uses two hours, and 8 vCPU with 16 GB uses four. Parallel runs count separately. Sleeping machines use no compute.</p><p>Free hours reset on the first of the month in UTC. Paid hours reset monthly on your subscription anniversary, even if you pay yearly. Unused hours expire.</p></details>
+      <details><summary>What happens to my cloud workspace?</summary><p>Free includes one cloud disk, Personal two and Pro five. If you choose automatic deletion when creating a temporary workspace, its disk expires after 24 hours asleep on Free, 7 days on Personal or 14 days on Pro. Save your changes before it expires. Other disks continue to occupy a slot until you delete them.</p></details>
+    </section>
+    <section class="pricing-extra"><h2>Run it your way</h2><div><article><h3>Bring your own model key</h3><p>Use your own provider or gateway key in Code. Your provider bills model usage directly, with zero prefill markup.</p></article>
+    <article><h3>Self host for free</h3><p>Run the suite on your own hardware. You manage storage, compute and provider costs.</p><a class="text-link" href="https://github.com/sahil0x01/prefill">Explore the source</a></article></div></section>
+  </main>
+</body>
+</html>

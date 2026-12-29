@@ -55,3 +55,17 @@ pub async fn summary(
         sandbox_active_s,
     }))
 }
+
+pub async fn compute(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<prefill_compute::Usage>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    let usage = prefill_compute::usage(&state.db, user.id, &user.plan)
+        .await
+        .map_err(|e| {
+            tracing::error!(?e, "compute usage failed");
+            ApiError::SERVER
+        })?;
+    Ok(Json(usage))
+}

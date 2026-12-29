@@ -620,3 +620,6 @@ html:has(.cinema[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .demo:is(:hover,:focus-visible) img { transform: none; }
 }
+
+.code-preview { display: grid; align-items: center; padding: 8%; background: #242832; color: #e7edf7; overflow: hidden; }
+.code-preview pre { font: 500 clamp(11px, 1.5vw, 20px)/1.7 ui-monospace, monospace; white-space: pre-wrap; }

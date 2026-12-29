@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const productPublic = (product: string) => fileURLToPath(new URL(
-  `../prefill-${["drive", "docs", "sheets", "books"].includes(product) ? "notes" : product}/apps/${["drive", "docs", "sheets", "books"].includes(product) ? "notes" : product}-web/public/`,
+  `../prefill-${["drive", "docs", "sheets", "books", "code"].includes(product) ? "notes" : product}/apps/${["drive", "docs", "sheets", "books", "code"].includes(product) ? "notes" : product}-web/public/`,
   import.meta.url,
 ));
 
@@ -19,15 +19,24 @@ const productPaths: Plugin = {
   configureServer(server) {
     server.middlewares.use((req, res, next) => {
       const url = new URL(req.url ?? "/", "http://localhost");
-      const match = url.pathname.match(/^\/(notes|drive|docs|sheets|books|journal|tasks)\/(.*)$/);
+      if (/^\/(login|signup|recover)\/?$/.test(url.pathname)) {
+        req.url = "/notes/" + url.search;
+        return next();
+      }
+      if (url.pathname === "/code") {
+        res.writeHead(302, { Location: "/code/" + url.search });
+        res.end();
+        return;
+      }
+      const match = url.pathname.match(/^\/(notes|drive|docs|sheets|books|journal|tasks|code)\/(.*)$/);
       if (!match) return next();
       const [, product, file] = match;
-      if (file.startsWith("api/")) {
+      if (file.startsWith("api/") || (product === "code" && /^(portal|llm)\//.test(file))) {
         req.headers["x-prefill-app"] = product;
         return next();
       }
       if (publicFiles.has(file)) {
-        const actual = file === "manifest.webmanifest" && ["drive", "docs", "sheets", "books"].includes(product)
+        const actual = file === "manifest.webmanifest" && ["drive", "docs", "sheets", "books", "code"].includes(product)
           ? `manifest-${product}.webmanifest` : file;
         const path = productPublic(product) + actual;
         if (!existsSync(path)) return next();

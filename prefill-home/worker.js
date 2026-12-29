@@ -26,6 +26,10 @@ export default {
       return Response.redirect(`https://prefill.here/learn${url.pathname}${url.search}`, 308);
     }
 
+    // A neutral account entry point uses the shared shell without changing the public URL.
+    if (/^\/(login|signup|recover)\/?$/.test(url.pathname)) {
+      url.pathname = "/drive/" + url.pathname.split("/")[1];
+    }
     const app = appFor(url.pathname);
 
     if (app) {
@@ -54,7 +58,7 @@ export default {
       if (location) {
         try {
           const origin = new URL(app.origin);
-          const resolved = new URL(location, origin);
+          const resolved = new URL(location, target);
           if (resolved.hostname === origin.hostname) {
             const out = new Headers(upstream.headers);
             out.set("location", resolved.pathname + resolved.search + resolved.hash);

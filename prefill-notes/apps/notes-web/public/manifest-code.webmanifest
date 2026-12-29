@@ -1,0 +1,44 @@
+{
+  "name": "prefill Code",
+  "short_name": "Code",
+  "description": "Run coding agents locally or in cloud sandboxes.",
+  "id": "/code/",
+  "start_url": "/code/",
+  "scope": "/code/",
+  "display": "standalone",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone"
+  ],
+  "orientation": "any",
+  "background_color": "#f7f6f2",
+  "theme_color": "#f7f6f2",
+  "categories": [
+    "productivity"
+  ],
+  "icons": [
+    {
+      "src": "/code/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/code/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/code/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/code/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

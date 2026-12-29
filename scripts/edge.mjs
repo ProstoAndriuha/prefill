@@ -1,7 +1,7 @@
 // Keep the existing snippet names and public URLs. Only /api/* may reach
 // the Rust process. Internal requests never pass through this edge.
 const products = {
-  notes: ["notes", "drive", "docs", "sheets", "books"],
+  notes: ["notes", "drive", "docs", "sheets", "books", "code"],
   journal: ["journal"],
   tasks: ["tasks"],
 };
@@ -10,7 +10,7 @@ function routes(app) {
   const service = ["docs", "sheets", "books"].includes(app) ? "drive" : app;
   const paths = app === "tasks"
     ? "/api/records /api/records/* /api/blobs /api/blobs/* /api/reminders /api/reminders/* /api/push/* /api/health"
-    : "/api/*";
+    : app === "code" ? "/api/* /llm/* /portal/*" : "/api/*";
   return `
   redir /${app} /${app}/ 308
   handle_path /${app}/* {

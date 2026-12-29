@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, SESSION_ENDED, type Me } from "./api";
-import { APP_ID, appPath, routePath } from "./base";
+import { APP_ID, appPath, routePath, suiteAuth } from "./base";
 import { vault } from "./crypto/client";
 import { handedKey } from "./handoff";
 import { Legal } from "./screens/legal-routes";
@@ -56,8 +56,20 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
   const [page, setPage] = useState<Page>(pageFromPath);
   // Coming back from the payment page: show the account, and wait a moment for the plan to change.
   const returned = new URLSearchParams(location.search).get("billing");
-  const [view, setView] = useState<"home" | "security">(returned ? "security" : "home");
-  const [section, setSection] = useState<string | undefined>(returned ? "plan" : undefined);
+  const [planIntent] = useState(() => {
+    if (APP_ID !== "drive") return false;
+    const params = new URLSearchParams(location.search);
+    const plan = params.get("plan");
+    const period = params.get("period");
+    try {
+      if (suiteAuth && (plan === "personal" || plan === "pro") && (period === "year" || period === "month")) {
+        sessionStorage.setItem("prefill-plan-intent", JSON.stringify({ plan, period }));
+      }
+      return !!sessionStorage.getItem("prefill-plan-intent");
+    } catch { return false; }
+  });
+  const [view, setView] = useState<"home" | "security">(returned || planIntent ? "security" : "home");
+  const [section, setSection] = useState<string | undefined>(returned || planIntent ? "plan" : undefined);
 
   useEffect(() => {
     const onPop = () => setPage(pageFromPath());
@@ -120,11 +132,12 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
   }, [returned]);
 
   const go = (to: Page) => {
-    history.pushState(null, "", appPath(to));
+    history.pushState(null, "", appPath("/" + to) + (suiteAuth && planIntent ? location.search : ""));
     setPage(to);
   };
 
   const logout = async () => {
+    try { sessionStorage.removeItem("prefill-plan-intent"); } catch { /* optional storage */ }
     await import("./suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
     await vault.lock();
     await api.logout().catch(() => {});
@@ -150,7 +163,7 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
       );
     case "anon": {
       const done = (me: Me) => {
-        if (!location.pathname.startsWith("/books/read/")) history.replaceState(null, "", appPath("/"));
+        if (!suiteAuth && !location.pathname.startsWith("/books/read/")) history.replaceState(null, "", appPath("/"));
         setState({ kind: "ready", me });
       };
       if (page === "signup") return <Signup onDone={done} goLogin={() => go("login")} />;
@@ -160,6 +173,10 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
     case "locked":
       return <Unlock me={state.me} onDone={() => setState({ kind: "ready", me: state.me })} onLogout={logout} />;
     case "ready": {
+      if (suiteAuth && !location.pathname.startsWith("/drive/")) {
+        history.replaceState(null, "", "/drive/?home=1");
+        document.title = "prefill Home";
+      }
       const { me } = state;
       if (me.user.email_verified && view === "security") {
         return <Security me={me} section={section} onBack={() => setView("home")} onChanged={(latest) => setState({ kind: "ready", me: latest })} onSignedOut={logout} />;

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+prefill-compute = { path = "../../../prefill-compute" }
 prefill-service-config = { path = "../../../service-config" }
 prefill-account = { path = "../../../prefill-accounts/crates/prefill-account" }
 anyhow = "1.0.105"

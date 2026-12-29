@@ -22,6 +22,12 @@ pub struct ThreadRow {
     pub branch_name: Option<String>,
     pub runner_mode: String,
     pub sandbox_state: String,
+    #[sqlx(default)]
+    pub compute_weight: Option<i64>,
+    #[sqlx(default)]
+    pub compute_expires_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    pub compute_auto_delete: bool,
     pub runner_id: Option<Uuid>,
     pub agent_state: String,
     pub provider: String,
@@ -58,6 +64,8 @@ pub struct CreateThreadBody {
     pub model: Option<String>,
     pub reasoning_effort: Option<String>,
     pub permission_mode: Option<String>,
+    pub compute_weight: Option<i64>,
+    pub compute_auto_delete: Option<bool>,
 }
 
 fn valid_model_id(model: &str) -> bool {
@@ -83,7 +91,9 @@ pub async fn list(
         return Err(ApiError::BAD_REQUEST);
     }
     let rows = sqlx::query_as::<_, ThreadRow>(
-        "SELECT id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state,
+        "SELECT id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state, compute_auto_delete,
+                COALESCE((SELECT weight FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id),compute_requested_weight) AS compute_weight,
+                (SELECT expires_at FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id) AS compute_expires_at,
                 runner_id, agent_state, provider, model, reasoning_effort, permission_mode,
                 pr_url, pr_number, total_input_tok, total_output_tok, total_cache_tok,
                 sandbox_active_s, last_active_at, created_at, updated_at
@@ -110,6 +120,11 @@ pub async fn create(
     Json(body): Json<CreateThreadBody>,
 ) -> Result<(StatusCode, Json<ThreadRow>), ApiError> {
     let user = session_user(&state, &headers).await?;
+    let weight = body.compute_weight.unwrap_or(1);
+    let max_weight = prefill_compute::Limits::for_plan(&user.plan).max_weight;
+    if !matches!(weight, 1 | 2 | 4) || weight > max_weight {
+        return Err(ApiError(StatusCode::CONFLICT, "compute_size_unavailable"));
+    }
     let runner_mode = body.runner_mode.as_deref().unwrap_or("agent37");
     if !matches!(runner_mode, "agent37" | "local") {
         return Err(ApiError::BAD_REQUEST);
@@ -143,11 +158,11 @@ pub async fn create(
     let row = sqlx::query_as::<_, ThreadRow>(
         "INSERT INTO threads (
             id, user_id, repo_id, title, base_branch, branch_name, runner_mode,
-            sandbox_provider, runner_id, provider, model, reasoning_effort, permission_mode
+            sandbox_provider, runner_id, provider, model, reasoning_effort, permission_mode, compute_requested_weight, compute_auto_delete
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state,
-                   runner_id, agent_state, provider, model, reasoning_effort, permission_mode,
+                   compute_requested_weight AS compute_weight, compute_auto_delete, runner_id, agent_state, provider, model, reasoning_effort, permission_mode,
                    pr_url, pr_number, total_input_tok, total_output_tok, total_cache_tok,
                    sandbox_active_s, last_active_at, created_at, updated_at",
     )
@@ -164,6 +179,8 @@ pub async fn create(
     .bind(model)
     .bind(reasoning_effort)
     .bind(permission_mode)
+    .bind(weight)
+    .bind(runner_mode == "agent37" && body.compute_auto_delete.unwrap_or(false))
     .fetch_one(&state.db)
     .await
     .map_err(db_error)?;
@@ -176,7 +193,12 @@ mod tests {
 
     #[test]
     fn validates_model_ids() {
-        for model in ["gpt-5", "anthropic/claude-sonnet-4.5", "openrouter/model:free", "@cf/meta/model"] {
+        for model in [
+            "gpt-5",
+            "anthropic/claude-sonnet-4.5",
+            "openrouter/model:free",
+            "@cf/meta/model",
+        ] {
             assert!(valid_model_id(model), "{model}");
         }
         for model in ["", " ", "gpt-5'; echo unsafe", "model\nother", "$(whoami)"] {
@@ -203,7 +225,9 @@ pub async fn one(
 ) -> Result<Json<ThreadRow>, ApiError> {
     let user = session_user(&state, &headers).await?;
     let row = sqlx::query_as::<_, ThreadRow>(
-        "SELECT id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state,
+        "SELECT id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state, compute_auto_delete,
+                COALESCE((SELECT weight FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id),compute_requested_weight) AS compute_weight,
+                (SELECT expires_at FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id) AS compute_expires_at,
                 runner_id, agent_state, provider, model, reasoning_effort, permission_mode,
                 pr_url, pr_number, total_input_tok, total_output_tok, total_cache_tok,
                 sandbox_active_s, last_active_at, created_at, updated_at
@@ -225,6 +249,37 @@ pub async fn delete(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let user = session_user(&state, &headers).await?;
+    let sandbox_id: Option<Option<String>> =
+        sqlx::query_scalar("SELECT sandbox_id FROM threads WHERE id=$1 AND user_id=$2")
+            .bind(id)
+            .bind(user.id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(db_error)?;
+    let sandbox_id = sandbox_id.ok_or(ApiError::NOT_FOUND)?;
+    prefill_compute::begin_delete(&state.db, user.id, "code", id)
+        .await
+        .map_err(|e| match e {
+            prefill_compute::Error::Db(e) => db_error(e),
+            prefill_compute::Error::Limit(code) => ApiError(StatusCode::CONFLICT, code),
+        })?;
+    // Do not discard the database reference until the provider confirms deletion.
+    if let Some(sid) = sandbox_id {
+        let provider = state.sandbox.as_ref().ok_or(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sandbox_unconfigured",
+        ))?;
+        provider.destroy(&sid).await.map_err(|e| {
+            tracing::error!(error = %e, "sandbox deletion failed");
+            ApiError(StatusCode::BAD_GATEWAY, "sandbox_delete_failed")
+        })?;
+        sqlx::query("UPDATE threads SET sandbox_id=NULL WHERE id=$1 AND user_id=$2")
+            .bind(id)
+            .bind(user.id)
+            .execute(&state.db)
+            .await
+            .map_err(db_error)?;
+    }
     let res = sqlx::query("DELETE FROM threads WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user.id)
@@ -234,5 +289,8 @@ pub async fn delete(
     if res.rows_affected() == 0 {
         return Err(ApiError::NOT_FOUND);
     }
+    prefill_compute::forget_disk(&state.db, "code", id)
+        .await
+        .map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
 }

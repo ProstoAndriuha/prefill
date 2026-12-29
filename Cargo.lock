@@ -383,6 +383,7 @@ dependencies = [
  "futures-util",
  "hmac 0.13.0",
  "prefill-account",
+ "prefill-compute",
  "prefill-service-config",
  "rand_core 0.6.4",
  "reqwest 0.12.28",
@@ -1973,6 +1974,18 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "prefill-compute"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "prefill-account",
+ "serde",
+ "sqlx",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
