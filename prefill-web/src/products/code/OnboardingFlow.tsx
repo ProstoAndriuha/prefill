@@ -1,7 +1,8 @@
+import { RepoPicker } from "./RepoPicker";
 import { useState } from "react";
 import { codeApi, type ProviderRow, type RepoRow, type ThreadRow } from "./api";
 import { defaultModelForProvider, MODEL_PROVIDERS, ModelPicker, type ModelSelection } from "./ModelPicker";
-import { cleanRepoName, findSavedRepo, newLocalRepoId } from "./repoNames";
+import { validRepoName, cleanRepoName, findSavedRepo, newLocalRepoId } from "./repoNames";
 export { defaultModelForProvider } from "./ModelPicker";
 
 const STARTER_PROMPTS = [
@@ -213,16 +214,10 @@ export function OnboardingFlow({
         {mode === "agent37" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div className="code-row">
-              <input
-                className="code-input"
-                placeholder="GitHub repository (e.g. sahil0x01/prefill)"
-                value={repoSlug}
-                onChange={(e) => {
-                  setRepoSlug(e.target.value);
-                  const saved = findSavedRepo(repos, e.target.value);
-                  if (saved) setBranch(saved.default_branch || "main");
-                }}
-              />
+              <RepoPicker repos={repos} value={repoSlug} onChange={(name, repo) => {
+                setRepoSlug(name);
+                if (repo) setBranch(repo.default_branch || "main");
+              }} />
               <input
                 className="code-input"
                 style={{ maxWidth: 110 }}
@@ -322,7 +317,7 @@ export function OnboardingFlow({
           <button
             type="button"
             className="code-btn primary"
-            disabled={launching || !selection.model.trim()}
+            disabled={launching || !selection.model.trim() || (!!repoSlug.trim() && !validRepoName(repoSlug))}
             onClick={() => void startFirstThread()}
           >
             {launching ? "Creating thread..." : "Start thread"}

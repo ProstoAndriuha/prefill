@@ -256,9 +256,13 @@ async fn replay_events(
                 row.payload
             };
             let msg = json!({ "seq": row.seq, "kind": row.kind, "payload": payload });
-            if sink.send(Message::Text(msg.to_string().into())).await.is_err() {
+            if sink.feed(Message::Text(msg.to_string().into())).await.is_err() {
                 return Err(());
             }
+        }
+        // Flush each replay page together. Live messages still use send.
+        if sink.flush().await.is_err() {
+            return Err(());
         }
         if count < 500 { break; }
     }

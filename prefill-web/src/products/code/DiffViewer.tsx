@@ -1,3 +1,4 @@
+import { CodeIcon } from "./CodeIcon";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { changedRange, pairLines, parseDiff, type DiffFile, type DiffLine, type DiffSide } from "./diffModel";
 import "./diffViewer.css";
@@ -139,7 +140,7 @@ export function DiffViewer({ text }: { text: string }) {
     <div className="dv-controls"><button type="button" onClick={() => setMode(mode === "unified" ? "split" : "unified")}>{mode === "unified" ? "Split view" : "Unified view"}</button></div>
     {files.map(file => <section className="dv-file" key={file.path}>
       <button type="button" className="dv-file-head" aria-expanded={!hidden.has(file.path)} onClick={() => setHidden(prev => { const next = new Set(prev); if (next.has(file.path)) next.delete(file.path); else next.add(file.path); return next; })}>
-        <span>{hidden.has(file.path) ? "▸" : "▾"} {file.path}</span><span className="dv-counts">+{file.additions} −{file.deletions}</span>
+        <span className="dv-path"><CodeIcon name="chevron" size={14} />{file.path}</span><span className="dv-counts">+{file.additions} −{file.deletions}</span>
       </button>
       {!hidden.has(file.path) && <DiffFileBody file={file} mode={mode} />}
     </section>)}

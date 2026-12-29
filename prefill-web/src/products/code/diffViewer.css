@@ -130,3 +130,6 @@ code .dv-number { color: #b57630; font-size: inherit; }
 .dv-review .dv-comment-trigger { left: 0; width: 17px; }
 .dv-review .dv-comment-trigger:not(:disabled):hover { background: #265bb6; }
 .dv-review .dv-pending button:last-child:not(:disabled):hover, .dv-review .dv-editor .dv-controls button:first-child:not(:disabled):hover { background: color-mix(in srgb, var(--color-ink) 85%, var(--color-paper)); }
+.dv-path { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.dv-path svg { flex: none; }
+.dv-file-head[aria-expanded="true"] .dv-path svg { transform: rotate(90deg); }

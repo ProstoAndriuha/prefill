@@ -32,3 +32,10 @@ export function newLocalRepoId(): number {
   const random = crypto.getRandomValues(new Uint32Array(1))[0] % 1000;
   return -(Date.now() * 1000 + random);
 }
+
+export function validRepoName(value: string): boolean {
+  const name = cleanRepoName(value);
+  const parts = name.split("/");
+  return name.length <= 200 && parts.length === 2 &&
+    parts.every(part => part !== "." && part !== ".." && /^[\w.-]+$/.test(part));
+}

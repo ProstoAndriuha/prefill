@@ -21,8 +21,8 @@ impl Limits {
     pub fn for_plan(plan: &Plan) -> Self {
         let (concurrent, timeout_minutes, retained_disks, retention_hours, max_weight) =
             match plan.id.as_str() {
-                "pro" => (20, 180, 5, 336, 4),
-                "personal" | "prefill" => (10, 180, 2, 168, 1),
+                "pro" => (20, 180, 50, 336, 4),
+                "personal" | "prefill" => (10, 180, 15, 168, 1),
                 _ => (2, 60, 1, 24, 1),
             };
         Self {
@@ -369,7 +369,7 @@ mod tests {
                 personal.retention_hours,
                 personal.max_weight
             ),
-            (10, 180, 2, 168, 1)
+            (10, 180, 15, 168, 1)
         );
         let pro = Limits::for_plan(&plan("pro", 500));
         assert_eq!(
@@ -380,7 +380,7 @@ mod tests {
                 pro.retention_hours,
                 pro.max_weight
             ),
-            (20, 180, 5, 336, 4)
+            (20, 180, 50, 336, 4)
         );
         assert_eq!(Limits::for_plan(&plan("unknown", 0)).max_weight, 1);
         assert_eq!(Limits::for_plan(&plan("prefill", 100)).max_weight, 1);
@@ -397,6 +397,39 @@ mod tests {
         let (start, end) = cycle(&p).unwrap();
         assert_eq!(start.to_rfc3339(), p.compute_cycle_start);
         assert_eq!(end.to_rfc3339(), p.compute_cycle_end);
+    }
+
+    #[tokio::test]
+    async fn paid_disk_boundaries_and_reuse() {
+        let Ok(url) = std::env::var("COMPUTE_TEST_DATABASE_URL") else {
+            return;
+        };
+        let db = PgPool::connect(&url).await.unwrap();
+        initialize(&db).await.unwrap();
+        for (tier, limit) in [("personal", 15), ("pro", 50)] {
+            let user = Uuid::new_v4();
+            let mut p = plan(tier, 100);
+            let now = Utc::now();
+            p.compute_cycle_start = (now - chrono::Duration::days(1)).to_rfc3339();
+            p.compute_cycle_end = (now + chrono::Duration::days(29)).to_rfc3339();
+            let last = Uuid::new_v4();
+            for i in 1..=limit {
+                let resource = if i == limit { last } else { Uuid::new_v4() };
+                let run = reserve(&db, user, &p, "test", resource, 1).await.unwrap();
+                finish(&db, run.id, true).await.unwrap();
+            }
+            assert_eq!(usage(&db, user, &p).await.unwrap().retained_disks, limit);
+            assert!(matches!(
+                reserve(&db, user, &p, "test", Uuid::new_v4(), 1).await,
+                Err(Error::Limit("compute_disk_limit"))
+            ));
+            let resumed = reserve(&db, user, &p, "test", last, 1).await.unwrap();
+            finish(&db, resumed.id, true).await.unwrap();
+            sqlx::query("DELETE FROM prefill_compute.runs WHERE user_id=$1")
+                .bind(user).execute(&db).await.unwrap();
+            sqlx::query("DELETE FROM prefill_compute.disks WHERE user_id=$1")
+                .bind(user).execute(&db).await.unwrap();
+        }
     }
 
     /// Run against an isolated Postgres database with COMPUTE_TEST_DATABASE_URL set.

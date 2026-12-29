@@ -1,6 +1,8 @@
-type IconName = "sidebar" | "plus" | "threads" | "panel" | "terminal" | "spark" | "bug" | "test" | "arrow" | "settings" | "book" | "cloud" | "close";
+type IconName = "chevron" | "more" | "sidebar" | "plus" | "threads" | "panel" | "terminal" | "spark" | "bug" | "test" | "arrow" | "settings" | "book" | "cloud" | "close";
 
 const paths: Record<IconName, React.ReactNode> = {
+  chevron: <path d="m9 5 7 7-7 7" strokeWidth="2" />,
+  more: <g fill="currentColor" stroke="none">{[5,12,19].map(x => <circle key={x} cx={x} cy="12" r="1.7" />)}</g>,
   sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   threads: <><path d="M5 5h14v11H9l-4 3z" /><path d="M8 9h8M8 12h5" /></>,

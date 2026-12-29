@@ -7,6 +7,7 @@ export interface ThreadRow {
   runner_mode: "agent37" | "local";
   sandbox_state: string;
   compute_weight: number | null;
+  has_cloud_disk?: boolean;
   compute_expires_at: string | null;
   compute_auto_delete: boolean;
   runner_id: string | null;
@@ -118,7 +119,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export type GitHubRepo = Pick<RepoRow, "github_repo_id" | "full_name" | "default_branch" | "private">;
+
 export const codeApi = {
+  githubStatus: () => req<{configured: boolean; connected: boolean; install_url: string}>("/github/status"),
+  githubConnectUrl: API_BASE + "/github/connect",
+  githubDisconnect: () => req<void>("/github/disconnect", { method: "POST" }),
+  githubRepos: () => req<GitHubRepo[]>("/github/repositories"),
   listThreads: (before?: { updated_at: string; id: string }) => {
     const query = new URLSearchParams({ limit: "200" });
     if (before) {
@@ -138,8 +145,11 @@ export const codeApi = {
     compute_weight?: number;
     compute_auto_delete?: boolean;
   }) => req<ThreadRow>("/threads", { method: "POST", body: JSON.stringify(body) }),
+  setCleanup: (id: string, enabled: boolean) => req<ThreadRow>(`/threads/${id}/cleanup`, {
+    method: "PATCH", body: JSON.stringify({ enabled }),
+  }),
   deleteThread: (id: string) => req<void>(`/threads/${id}`, { method: "DELETE" }),
-  compute: () => req<{ limits: { max_weight: number; hours_monthly: number; retention_hours: number }; overage_enabled: boolean }>("/compute"),
+  compute: () => req<{ retained_disks: number; limits: { retained_disks: number; max_weight: number; hours_monthly: number; retention_hours: number }; overage_enabled: boolean }>("/compute"),
   wakeThread: (id: string) =>
     req<{ sandbox_id: string; sandbox_state: string }>(`/threads/${id}/wake`, { method: "POST" }),
   threadReady: (id: string) => req<{ ready: boolean }>(`/threads/${id}/ready`),
@@ -170,6 +180,7 @@ export const codeApi = {
     }),
   deleteRunner: (id: string) => req<void>(`/runners/${id}`, { method: "DELETE" }),
   listRepos: () => req<RepoRow[]>("/repos"),
+  deleteRepo: (id: string) => req<void>(`/repos/${id}`, { method: "DELETE" }),
   upsertRepo: (body: {
     github_repo_id: number;
     full_name: string;

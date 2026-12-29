@@ -1,9 +1,10 @@
+import { CodeIcon } from "./CodeIcon";
 import { useEffect, useMemo, useState } from "react";
 import type { RepoRow, ThreadRow } from "./api";
 import { repoKey } from "./repoNames";
 
 export function ThreadHistory({
-  threads, repos, activeId, activePromptText, selected, loaded, onSelect, hasMore, loadingMore, error, onLoadMore,
+  threads, repos, activeId, activePromptText, selected, loaded, onSelect, hasMore, loadingMore, error, onLoadMore, onDeleteThread, onDeleteProject,
 }: {
   threads: ThreadRow[];
   repos: RepoRow[];
@@ -16,8 +17,20 @@ export function ThreadHistory({
   loadingMore: boolean;
   error: string | null;
   onLoadMore: () => void;
+  onDeleteThread: (thread: ThreadRow) => void;
+  onDeleteProject: (name: string | null) => void;
 }) {
+  const [menu, setMenu] = useState<string | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("click", close); document.removeEventListener("keydown", key); };
+  }, [menu]);
   const [query, setQuery] = useState("");
+  const [searchCollapsed, setSearchCollapsed] = useState<Set<string>>(() => new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     if (query.trim() && hasMore && !loadingMore && !error) onLoadMore();
@@ -34,6 +47,12 @@ export function ThreadHistory({
       group.threads.push(thread);
       result.set(key, group);
     }
+    for (const repo of repos) {
+      const key = `repo:${repoKey(repo.full_name)}`;
+      if (!result.has(key) && (!term || repo.full_name.toLocaleLowerCase().includes(term))) {
+        result.set(key, { name: repo.full_name, threads: [] });
+      }
+    }
     return Array.from(result.entries());
   }, [threads, repos, query, activeId, activePromptText]);
   const count = groups.reduce((sum, [, group]) => sum + group.threads.length, 0);
@@ -44,41 +63,59 @@ export function ThreadHistory({
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
           <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" />
         </svg>
-        <input type="search" placeholder="Search threads" aria-label="Search titles, repositories, branches and current thread messages" title="Search titles, repositories, branches and messages in the current thread" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input type="search" placeholder="Search threads" aria-label="Search titles, repositories, branches and current thread messages" title="Search titles, repositories, branches and messages in the current thread" value={query} onChange={(event) => { setQuery(event.target.value); setSearchCollapsed(new Set()); }} />
       </label>
     </div>
     <div className="code-sidebar-caption"><span>Threads</span><span aria-live="polite">{query ? `${count} / ${threads.length}` : threads.length}</span></div>
     <div className="code-thread-list">
       {groups.map(([key, group]) => {
-        const expanded = !!query.trim() || !collapsed.has(key);
+        const expanded = !(query.trim() ? searchCollapsed : collapsed).has(key);
+        const toggle = query.trim() ? setSearchCollapsed : setCollapsed;
         return <section className="code-history-group" key={key}>
+          <div className="code-history-row" onContextMenu={(event) => { event.preventDefault(); setMenu(key); }}>
           <button type="button" className="code-history-group-toggle" aria-expanded={expanded} onClick={() => {
-            setCollapsed((previous) => {
+            toggle((previous) => {
               const next = new Set(previous);
               if (next.has(key)) next.delete(key); else next.add(key);
               return next;
             });
-          }} disabled={!!query.trim()}>
-            <span className="code-history-chevron" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
+          }} title={group.name}>
+            <span className="code-history-chevron" aria-hidden="true"><CodeIcon name="chevron" size={14} /></span>
             <span className="code-history-group-name">{group.name}</span>
             <span className="code-history-count">{group.threads.length}</span>
           </button>
+          <div className="code-history-menu-wrap">
+            <button type="button" className="code-history-menu-trigger" aria-label={`Actions for ${group.name}`} aria-expanded={menu === key} onClick={(event) => { event.stopPropagation(); setMenu(menu === key ? null : key); }}><CodeIcon name="more" size={17} /></button>
+            {menu === key && <div className="code-history-menu">
+              <button type="button" onClick={() => { setMenu(null); onDeleteProject(key === "__none__" ? null : group.name); }}>{key === "__none__" ? "Delete thread history" : "Delete project"}</button>
+            </div>}
+          </div>
+          </div>
           {expanded && <div className="code-history-threads">
-            {group.threads.map((thread) => <button key={thread.id} type="button"
+            {!group.threads.length && <span className="code-project-empty">No threads yet</span>}
+            {group.threads.map((thread) => <div className="code-history-row" key={thread.id} onContextMenu={(event) => { event.preventDefault(); setMenu(thread.id); }}>
+              <button type="button"
               className={`code-thread-item${thread.id === activeId && selected ? " is-active" : ""}`}
               aria-current={thread.id === activeId && selected ? "page" : undefined}
               onClick={() => onSelect(thread.id)}>
-              <div className="code-thread-title">{thread.title}</div>
+              <div className="code-thread-title" title={thread.title}>{thread.title}</div>
               <div className="code-thread-meta">
-                <span className={`code-thread-state ${thread.agent_state}`}>{thread.agent_state}</span>
-                <span>{thread.runner_mode === "agent37" ? "cloud" : "local"}</span>
+                <span className={`code-thread-state ${thread.agent_state}`}>{thread.agent_state.replaceAll("_", " ")}</span>
+                <span className="code-thread-runner"><CodeIcon name={thread.runner_mode === "agent37" ? "cloud" : "terminal"} size={13} />{thread.runner_mode === "agent37" ? "Cloud" : "Local"}</span>
               </div>
-            </button>)}
+            </button>
+              <div className="code-history-menu-wrap">
+                <button type="button" className="code-history-menu-trigger" aria-label={`Actions for ${thread.title}`} aria-expanded={menu === thread.id} onClick={(event) => { event.stopPropagation(); setMenu(menu === thread.id ? null : thread.id); }}><CodeIcon name="more" size={17} /></button>
+                {menu === thread.id && <div className="code-history-menu">
+                  <button type="button" onClick={() => { setMenu(null); onDeleteThread(thread); }}>Delete thread</button>
+                </div>}
+              </div>
+            </div>)}
           </div>}
         </section>;
       })}
-      {loaded && !threads.length && <div className="code-sidebar-empty">No threads yet. Start a thread or open the setup guide.</div>}
-      {loaded && !!threads.length && count === 0 && !loadingMore && !hasMore && <div className="code-sidebar-empty">No matching threads. Try a different search.</div>}
+      {loaded && !threads.length && !groups.length && <div className="code-sidebar-empty">No threads yet. Start a thread or open the setup guide.</div>}
+      {loaded && !!query.trim() && !groups.length && !!threads.length && count === 0 && !loadingMore && !hasMore && <div className="code-sidebar-empty">No matching threads. Try a different search.</div>}
       {loadingMore && <div className="code-sidebar-empty" role="status">Loading more threads…</div>}
       {error && <div className="code-sidebar-empty" role="alert">{error}</div>}
       {hasMore && !loadingMore && <button type="button" className="code-history-more" onClick={onLoadMore}>{error ? "Retry loading" : "Load more threads"}</button>}

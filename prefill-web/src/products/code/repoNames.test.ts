@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanRepoName, findSavedRepo, repoKey, uniqueRepos } from "./repoNames.ts";
+import { validRepoName, cleanRepoName, findSavedRepo, repoKey, uniqueRepos } from "./repoNames.ts";
 import type { RepoRow } from "./api";
 
 function repo(id: string, name: string, branch: string): RepoRow {
@@ -19,4 +19,9 @@ test("deduplicates while preserving the preferred selection and its branch", () 
   assert.deepEqual(uniqueRepos([first, selected, other]), [first, other]);
   assert.deepEqual(uniqueRepos([first, selected, other], "two"), [selected, other]);
   assert.equal(findSavedRepo([first, selected], "https://github.com/OCTOCAT/hello-world.git")?.id, "one");
+});
+
+test("rejects incomplete search terms while accepting GitHub URLs", () => {
+  for (const name of ["", "query", "owner/", "a/b/c", "a/..", "a/b c"]) assert.equal(validRepoName(name), false);
+  assert.equal(validRepoName("https://github.com/org/a-repo.git"), true);
 });

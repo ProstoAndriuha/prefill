@@ -1,3 +1,4 @@
+import { CodeIcon } from "./CodeIcon";
 import { useState } from "react";
 import { parseFindings, reviewHistory, reviewPrompt } from "./findings";
 import type { DiffAnchor } from "./DiffViewer";
@@ -5,7 +6,7 @@ import type { GitDiffResult } from "./api";
 import { parseDiff } from "./diffModel";
 
 const options = ["Correctness", "Security", "Performance", "Tests"];
-export function useFindings(thread: string, items: {kind:string; body:string}[], diff: GitDiffResult | null, send: (prompt:string)=>Promise<boolean>, busy:boolean) {
+export function useFindings(thread: string, items: {kind:string; body:string}[], diff: GitDiffResult | null, send: (prompt:string)=>Promise<boolean>, busy:boolean, loading:boolean, refresh: () => void) {
   const [focus, setFocus] = useState(options.slice(0, 2));
   const [selected, setSelected] = useState<string[]>([]);
   const [dismissed, setDismissed] = useState<string[]>([]);
@@ -25,11 +26,11 @@ export function useFindings(thread: string, items: {kind:string; body:string}[],
   }
   function card(f: typeof findings[number], inline = false) {
     const id = key(f.id);
-    return <article className="code-finding" key={id}>
+    return <article className="code-finding" data-severity={f.severity.toLowerCase()} key={id}>
       <div className="code-row">
         {!inline && <input type="checkbox" aria-label={"Select " + f.path + ":" + f.line} disabled={!!outdated(f)} checked={selected.includes(id)} onChange={() => setSelected(s => s.includes(id) ? s.filter(i => i !== id) : [...s,id])} />}
-        <strong>{f.severity}</strong>
-        {!inline && <button type="button" className="code-turn-action" onClick={() => window.dispatchEvent(new CustomEvent("code:review-file", {detail:f}))}>{f.path}:{f.line}</button>}
+        <strong className="code-severity">{f.severity}</strong>
+        {!inline && <button type="button" className="code-turn-action code-finding-location" onClick={() => window.dispatchEvent(new CustomEvent("code:review-file", {detail:f}))}>{f.path}:{f.line}</button>}
         {outdated(f) && <small>Outside current diff</small>}
       </div>
       <p>{f.body}</p>
@@ -46,16 +47,34 @@ export function useFindings(thread: string, items: {kind:string; body:string}[],
     count: visible.length,
     render: (anchor: DiffAnchor) => anchor.side === "new" ? visible.filter(f => f.path === anchor.path && f.line === anchor.line).map(f => card(f, true)) : null,
     panel: <div className="code-findings">
-      <fieldset><legend>Review focus</legend>
-        {options.map(o => <label key={o}><input type="checkbox" checked={focus.includes(o)} onChange={() => setFocus(s => s.includes(o) ? s.filter(i => i !== o) : [...s,o])} /> {o}</label>)}
-      </fieldset>
-      <div className="code-row">
-        <button className="code-btn primary" disabled={!focus.length || busy || !diff?.diff} onClick={() => void send(reviewPrompt(focus))}>{waiting && busy ? "Reviewing…" : latest ? "Review again" : "Start review"}</button>
-        {!!chosen.length && <button className="code-btn" disabled={busy} onClick={() => request(chosen)}>Fix selected ({chosen.length})</button>}
+      <div className="code-review-setup">
+        <fieldset>
+          <legend>Review focus</legend>
+          <div className="code-focus-options">
+            {options.map(o => <label key={o}>
+              <input type="checkbox" checked={focus.includes(o)} onChange={() => setFocus(s => s.includes(o) ? s.filter(i => i !== o) : [...s,o])} />
+              {o}
+            </label>)}
+          </div>
+        </fieldset>
+        <div className="code-row">
+          <button type="button" className="code-btn primary" disabled={!focus.length || busy || loading || !diff?.diff} onClick={() => void send(reviewPrompt(focus))}>
+            <CodeIcon name="spark" size={15} />{waiting && busy ? "Reviewing…" : latest ? "Review again" : "Start review"}
+          </button>
+          <button type="button" className="code-turn-action" disabled={busy || loading} onClick={refresh}>{loading ? "Refreshing…" : "Refresh changes"}</button>
+        </div>
+        <small role="status">{!focus.length ? "Select at least one focus area." : !diff ? "Refresh to connect to the runner and load changes." : !diff.diff ? "No changes to review. Stage new files to include them." : "The agent will inspect the changes without editing files."}</small>
       </div>
-      {latest && !findings.length && <p>{latest}</p>}
+      {visible.length > 0 ? <div className="code-finding-summary">
+        <strong>{visible.length} {visible.length === 1 ? "finding" : "findings"}</strong>
+        {!!chosen.length && <button className="code-btn" disabled={busy} onClick={() => request(chosen)}>Fix selected ({chosen.length})</button>}
+      </div> : <div className="code-finding-empty" role="status">
+        <CodeIcon name="panel" size={26} />
+        <strong>{waiting && busy ? "Review in progress" : findings.length ? "All findings dismissed" : latest?.trim() === "No findings." ? "No issues found" : latest ? "Review response" : "No review yet"}</strong>
+        {latest && !findings.length && latest.trim() !== "No findings." ? <p>{latest}</p> : !latest && <p>Findings will link to the affected lines so you can inspect the code or ask the agent for a fix.</p>}
+      </div>}
       {visible.map(f => card(f))}
-      {visible.length < findings.length && <button className="code-turn-action" onClick={() => setDismissed([])}>Restore dismissed findings</button>}
+      {visible.length < findings.length && <button className="code-turn-action" onClick={() => setDismissed(ids => ids.filter(id => !findings.some(f => key(f.id) === id)))}>Restore dismissed findings</button>}
       {!!previous.length && (findings.length > 0 || latest?.trim() === "No findings.") && <details><summary>No longer reported ({previous.length})</summary>{previous.map(f => <p key={f.id}>{f.path}:{f.line} — {f.body}</p>)}</details>}
     </div>
   };

@@ -1,3 +1,4 @@
+import { RepoPicker } from "./RepoPicker";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { AppMenuButton, AppRail } from "../../../../prefill-notes/apps/notes-web/src/AppRail";
 import type { ShellProps } from "../../../../prefill-notes/apps/notes-web/src/App";
@@ -21,14 +22,15 @@ import { ReviewPanel } from "./ReviewPanel";
 import { CodeIcon } from "./CodeIcon";
 import { MODEL_PROVIDERS, ModelPicker } from "./ModelPicker";
 import { ThreadHistory } from "./ThreadHistory";
-import { cleanRepoName, findSavedRepo, newLocalRepoId, uniqueRepos } from "./repoNames";
+import { repoKey } from "./repoNames";
+import { validRepoName, cleanRepoName, findSavedRepo, newLocalRepoId, uniqueRepos } from "./repoNames";
 import { TurnChanges, WorkspaceChanges } from "./TurnChanges";
 import { recordedChanges, type TurnChange } from "./diffStats";
 import "./code.css";
 
 function friendlyError(raw: string): string {
   if (raw.includes("compute_quota_exhausted")) return "Your monthly cloud compute allowance is exhausted. Use a local runner or review your plan.";
-  if (raw.includes("compute_disk_limit")) return "Your retained cloud disk limit is reached. Delete an unused cloud thread to free a slot.";
+  if (raw.includes("compute_disk_limit")) return "All cloud workspace slots are in use. Resume an existing workspace or free a slot.";
   if (raw.includes("compute_concurrency_limit")) return "Your cloud concurrency limit is reached. Wait for another machine to sleep.";
   if (raw.includes("compute_size_unavailable")) return "This machine size is unavailable on your current plan.";
   if (raw.includes("compute_already_running")) return "This cloud machine is already starting or running. Try reconnecting shortly.";
@@ -212,6 +214,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   });
 
   const [threads, setThreads] = useState<ThreadRow[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<{ label: string; ids: string[]; project?: boolean; repoIds?: string[] } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [diskRecovery, setDiskRecovery] = useState(false);
+  const [savingCleanup, setSavingCleanup] = useState<string | null>(null);
+  const [recoveryThreads, setRecoveryThreads] = useState<ThreadRow[]>([]);
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
   const [hasMoreThreads, setHasMoreThreads] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -249,22 +258,24 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [showNewModal, setShowNewModal] = useState(false);
   const [newWeight, setNewWeight] = useState(1);
   const [maxWeight, setMaxWeight] = useState(1);
+  const [diskUsage, setDiskUsage] = useState<{ used: number; limit: number } | null>(null);
   const [retentionHours, setRetentionHours] = useState(24);
   const [temporaryWorkspace, setTemporaryWorkspace] = useState(false);
   useEffect(() => {
-    if (!showNewModal) return;
+    if (!showNewModal && !diskRecovery) return;
     let cancelled = false;
+    setDiskUsage(null);
     void codeApi.compute().then((usage) => {
       if (!cancelled) {
+        setDiskUsage({ used: usage.retained_disks, limit: usage.limits.retained_disks });
         setMaxWeight(usage.limits.max_weight);
         setRetentionHours(usage.limits.retention_hours);
         setNewWeight((weight) => Math.min(weight, usage.limits.max_weight));
       }
     }).catch(() => { if (!cancelled) { setMaxWeight(1); setNewWeight(1); } });
     return () => { cancelled = true; };
-  }, [showNewModal]);
+  }, [showNewModal, diskRecovery, recoveryThreads.length]);
   const [newMode, setNewMode] = useState<"agent37" | "local">("agent37");
-  const [newRepoId, setNewRepoId] = useState("");
   const [newRepoSlug, setNewRepoSlug] = useState("");
   const [newBranch, setNewBranch] = useState("main");
   const [newProvider, setNewProvider] = useState("opencode-go");
@@ -419,11 +430,20 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [list, repoList, provList] = await Promise.all([
-        codeApi.listThreads(),
-        codeApi.listRepos(),
-        codeApi.listProviders(),
-      ]);
+      const metadata = Promise.allSettled([codeApi.listRepos(), codeApi.listProviders()]).then(([reposResult, providersResult]) => {
+        if (reposResult.status === "fulfilled") setRepos(reposResult.value);
+        if (providersResult.status !== "fulfilled") return;
+        const provList = providersResult.value;
+        setProviders(provList);
+        const savedDefault = provList.find((p) => p.provider !== "github" && p.is_default)
+          ?? provList.find((p) => p.provider !== "github");
+        if (savedDefault) {
+          setNewProvider(savedDefault.provider);
+          setNewModel(savedDefault.default_model || defaultModelForProvider(savedDefault.provider));
+          setNewEffort("off");
+        }
+      });
+      const list = await codeApi.listThreads();
       setUnauth(false);
       setThreads((previous) => {
         if (!historyLoadedRef.current) return list;
@@ -432,21 +452,14 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           .sort(newestThreadFirst);
       });
       if (!historyLoadedRef.current) setHasMoreThreads(list.length === 200);
-      setRepos(repoList);
-      setProviders(provList);
-      const savedDefault = provList.find((p) => p.provider !== "github" && p.is_default)
-        ?? provList.find((p) => p.provider !== "github");
-      if (savedDefault) {
-        setNewProvider(savedDefault.provider);
-        setNewModel(savedDefault.default_model || defaultModelForProvider(savedDefault.provider));
-        setNewEffort("off");
-      }
       if (list.length === 0) {
+        await metadata;
         setView((v) => (v === "settings" ? "settings" : "onboarding"));
       } else {
         setActiveId((prev) => prev ?? list[0].id);
       }
       setLoaded(true);
+      await metadata;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to load";
       if (msg.toLowerCase().includes("unauth") || msg.includes("401")) {
@@ -546,6 +559,24 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     let cancelled = false;
     let retryMs = 1000;
     let timer: number | undefined;
+    let frame: number | undefined;
+    let completionTimer: number | undefined;
+    let bufferedEvents: StreamEvent[] = [];
+    let bufferedState: string | undefined;
+
+    // Replay can contain thousands of frames. Fold each animation frame into
+    // one React update to avoid rebuilding the entire timeline per event.
+    function flushEvents() {
+      frame = undefined;
+      const batch = bufferedEvents;
+      bufferedEvents = [];
+      if (batch.length) setEvents((previous) => [...previous, ...batch]);
+      if (bufferedState !== undefined) {
+        const state = bufferedState;
+        bufferedState = undefined;
+        setThreads((previous) => previous.map((thread) => thread.id === activeId ? { ...thread, agent_state: state } : thread));
+      }
+    }
 
     function connect() {
       if (cancelled || !activeId) return;
@@ -590,15 +621,18 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           }
           if (ev.kind === "done") {
             setLiveText("");
-            setDiffRevision((revision) => revision + 1);
-            void refreshAll();
+            if (completionTimer !== undefined) window.clearTimeout(completionTimer);
+            completionTimer = window.setTimeout(() => {
+              setDiffRevision((revision) => revision + 1);
+              void refreshAll();
+            }, 250);
           }
           if (ev.kind === "error") setLiveText("");
           if (ev.kind === "rewound") setDiffRevision((revision) => revision + 1);
           if (ev.kind === "state_changed" && ev.payload.state) {
             const state = String(ev.payload.state);
             if (state === "idle") setLiveText("");
-            setThreads((prev) => prev.map((thread) => thread.id === activeId ? { ...thread, agent_state: state } : thread));
+            bufferedState = state;
           }
           if (ev.kind === "approval_required") {
             setApproval({
@@ -608,7 +642,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               preview: String(ev.payload.preview ?? ""),
             });
           }
-          setEvents((prev) => [...prev, ev]);
+          bufferedEvents.push(ev);
+          if (frame === undefined) frame = window.requestAnimationFrame(flushEvents);
         } catch {
           // ignore malformed frame
         }
@@ -629,6 +664,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       cancelled = true;
       sessionPromptsRef.current.set(activeId, sentPromptsRef.current);
       if (timer !== undefined) window.clearTimeout(timer);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      if (completionTimer !== undefined) window.clearTimeout(completionTimer);
       wsRef.current?.close();
       wsRef.current = null;
       socketThreadRef.current = null;
@@ -668,7 +705,12 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       const alreadyReady = thread.sandbox_state === "running" && (await codeApi.threadReady(thread.id)).ready;
       if (!alreadyReady) {
         if (reportProgress && activeIdRef.current === thread.id) setSendPhase("waking");
-        await codeApi.wakeThread(thread.id);
+        try {
+          await codeApi.wakeThread(thread.id);
+        } catch (err) {
+          if (err instanceof Error && err.message.includes("compute_disk_limit")) void openDiskRecovery();
+          throw err;
+        }
         setThreads((prev) => prev.map((t) => t.id === thread.id ? { ...t, sandbox_state: "running" } : t));
       }
       if (reportProgress && activeIdRef.current === thread.id) setSendPhase("connecting");
@@ -737,11 +779,155 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     });
   }, [activeId, wsState, sendPhase, sendPromptText]);
 
+  async function allThreadsForActions(): Promise<ThreadRow[]> {
+    const result: ThreadRow[] = [];
+    const seen = new Set<string>();
+    let cursor: ThreadRow | undefined;
+    for (;;) {
+      const page = await codeApi.listThreads(cursor);
+      const fresh = page.filter((thread) => !seen.has(thread.id));
+      fresh.forEach((thread) => seen.add(thread.id));
+      result.push(...fresh);
+      if (page.length < 200) return result;
+      if (!fresh.length) throw new Error("Thread history could not advance. Try again.");
+      cursor = page[page.length - 1];
+    }
+  }
+
+  function requestDeleteThread(thread: ThreadRow) {
+    setDeleteError(null);
+    setDeleteTarget({ label: thread.title, ids: [thread.id] });
+  }
+
+  async function requestDeleteProject(name: string | null) {
+    setDeleteError(null);
+    try {
+      const all = await allThreadsForActions();
+      const ids = all.filter((thread) => {
+        if (name === null) return !thread.repo_id;
+        const repo = repos.find((item) => item.id === thread.repo_id);
+        return repo && repoKey(repo.full_name) === repoKey(name);
+      }).map((thread) => thread.id);
+      const repoIds = name === null ? [] : repos.filter((repo) => repoKey(repo.full_name) === repoKey(name)).map((repo) => repo.id);
+      if (!ids.length && !repoIds.length) { setError("No matching project found."); return; }
+      setDeleteTarget({ label: name ?? "No repository", ids, repoIds, project: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load project history.");
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    const removed: string[] = [];
+    const failed: string[] = [];
+    let failure = "";
+    for (const id of deleteTarget.ids) {
+      try { await codeApi.deleteThread(id); removed.push(id); }
+      catch (err) { failed.push(id); failure = err instanceof Error && err.message.includes("compute_still_running")
+        ? "The workspace is still running. Wait for it to sleep, then retry."
+        : err instanceof Error ? err.message : "Deletion failed."; }
+    }
+    const removedIds = new Set(removed);
+    setThreads((previous) => previous.filter((thread) => !removedIds.has(thread.id)));
+    setRecoveryThreads((previous) => previous.filter((thread) => !removedIds.has(thread.id)));
+    const deletedActive = activeIdRef.current && removedIds.has(activeIdRef.current);
+    if (deletedActive) {
+      setActiveId(null);
+      setView("threads");
+    }
+    if (failed.length) {
+      setDeleteTarget({ ...deleteTarget, ids: failed });
+      setDeleteError(`${removed.length ? `Deleted ${removed.length}. ` : ""}Could not delete ${failed.length} thread(s). ${failure}`);
+    } else if (deleteTarget.project && deleteTarget.repoIds?.length) {
+      const removedRepos = new Set<string>();
+      const failedRepos: string[] = [];
+      for (const id of deleteTarget.repoIds) {
+        try { await codeApi.deleteRepo(id); removedRepos.add(id); }
+        catch (err) {
+          failedRepos.push(id);
+          failure = err instanceof Error && err.message.includes("project_has_threads")
+            ? "The project has new linked threads. Close this dialog and try again."
+            : err instanceof Error ? err.message : "Could not remove saved project.";
+        }
+      }
+      setRepos((previous) => previous.filter((repo) => !removedRepos.has(repo.id)));
+      if (failedRepos.length) {
+        setDeleteTarget({ ...deleteTarget, ids: [], repoIds: failedRepos });
+        setDeleteError(`Threads deleted. Could not remove the saved project. ${failure}`);
+      } else setDeleteTarget(null);
+    } else setDeleteTarget(null);
+    if (deletedActive) void refreshAll();
+    setDeleteBusy(false);
+  }
+
+  async function changeCleanup(thread: ThreadRow) {
+    if (savingCleanup || !diskUsage) return;
+    const enabled = !thread.compute_auto_delete;
+    if (enabled && !window.confirm(`Enable automatic cleanup for “${thread.title}” after ${retentionHours / 24} days asleep? This permanently deletes workspace files, including unpushed changes. Thread history stays available.`)) return;
+    setSavingCleanup(thread.id);
+    setDeleteError(null);
+    try {
+      const updated = await codeApi.setCleanup(thread.id, enabled);
+      const apply = (rows: ThreadRow[]) => rows.map(row => row.id === thread.id ? {
+        ...row, compute_auto_delete: updated.compute_auto_delete, compute_expires_at: updated.compute_expires_at,
+      } : row);
+      setThreads(apply);
+      setRecoveryThreads(apply);
+    } catch {
+      setDeleteError("Could not update automatic cleanup. Reopen cloud workspaces and try again.");
+    } finally {
+      setSavingCleanup(null);
+    }
+  }
+
+  async function openDiskRecovery() {
+    setShowNewModal(false);
+    setDiskRecovery(true);
+    setRecoveryLoading(true);
+    setDeleteError(null);
+    try {
+      const all = await allThreadsForActions();
+      setRecoveryThreads(all.filter((thread) => thread.runner_mode === "agent37" && (thread.has_cloud_disk ?? !!thread.compute_expires_at)));
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Could not load cloud threads.");
+    } finally { setRecoveryLoading(false); }
+  }
+
+  useEffect(() => {
+    if (!deleteTarget && !diskRecovery) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || deleteBusy) return;
+      if (deleteTarget) setDeleteTarget(null);
+      else { setDiskRecovery(false); setDeleteError(null); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [deleteTarget, diskRecovery, deleteBusy]);
+
+  useEffect(() => {
+    if (!deleteTarget && !diskRecovery) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = document.querySelector<HTMLElement>("[data-code-action-dialog]");
+    const focusable = () => Array.from(dialog?.querySelectorAll<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), [tabindex='0']") ?? []);
+    focusable()[0]?.focus();
+    const trap = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) { event.preventDefault(); return; }
+      if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items.at(-1)?.focus(); }
+      else if (!event.shiftKey && document.activeElement === items.at(-1)) { event.preventDefault(); items[0]?.focus(); }
+    };
+    document.addEventListener("keydown", trap);
+    return () => { document.removeEventListener("keydown", trap); previous?.focus(); };
+  }, [deleteTarget, diskRecovery]);
+
   async function handleCreateThread() {
     setCreating(true);
     setError(null);
     try {
-      const existing = repos.find((repo) => repo.id === newRepoId) ?? findSavedRepo(repos, newRepoSlug);
+      const existing = findSavedRepo(repos, newRepoSlug);
       let repoId: string | null = existing?.id ?? null;
       if (!repoId && cleanRepoName(newRepoSlug).includes("/")) {
         const saved = await codeApi.upsertRepo({
@@ -771,7 +957,10 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       setTemporaryWorkspace(false);
       setView("threads");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to start thread");
+      if (err instanceof Error && err.message.includes("compute_disk_limit")) {
+        setError(null);
+        void openDiskRecovery();
+      } else setError(friendlyError(err instanceof Error ? err.message : "Failed to start thread"));
     } finally {
       setCreating(false);
     }
@@ -803,7 +992,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     && (activeThread.runner_mode === "local" || activeThread.sandbox_state === "running")
     && wsState === "open"
     && ["running", "streaming", "awaiting_approval"].includes(activeThread.agent_state);
-  const findings = useFindings(activeId ?? "", timeline, diff, sendPromptText, isRunning || !!sendPhase);
+  const findings = useFindings(activeId ?? "", timeline, diff, sendPromptText, isRunning || !!sendPhase, diffLoading, () => void handleRefreshDiff());
 
   if (unauth) {
     return (
@@ -891,6 +1080,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             loadingMore={historyLoading}
             error={historyError}
             onLoadMore={() => void loadMoreThreads()}
+            onDeleteThread={requestDeleteThread}
+            onDeleteProject={(name) => void requestDeleteProject(name)}
             onSelect={(id) => {
               setActiveId(id);
               setView("threads");
@@ -1023,14 +1214,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             </section>
 
             <section className="code-section">
+              <h3>Cloud workspaces</h3>
+              <button type="button" className="code-btn" onClick={() => void openDiskRecovery()}>Manage cloud workspaces</button>
+            </section>
+            <section className="code-section">
               <h3>GitHub Repositories</h3>
               <div className="code-row" style={{ marginBottom: 12 }}>
-                <input
-                  className="code-input"
-                  placeholder="owner/repo (e.g. sahil0x01/prefill)"
-                  value={repoInput}
-                  onChange={(e) => setRepoInput(e.target.value)}
-                />
+                <RepoPicker repos={repos} value={repoInput} onChange={setRepoInput} />
                 <input
                   className="code-input"
                   placeholder="Optional setup script (e.g. pnpm install)"
@@ -1040,22 +1230,27 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 <button
                   type="button"
                   className="code-btn primary"
+                  disabled={!validRepoName(repoInput)}
                   onClick={async () => {
-                    const name = cleanRepoName(repoInput);
-                    if (!name.includes("/")) return;
-                    const existing = findSavedRepo(repos, name);
-                    if (!existing || repoSetupInput.trim()) {
-                    await codeApi.upsertRepo({
-                      github_repo_id: existing?.github_repo_id ?? newLocalRepoId(),
-                      full_name: existing?.full_name ?? name,
-                      default_branch: existing?.default_branch,
-                      private: existing?.private,
-                      setup_script: repoSetupInput.trim() || undefined,
-                    });
+                    setError(null);
+                    try {
+                      const name = cleanRepoName(repoInput);
+                      const existing = findSavedRepo(repos, name);
+                      if (!existing || repoSetupInput.trim()) {
+                        await codeApi.upsertRepo({
+                          github_repo_id: existing?.github_repo_id ?? newLocalRepoId(),
+                          full_name: existing?.full_name ?? name,
+                          default_branch: existing?.default_branch,
+                          private: existing?.private,
+                          setup_script: repoSetupInput.trim() || undefined,
+                        });
+                      }
+                      setRepoInput("");
+                      setRepoSetupInput("");
+                      await refreshSettings();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not save repository");
                     }
-                    setRepoInput("");
-                    setRepoSetupInput("");
-                    await refreshSettings();
                   }}
                 >
                   Add Repo
@@ -1427,6 +1622,59 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           </button>
         </nav>
 
+        {diskRecovery && !deleteTarget && (
+          <div className="code-modal-backdrop">
+            <div className="code-modal" role="dialog" aria-modal="true" data-code-action-dialog aria-labelledby="code-disk-recovery-title">
+              <h2 id="code-disk-recovery-title">Cloud workspaces{diskUsage && ` · ${diskUsage.used} of ${diskUsage.limit} slots used`}</h2>
+              <p className="code-modal-description">Sleeping workspaces use a slot. Automatic cleanup removes workspace files and frees the slot, keeping thread history. Save changes to your repository first.</p>
+              {recoveryLoading ? <p role="status">Loading cloud threads…</p> : recoveryThreads.length ? (
+                <div className="code-recovery-list">{recoveryThreads.map((thread) => (
+                  <div key={thread.id} className="code-recovery-row">
+                    <div className="code-disk-details">
+                    <button type="button" className="code-workspace-link" onClick={() => {
+                      setDiskRecovery(false);
+                      setActiveId(thread.id);
+                      setThreads(list => list.some(t => t.id === thread.id) ? list : [...list, thread].sort(newestThreadFirst));
+                      setView("threads");
+                      setMobilePane("chat");
+                      setError(null);
+                    }}>{thread.title}<small>{thread.branch_name} · {thread.sandbox_state}</small></button>
+                    <label className="code-cleanup-option">
+                      <input type="checkbox" checked={thread.compute_auto_delete} disabled={!!savingCleanup || !diskUsage}
+                        onChange={() => void changeCleanup(thread)} aria-label={`Automatic cleanup for ${thread.title}`} />
+                      {savingCleanup === thread.id ? "Saving…" : thread.compute_auto_delete && thread.compute_expires_at
+                        ? `Cleanup scheduled for ${new Date(thread.compute_expires_at).toLocaleString()}`
+                        : diskUsage ? `Auto-clean after ${retentionHours / 24} days asleep` : "Automatic cleanup"}
+                    </label>
+                    </div>
+                    <button type="button" className="code-btn" disabled={!!savingCleanup} onClick={() => requestDeleteThread(thread)}>Delete</button>
+                  </div>
+                ))}</div>
+              ) : <p>No retained cloud threads found.</p>}
+              {deleteError && <p role="alert">{deleteError}</p>}
+              <div className="code-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="code-btn" onClick={() => { setDiskRecovery(false); setDeleteError(null); }}>Close</button>
+                <button type="button" className="code-btn primary" onClick={() => { setDiskRecovery(false); setDeleteError(null); setShowNewModal(true); }}>Return to new thread</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {deleteTarget && (
+          <div className="code-modal-backdrop">
+            <div className="code-modal" role="dialog" aria-modal="true" data-code-action-dialog aria-labelledby="code-delete-title">
+              <h2 id="code-delete-title">{deleteTarget.project ? "Delete project?" : "Delete thread?"}</h2>
+              <p className="code-modal-description">
+                {deleteTarget.project ? `Permanently delete “${deleteTarget.label}”, its saved project settings, and ${deleteTarget.ids.length} thread(s)? GitHub repositories will remain unchanged.` : `Permanently delete “${deleteTarget.label}”?`}
+                {" "}Cloud workspaces and uncommitted files will be removed. This cannot be undone.
+              </p>
+              {deleteError && <p role="alert">{deleteError}</p>}
+              <div className="code-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="code-btn" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>Cancel</button>
+                <button type="button" className="code-btn code-delete-confirm" disabled={deleteBusy} onClick={() => void confirmDelete()}>{deleteBusy ? "Deleting…" : "Delete permanently"}</button>
+              </div>
+            </div>
+          </div>
+        )}
         {showNewModal && (
           <div className="code-modal-backdrop" onClick={() => setShowNewModal(false)}>
             <div className="code-modal" ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="code-new-thread-title" onClick={(e) => e.stopPropagation()}>
@@ -1455,35 +1703,11 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   Local Runner
                 </button>
               </div>
-              {repos.length > 0 && (
-                <select
-                  className="code-select"
-                  value={newRepoId}
-                  onChange={(e) => {
-                    setNewRepoId(e.target.value);
-                    if (e.target.value) setNewRepoSlug("");
-                    const selected = repos.find((repo) => repo.id === e.target.value);
-                    if (selected) setNewBranch(selected.default_branch || "main");
-                  }}
-                >
-                  <option value="">Select saved repo (or enter below)</option>
-                  {uniqueRepos(repos, newRepoId).map((r) => (
-                    <option key={r.id} value={r.id}>{r.full_name} ({r.default_branch})</option>
-                  ))}
-                </select>
-              )}
               <div className="code-row">
-                <input
-                  className="code-input"
-                  placeholder="GitHub repo (owner/repo, optional)"
-                  value={newRepoSlug}
-                  onChange={(e) => {
-                    setNewRepoSlug(e.target.value);
-                    if (e.target.value) setNewRepoId("");
-                    const saved = findSavedRepo(repos, e.target.value);
-                    if (saved) setNewBranch(saved.default_branch || "main");
-                  }}
-                />
+                <RepoPicker repos={repos} value={newRepoSlug} onChange={(name, repo) => {
+                  setNewRepoSlug(name);
+                  if (repo) setNewBranch(repo.default_branch || "main");
+                }} />
                 <input
                   className="code-input"
                   style={{ maxWidth: 110 }}
@@ -1503,16 +1727,20 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     ))}
                   </select>
                   <small>Machine size stays fixed while its disk is retained.</small>
+                  {diskUsage && <small>{diskUsage.used} of {diskUsage.limit} cloud workspace slots used. Sleeping workspaces count toward this limit.</small>}
                 </label>
+              )}
+              {newMode === "agent37" && diskUsage && diskUsage.used > 0 && (
+                <button type="button" className="code-btn" onClick={() => void openDiskRecovery()}>Manage cloud workspaces</button>
               )}
               {newMode === "agent37" && (
                 <label className="code-file-chip">
                   <input type="checkbox" checked={temporaryWorkspace} onChange={(e) => setTemporaryWorkspace(e.target.checked)} />
-                  Delete cloud disk after {retentionHours} hours asleep
+                  Automatically clean up after {retentionHours / 24} days asleep
                 </label>
               )}
               {newMode === "agent37" && temporaryWorkspace && (
-                <small>Temporary workspaces permanently lose uncommitted files when the disk expires. Save changes to your repository first.</small>
+                <small>Cleanup permanently deletes workspace files, including unpushed changes. Thread history is kept.</small>
               )}
               <ModelPicker
                 value={{ provider: newProvider, model: newModel, effort: newEffort }}
@@ -1530,6 +1758,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 value={newPrompt}
                 onChange={(e) => setNewPrompt(e.target.value)}
               />
+              {error && <div role="alert">{error}</div>}
               <div className="code-row" style={{ justifyContent: "flex-end" }}>
                 <button type="button" className="code-btn" onClick={() => setShowNewModal(false)}>
                   Cancel
@@ -1537,7 +1766,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 <button
                   type="button"
                   className="code-btn primary"
-                  disabled={creating || !newModel.trim()}
+                  disabled={creating || !newModel.trim() || (!!newRepoSlug.trim() && !validRepoName(newRepoSlug))}
                   onClick={() => void handleCreateThread()}
                 >
                   {creating ? "Starting..." : "Start thread"}

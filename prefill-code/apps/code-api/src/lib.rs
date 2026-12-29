@@ -19,6 +19,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 
 mod accounts;
 mod github;
+mod github_app;
 mod hub;
 mod llm_proxy;
 mod model_catalog;
@@ -45,7 +46,7 @@ pub struct AppState {
     pub sandbox: Option<Arc<dyn sandbox::SandboxProvider>>,
     pub default_sandbox_template: String,
     pub public_origin: String,
-    pub github_fallback_token: Option<String>,
+    pub github_app: Option<github_app::Config>,
     pub ruy_bin_path: String,
 }
 
@@ -112,6 +113,7 @@ fn router(state: AppState) -> Router {
             "/api/threads/{id}",
             get(threads::one).delete(threads::delete),
         )
+        .route("/api/threads/{id}/cleanup", patch(threads::set_cleanup))
         .route("/api/threads/{id}/diff", get(hub::thread_diff))
         .route("/api/threads/{id}/ready", get(hub::thread_ready))
         .route("/api/threads/{id}/portals", get(portals::list_portals))
@@ -121,8 +123,13 @@ fn router(state: AppState) -> Router {
         .route("/portal/{id}/{port}", any(portals::proxy_root))
         .route("/portal/{id}/{port}/", any(portals::proxy_root))
         .route("/portal/{id}/{port}/{*rest}", any(portals::proxy_path))
+        .route("/api/github/status", get(github_app::status))
+        .route("/api/github/connect", get(github_app::connect))
+        .route("/api/github/callback", get(github_app::callback))
+        .route("/api/github/repositories", get(github_app::repositories))
+        .route("/api/github/disconnect", post(github_app::disconnect))
         .route("/api/repos", get(github::list_repos).post(github::upsert_repo))
-        .route("/api/repos/{id}", patch(github::update_repo))
+        .route("/api/repos/{id}", patch(github::update_repo).delete(github::delete_repo))
         .route("/api/ws/threads/{id}", get(hub::ws_thread))
         .route("/api/ws/runner", get(hub::ws_runner))
         .route("/api/runners", get(runners::list).post(runners::create))
@@ -235,10 +242,6 @@ pub async fn prepare(
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "https://prefill.here/code".into());
-    let github_fallback_token = config
-        .var("GITHUB_TOKEN")
-        .ok()
-        .filter(|v| !v.trim().is_empty());
     let idle_sleep_secs: u64 = config
         .var("IDLE_SLEEP_SECS")
         .ok()
@@ -262,7 +265,7 @@ pub async fn prepare(
         sandbox,
         default_sandbox_template,
         public_origin,
-        github_fallback_token,
+        github_app: github_app::Config::from_config(&config),
         ruy_bin_path,
     };
     if let Some(barrier) = ready {

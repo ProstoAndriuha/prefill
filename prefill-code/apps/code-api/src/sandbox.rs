@@ -286,7 +286,9 @@ pub fn daemon_launch_command(
     if let Some(repo) = repo_full_name.filter(|r| !r.trim().is_empty()) {
         let target_branch = branch_name.unwrap_or("ruy/work");
         parts.push(format!(
-            "if [ ! -d \"$HOME/workspace/.git\" ]; then if [ -n \"$GIT_CLONE_AUTH\" ]; then git -c \"http.extraheader=AUTHORIZATION: basic $GIT_CLONE_AUTH\" clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; else git clone --branch '{base_branch}' --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; fi && cd \"$HOME/workspace\" && git checkout -B '{target_branch}'; fi"
+            "if [ ! -d \"$HOME/workspace/.git\" ]; then if [ -n \"$GIT_CLONE_AUTH\" ]; then git -c \"http.extraheader=AUTHORIZATION: basic $GIT_CLONE_AUTH\" clone --branch {quoted_base_branch} --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; else git clone --branch {quoted_base_branch} --single-branch 'https://github.com/{repo}.git' \"$HOME/workspace\"; fi && cd \"$HOME/workspace\" && git checkout -B {quoted_target_branch}; fi",
+            quoted_base_branch = shell_quote(base_branch),
+            quoted_target_branch = shell_quote(target_branch),
         ));
     }
     if let Some(script) = setup_script.filter(|s| !s.trim().is_empty()) {
@@ -359,7 +361,7 @@ pub async fn wake_thread(
                 t.reasoning_effort, t.permission_mode, r.full_name AS repo_full_name,
                 r.setup_script
          FROM threads t
-         LEFT JOIN repos r ON r.id = t.repo_id
+         LEFT JOIN repos r ON r.id = t.repo_id AND r.user_id = t.user_id
          WHERE t.id = $1 AND t.user_id = $2",
     )
     .bind(thread_id)
@@ -369,6 +371,13 @@ pub async fn wake_thread(
     .map_err(db_error)?
     .ok_or(ApiError::NOT_FOUND)?;
 
+    if row.repo_full_name.as_deref().is_some_and(|name| !crate::github::valid_repo_name(name)) {
+        return Err(ApiError::BAD_REQUEST);
+    }
+    let git_token = match row.repo_full_name.as_deref() {
+        Some(name) => crate::github_app::token_for_repo(&state, user.id, name, crate::github_app::RepoAccess::Clone).await?,
+        None => None,
+    };
     if row.sandbox_state == "stopping" {
         return Err(ApiError(StatusCode::CONFLICT, "compute_already_running"));
     }
@@ -505,10 +514,7 @@ pub async fn wake_thread(
         ("OPENAI_API_KEY".into(), llm_jwt.clone()),
         ("ANTHROPIC_API_KEY".into(), llm_jwt),
     ];
-    if let Some(gh_tok) = crate::providers::resolve_github_token(&state, user.id)
-        .await
-        .or_else(|| state.github_fallback_token.clone())
-    {
+    if let Some(gh_tok) = git_token {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let basic = STANDARD.encode(format!("x-access-token:{gh_tok}"));
         exec_env.push(("GIT_CLONE_AUTH".into(), basic));
@@ -604,7 +610,7 @@ pub fn spawn_idle_reaper(state: AppState, idle_sleep_secs: u64) {
             let expired: Vec<(Uuid, Uuid, String)> = match sqlx::query_as(
                 "SELECT t.id,t.user_id,t.sandbox_id FROM threads t JOIN prefill_compute.disks d
                  ON d.app='code' AND d.resource_id=t.id AND d.user_id=t.user_id
-                 WHERE t.compute_auto_delete AND t.sandbox_id IS NOT NULL AND d.expires_at<=now()
+                 WHERE t.compute_auto_delete AND t.sandbox_state='sleeping' AND t.sandbox_id IS NOT NULL AND d.expires_at<=now()
                  LIMIT 25",
             )
             .fetch_all(&state.db)

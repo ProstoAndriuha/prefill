@@ -14,7 +14,7 @@ use crate::{
     util::ApiError,
 };
 
-fn valid_repo_name(name: &str) -> bool {
+pub(crate) fn valid_repo_name(name: &str) -> bool {
     let Some((owner, repo)) = name.split_once('/') else {
         return false;
     };
@@ -89,9 +89,22 @@ pub async fn upsert_repo(
     Json(body): Json<UpsertRepoBody>,
 ) -> Result<(StatusCode, Json<RepoRow>), ApiError> {
     let user = session_user(&state, &headers).await?;
-    let full_name = body.full_name.trim();
-    if !valid_repo_name(full_name) {
+    let mut full_name = body.full_name.trim().to_owned();
+    let mut repo_id = body.github_repo_id;
+    let mut default_branch = body.default_branch.clone().unwrap_or_else(|| "main".into());
+    let mut private = body.private.unwrap_or(true);
+    if !valid_repo_name(&full_name) {
         return Err(ApiError::BAD_REQUEST);
+    }
+    // Connected users can register only repositories GitHub confirms they can access.
+    // Resolve manual IDs and metadata from GitHub rather than trusting browser input.
+    if let Some(repos) = crate::github_app::accessible(&state, user.id).await? {
+        let repo = repos.iter().find(|r| r.full_name.eq_ignore_ascii_case(&full_name))
+            .ok_or(ApiError(StatusCode::FORBIDDEN, "github_repository_inaccessible"))?;
+        full_name = repo.full_name.clone();
+        repo_id = repo.github_repo_id;
+        default_branch = repo.default_branch.clone();
+        private = repo.private;
     }
     let row = sqlx::query_as::<_, RepoRow>(
         "INSERT INTO repos (user_id, github_repo_id, full_name, default_branch, private, setup_script)
@@ -106,10 +119,10 @@ pub async fn upsert_repo(
          RETURNING id, github_repo_id, full_name, default_branch, private, setup_script, created_at, updated_at",
     )
     .bind(user.id)
-    .bind(body.github_repo_id)
-    .bind(full_name)
-    .bind(body.default_branch.as_deref().unwrap_or("main"))
-    .bind(body.private.unwrap_or(true))
+    .bind(repo_id)
+    .bind(&full_name)
+    .bind(&default_branch)
+    .bind(private)
     .bind(body.setup_script.as_deref())
     .fetch_one(&state.db)
     .await
@@ -151,6 +164,43 @@ pub async fn update_repo(
     .map_err(db_error)?
     .ok_or(ApiError::NOT_FOUND)?;
     Ok(Json(row))
+}
+
+/// Remove a saved project once all of its threads have been deleted.
+pub async fn delete_repo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM repos WHERE id=$1 AND user_id=$2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    if found.is_none() {
+        return Err(ApiError::NOT_FOUND);
+    }
+    let linked: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM threads WHERE repo_id=$1)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    if linked {
+        return Err(ApiError(StatusCode::CONFLICT, "project_has_threads"));
+    }
+    sqlx::query("DELETE FROM repos WHERE id=$1 AND user_id=$2")
+        .bind(id)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Commits/pushes via the attached runner RPC and opens a GitHub PR (`POST /code/api/threads/{id}/pr`).
@@ -204,6 +254,15 @@ pub async fn create_pr(
         .unwrap_or_else(|| format!("ruy/{}", &thread_id.simple().to_string()[..8]));
     let commit_msg = body.commit_message.as_deref().unwrap_or(&body.title);
 
+    let saved_gh = match ctx.full_name.as_deref() {
+        Some(name) => crate::github_app::token_for_repo(&state, user.id, name, crate::github_app::RepoAccess::Publish).await?,
+        None => None,
+    };
+    let gh_token = body.github_token.as_deref().filter(|s| !s.is_empty()).or(saved_gh.as_deref());
+    if let Some(token) = gh_token {
+        state.hub.send_to_runner(thread_id, json!({"type":"token_refresh", "git_token":token})).await?;
+    }
+
     let push_res = state
         .hub
         .call_rpc(
@@ -219,14 +278,7 @@ pub async fn create_pr(
     let Some(full_name) = ctx.full_name else {
         return Ok(Json(json!({ "pushed": push_res, "pr_url": null })));
     };
-    let saved_gh = crate::providers::resolve_github_token(&state, user.id).await;
-    let Some(gh_token) = body
-        .github_token
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .or(saved_gh.as_deref())
-        .or(state.github_fallback_token.as_deref())
-    else {
+    let Some(gh_token) = gh_token else {
         return Ok(Json(json!({
             "pushed": push_res,
             "pr_url": format!("https://github.com/{full_name}/compare/{}...{branch}?expand=1", ctx.base_branch),
@@ -376,9 +428,7 @@ pub async fn pr_status(
         result["remote_error"] = json!("Repository name is invalid.");
         return Ok(Json(result));
     }
-    let token = crate::providers::resolve_github_token(&state, user.id)
-        .await
-        .or_else(|| state.github_fallback_token.clone());
+    let token = crate::github_app::token_for_repo(&state, user.id, &repo, crate::github_app::RepoAccess::Review).await?;
     let Some(token) = token else {
         result["remote_error"] = json!("Connect GitHub to refresh pull request details.");
         return Ok(Json(result));
