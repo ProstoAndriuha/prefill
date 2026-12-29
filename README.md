@@ -62,8 +62,8 @@ Explore the browser and CLI workflows, review a patch in [Prefill Code](https://
   <tr>
     <td width="50%" valign="top">
       <a href="https://prefill.here/media/demos/code.mp4"><img src="prefill-home/public/media/demos/code.jpg" alt="Watch the Prefill Code demo" width="100%"></a><br>
-      <strong><a href="https://prefill.here/media/demos/code.mp4">▶ Prefill Code · 1:03</a></strong><br>
-      Add city search, leave a review comment, and check the revised code and tests.
+      <strong><a href="https://prefill.here/media/demos/code.mp4">▶ Prefill Code · 1:23</a></strong><br>
+      Fix duplicate GitHub links, review the patch inline, and prepare a draft PR.
     </td>
   </tr>
 </table>

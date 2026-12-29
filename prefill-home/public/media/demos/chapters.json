@@ -329,11 +329,11 @@
     [279.333, "Benchmarks · Ruy v2 results"]
   ],
   "code": [
-    [0, "The Code workspace"],
-    [7.52, "Describe the search feature"],
-    [15.92, "Follow the agent’s changes"],
-    [27.08, "Review the implementation and test"],
-    [37.16, "Leave a comment on a line"],
-    [47.88, "Check the revised diff"]
+    [0, "Fix duplicate GitHub repository links"],
+    [16.4, "Follow Ruy’s edits and test run"],
+    [28.2, "Review the code and test changes"],
+    [35.2, "Request a clone URL test inline"],
+    [52.2, "Check the revised patch and test results"],
+    [61.376, "Prepare and save a draft PR"]
   ]
 }

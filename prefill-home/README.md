@@ -15,7 +15,7 @@ The home page for prefill, at **https://prefill.here**. Eight apps share one Pre
 
 The [gallery](https://prefill.here/#demos) includes all eight apps and Ruy, the terminal coding agent. Each demo has an MP4, a JPEG poster and searchable chapters in [public/media/demos](public/media/demos/).
 
-The [Prefill Code walkthrough](https://prefill.here/media/demos/code.mp4) runs 1:03. It uses the Code interface with a sample repository and scripted agent responses. Follow the six chapters to add city search, request a fix for extra spaces and review the updated test.
+The [Prefill Code walkthrough](https://prefill.here/media/demos/code.mp4) runs 1:23. In this live session, Ruy fixes duplicate GitHub repository entries, adds tests in response to an inline comment, and reruns the tests. The walkthrough ends with a saved PR draft before publication. Only the waits for the agent are sped up.
 
 ## Hosting
 
