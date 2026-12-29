@@ -327,5 +327,13 @@
     [263.333, "Benchmarks · SWE-bench Verified"],
     [271.333, "Benchmarks · Time and tokens"],
     [279.333, "Benchmarks · Ruy v2 results"]
+  ],
+  "code": [
+    [0, "The Code workspace"],
+    [7.52, "Describe the search feature"],
+    [15.92, "Follow the agent’s changes"],
+    [27.08, "Review the implementation and test"],
+    [37.16, "Leave a comment on a line"],
+    [47.88, "Check the revised diff"]
   ]
 }

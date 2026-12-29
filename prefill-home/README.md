@@ -1,6 +1,6 @@
 # prefill.here
 
-The home page for prefill, at **https://prefill.here**. prefill makes everyday apps the server can't read, all on one prefill account:
+The home page for prefill, at **https://prefill.here**. Eight apps share one Prefill account:
 
 - [Notes](https://prefill.here/notes/): pages, drawings and PDFs, end-to-end encrypted ([source](https://github.com/sahil0x01/prefill-notes)).
 - [Journal](https://prefill.here/journal/): journals that feel like paper ([source](https://github.com/sahil0x01/prefill-journal)).
@@ -8,12 +8,18 @@ The home page for prefill, at **https://prefill.here**. prefill makes everyday a
 - [Drive](https://prefill.here/drive/): encrypted files, folders and attachments across every app ([source](https://github.com/sahil0x01/prefill-drive)).
 - [Docs](https://prefill.here/docs/): encrypted documents with inline attachments, DOCX/Markdown/PDF export and read-only sharing ([source](https://github.com/sahil0x01/prefill-docs)).
 - [Sheets](https://prefill.here/sheets/): encrypted spreadsheets with formulas and CSV/XLSX import and export ([source](https://github.com/sahil0x01/prefill-sheets)).
+- [Books](https://prefill.here/books/) for reading and annotating EPUBs and PDFs.
+- [Code](https://prefill.here/code/) for working with a coding agent and reviewing changes.
 
-One prefill account and one plan cover every app ([source](https://github.com/sahil0x01/prefill-accounts)). The page's Sign in and Create account links open Notes, the app that's live; the same account then opens the others.
+## Product demos
 
-prefill also learns AI in public: [Learn](https://prefill.here/learn/) ([source](https://github.com/sahil0x01/prefill-learn)) and [Code](https://code.prefill.here), an open-source cloud coding agent ([source](https://github.com/sahil0x01/code)).
+The [gallery](https://prefill.here/#demos) includes all eight apps and Ruy, the terminal coding agent. Each demo has an MP4, a JPEG poster and searchable chapters in [public/media/demos](public/media/demos/).
 
-Plain HTML, CSS and one small script in `public/`, no build step. The silent one-minute hero tour in `public/media/unified-hero.mp4` combines recordings of Home and all six apps. The video workspace uses the `desk` and `desk-mobile` Remotion compositions in `dev/demo-video`. `og.png` comes from the `og-unified` composition. Served as static assets by a Cloudflare Worker (`prefill-home`). The same Worker routes `prefill.here/notes`, `/journal`, `/tasks`, `/drive`, `/docs` and `/sheets` to the prefill VPS (`worker.js`), while `prefill.here/learn` belongs to the `prefill-learn` Worker; the old `learn.prefill.here` hostname redirects to `/learn/`. It uses the same paper-and-ink palette and pixel app rail as the prefill apps, set in Geist and Geist Mono with pixel corners and hard shadows. The rail glyphs are a custom 24px, 1px-stroke pixel set shared with the apps (`AppRail.tsx` in prefill-notes, prefill-journal and prefill-tasks); `dev/demo-video/src/rail-icons.json` mirrors them for the OG card.
+The [Prefill Code walkthrough](https://prefill.here/media/demos/code.mp4) runs 1:03. It uses the Code interface with a sample repository and scripted agent responses. Follow the six chapters to add city search, request a fix for extra spaces and review the updated test.
+
+## Hosting
+
+Plain HTML, CSS and one small script in `public/`, no build step. The hero tour is separate from the individual demos. The `prefill-home` Cloudflare Worker serves the static assets. The same Worker routes `prefill.here/notes`, `/journal`, `/tasks`, `/drive`, `/docs`, `/sheets`, `/books` and `/code` to the prefill VPS (`worker.js`), while `prefill.here/learn` belongs to the `prefill-learn` Worker; the old `learn.prefill.here` hostname redirects to `/learn/`. It uses the same paper-and-ink palette and pixel app rail as the prefill apps, set in Geist and Geist Mono with pixel corners and hard shadows. The rail glyphs are a custom 24px, 1px-stroke pixel set shared with the apps (`AppRail.tsx` in prefill-notes, prefill-journal and prefill-tasks); `dev/demo-video/src/rail-icons.json` mirrors them for the OG card.
 
 ```bash
 npm install      # once

@@ -1,6 +1,6 @@
 # Prefill
 
-Prefill brings notes, a journal, tasks, files, books, documents and spreadsheets together under one account. The seven apps encrypt your work on your device and share a storage pool.
+Prefill brings notes, a journal, tasks, files, books, documents and spreadsheets together under one account. These seven apps encrypt your work on your device and share a storage pool. The same account opens [Prefill Code](https://prefill.here/code/) for coding tasks and patch review.
 
 [Open Prefill](https://prefill.here/) · [Run locally](#run-locally) · [Contribute](CONTRIBUTING.md) · [Good first issues](https://github.com/sahil0x01/prefill/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)
 
@@ -8,7 +8,7 @@ Prefill brings notes, a journal, tasks, files, books, documents and spreadsheets
 
 ## Individual demos
 
-Watch each Prefill app in the browser and from the command line, or follow a debugging session with [Ruy](prefill-ruy/), the terminal coding agent. [Browse the gallery](https://prefill.here/#demos) to search chapters within a demo.
+Explore the browser and CLI workflows, review a patch in [Prefill Code](https://prefill.here/code/), or follow a debugging session with [Ruy](prefill-ruy/), the terminal coding agent. [Browse the gallery](https://prefill.here/#demos) to search chapters within a demo.
 
 <table>
   <tr>
@@ -57,6 +57,13 @@ Watch each Prefill app in the browser and from the command line, or follow a deb
       <a href="https://prefill.here/media/demos/ruy.mp4"><img src="prefill-home/public/media/demos/ruy.jpg" alt="Watch the Ruy demo" width="100%"></a><br>
       <strong><a href="https://prefill.here/media/demos/ruy.mp4">▶ Ruy · 4:50</a></strong><br>
       Fix a Unicode bug in the terminal, review edits, and rewind a change.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://prefill.here/media/demos/code.mp4"><img src="prefill-home/public/media/demos/code.jpg" alt="Watch the Prefill Code demo" width="100%"></a><br>
+      <strong><a href="https://prefill.here/media/demos/code.mp4">▶ Prefill Code · 1:03</a></strong><br>
+      Add city search, leave a review comment, and check the revised code and tests.
     </td>
   </tr>
 </table>
