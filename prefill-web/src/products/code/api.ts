@@ -62,9 +62,27 @@ export interface UsageSummary {
 }
 
 export interface GitDiffResult {
+  images?: Record<string, string>;
   base: string | null;
   diff: string;
   files: { status: string; path: string }[];
+}
+
+export interface PrDraft {
+  title: string;
+  body: string;
+  draft: boolean;
+}
+
+export interface PrStatus {
+  draft: Partial<PrDraft>;
+  url: string | null;
+  number: number | null;
+  status: { state: string; merged: boolean; draft: boolean; title: string } | null;
+  checks: { id: number; name: string; status: string; conclusion: string | null; html_url: string | null }[];
+  comments: { id: number; body: string; path: string; line: number | null; original_line: number | null; html_url: string; user: { login: string } }[];
+  remote_error: string | null;
+  checked_at: string | null;
 }
 
 export interface PortalInfo {
@@ -127,7 +145,9 @@ export const codeApi = {
   threadReady: (id: string) => req<{ ready: boolean }>(`/threads/${id}/ready`),
   getDiff: (id: string) => req<GitDiffResult>(`/threads/${id}/diff`),
   getPortals: (id: string) => req<PortalsResponse>(`/threads/${id}/portals`),
-  createPr: (id: string, body: { title: string; body?: string; commit_message?: string }) =>
+  getPr: (id: string) => req<PrStatus>(`/threads/${id}/pr`),
+  savePrDraft: (id: string, body: PrDraft) => req<PrDraft>(`/threads/${id}/pr`, { method: "PUT", body: JSON.stringify(body) }),
+  createPr: (id: string, body: { title: string; body?: string; commit_message?: string; draft?: boolean }) =>
     req<{ pr_url: string | null; pr_number?: number | null }>(`/threads/${id}/pr`, {
       method: "POST",
       body: JSON.stringify(body),

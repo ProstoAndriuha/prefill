@@ -154,3 +154,92 @@
   padding: .2em 0 .2em 1em;
   font-style: italic;
 }
+/* Conversation prose and unobtrusive actions */
+.code-card.response-card { position: relative; padding: 5px 0 0; }
+.response-card-actions { display: flex; align-items: center; margin-top: 5px; opacity: 0; transition: opacity .15s ease; }
+.response-card:hover .response-card-actions, .response-card:focus-within .response-card-actions { opacity: 1; }
+@media (hover: none) { .response-card-actions { opacity: 1; } }
+.code-md.response-markdown { font-size: 14px; line-height: 1.65; color: var(--color-ink); }
+.code-md.response-markdown p { margin: 0 0 .85em; }
+.code-md.response-markdown h2, .code-md.response-markdown h3 { letter-spacing: -.018em; line-height: 1.35; }
+.code-md.response-markdown blockquote { border-left: 2px solid var(--color-hair); font-style: normal; }
+.response-file-reference {
+  display: inline;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--color-muted);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.response-file-reference:hover { text-decoration-color: currentColor; }
+.response-file-reference:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+.response-tool .response-status-ok { color: var(--color-muted); border: 0; background: transparent; }
+.response-tool .code-tool-summary { cursor: pointer; }
+.response-tool-error .response-tool-title { color: #b95249; }
+.response-tool .response-tool-content { margin-top: 4px; padding-top: 6px; }
+.response-copy-btn { font-size: 11px; }
+.response-turn-preview { margin: 8px 0; min-width: 0; }
+.response-turn-preview > summary { cursor: pointer; color: var(--color-muted); font-size: 12px; }
+.response-turn-preview > p { color: var(--color-muted); font-size: 12px; margin: 6px 0; }
+.response-turn-preview .dv-viewer { margin: 8px 0; }
+/* Keep tool activity compact and visually subordinate to the conversation. */
+.code-shell .code-stream .code-card.tool.response-tool {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 2px 0;
+  color: var(--color-muted);
+  font: 12px/1.5 var(--font-mono);
+}
+.code-shell .response-tool .code-tool-summary { justify-content: flex-start; gap: 8px; }
+.code-shell .response-tool .response-tool-title { display: inline-flex; align-items: baseline; gap: 6px; }
+.code-shell .response-tool .response-chevron { color: var(--color-muted); font-size: 14px; opacity: .75; }
+.code-shell .response-tool .response-status {
+  margin-left: auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-muted);
+  opacity: .7;
+  font: 11px/1.5 var(--font-sans);
+}
+.code-shell .response-tool-error .response-status,
+.code-shell .response-tool-error .response-tool-title { color: #b95249; opacity: 1; }
+.code-shell .code-stream .response-tool + .response-tool,
+.code-shell .code-stream .code-tool-group + .response-tool { margin-top: -10px; }
+.code-shell .code-stream .code-tool-group { border: 0; background: transparent; border-radius: 0; }
+.code-shell .code-stream .code-tool-group > summary { padding: 2px 0; gap: 6px; }
+.code-shell .code-stream .code-tool-group-items { padding: 3px 0 3px 14px; gap: 2px; }
+.code-shell .code-card.response-card { padding: 2px 0 0; border-radius: 0; }
+.code-shell .response-card-actions { margin: 0; height: 0; position: relative; z-index: 1; }
+.code-shell .response-card-actions .response-copy { position: absolute; top: 0; right: 0; transform: translateY(-1px); }
+.code-shell .response-card-actions .response-copy-btn {
+  background: var(--color-paper);
+  border: 1px solid var(--color-hair);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.code-shell .code-response-turn .code-turn-changes { margin-top: 12px; }
+.code-shell .code-turn-changes > summary { gap: 6px; font-size: 12px; font-weight: 500; }
+.code-shell .code-turn-changes > summary::before { font-size: 14px; color: var(--color-muted); }
+.code-shell .code-turn-changes > ul { margin-top: 5px; }
+.code-shell .code-turn-changes > ul > li { padding: 3px 0; border-color: color-mix(in srgb, var(--color-hair) 65%, transparent); }
+.code-shell .code-turn-changes .response-file-reference {
+  text-decoration-color: color-mix(in srgb, var(--color-muted) 55%, transparent);
+  text-underline-offset: 2px;
+}
+.code-shell .code-turn-changes .response-file-reference:hover { color: var(--color-ink); text-decoration-color: currentColor; }
+.code-shell .response-markdown .code-inline .response-file-reference {
+  text-decoration: none;
+  padding: 1px 3px;
+}
+.code-shell .response-markdown .code-inline .response-file-reference:hover { text-decoration: underline; }
+.code-shell .response-turn-preview { margin: 5px 0 0; }
+.code-shell .response-turn-preview > summary::before { content: none; }
+.code-shell .response-turn-preview > summary { display: list-item; }

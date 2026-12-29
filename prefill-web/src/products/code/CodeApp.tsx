@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { AppMenuButton, AppRail } from "../../../../prefill-notes/apps/notes-web/src/AppRail";
 import type { ShellProps } from "../../../../prefill-notes/apps/notes-web/src/App";
 import { SuiteWordmark } from "../../SuiteWordmark";
@@ -15,6 +15,8 @@ import {
 import { ResponseCard, ToolCard, StatusCard } from "./ResponseView";
 import { defaultModelForProvider, OnboardingFlow } from "./OnboardingFlow";
 import { PortalPanel } from "./PortalPanel";
+import { useFindings } from "./ReviewFindings";
+import { PrPanel } from "./PrPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { CodeIcon } from "./CodeIcon";
 import { MODEL_PROVIDERS, ModelPicker } from "./ModelPicker";
@@ -83,6 +85,7 @@ interface TimelineItem {
   body: string;
   status?: "running" | "ok" | "error";
   changes?: TurnChange[];
+  patches?: string[];
 }
 
 interface SessionPrompt {
@@ -151,21 +154,32 @@ function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): Timelin
   for (const item of items) {
     if (item.kind === "tool") tools.push(item);
     else {
-      if (item.kind === "assistant") item.changes = recordedChanges(tools);
+      if (item.kind === "assistant") {
+        item.changes = recordedChanges(tools);
+        if (item.changes.length) item.patches = tools.filter(tool => recordedChanges([tool]).length).map(tool => tool.body);
+      }
       tools = [];
     }
   }
   return items;
 }
 
+function activity(item: TimelineItem) {
+  const name = item.title ?? "";
+  if (/read|search|list|glob|grep/i.test(name)) return "reads and searches";
+  if (/edit|write|patch/i.test(name)) return "edits";
+  if (/shell|bash|exec/i.test(name)) return "commands";
+  return "tool actions";
+}
+
 function ToolGroup({ items }: { items: TimelineItem[] }) {
   const failed = items.filter((item) => item.status === "error").length;
   const running = items.find((item) => item.status === "running");
   return (
-    <details className="code-tool-group">
+    <details className="code-tool-group" open={failed > 0}>
       <summary>
-        <CodeIcon name="terminal" size={16} />
-        <span>{items.length} tool actions{failed > 0 ? ` · ${failed} failed` : ""}</span>
+        <CodeIcon name="terminal" size={14} />
+        <span>{items.length} {activity(items[0])}{failed > 0 ? ` · ${failed} failed` : ""}</span>
         {running && <span className="code-pill running">Running {running.title}</span>}
       </summary>
       <div className="code-tool-group-items">
@@ -180,8 +194,14 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [unauth, setUnauth] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState<"threads" | "onboarding" | "settings">("threads");
-  const [rightTab, setRightTab] = useState<"review" | "portal">("review");
+  const [rightTab, setRightTab] = useState<"review" | "findings" | "portal">("review");
   const [mobilePane, setMobilePane] = useState<"threads" | "chat" | "inspector">("chat");
+  const [expanded, setExpanded] = useState(false);
+  const [target, setTarget] = useState<{ path: string; line?: number; nonce: number }>();
+  const [width, setWidth] = useState(() => {
+    try { return Math.max(390, Math.min(1000, Number(localStorage.getItem("code-review-width")) || 510)); }
+    catch { return 510; }
+  });
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -294,7 +314,34 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     if (window.matchMedia("(max-width: 819px)").matches) setMobilePane("inspector");
   }, []);
 
+  useEffect(() => {
+    function reviewFile(event: Event) {
+      const { path, line } = (event as CustomEvent).detail;
+      setTarget({ path, line, nonce: performance.now() });
+      setRightTab("review");
+      openInspector();
+    }
+    function shortcut(event: KeyboardEvent) {
+      if (view === "threads" && activeId && (event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "e" && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
+        setRightTab("review");
+        openInspector();
+      }
+    }
+    window.addEventListener("code:review-file", reviewFile);
+    window.addEventListener("keydown", shortcut);
+    return () => {
+      window.removeEventListener("code:review-file", reviewFile);
+      window.removeEventListener("keydown", shortcut);
+    };
+  }, [activeId, view, openInspector]);
+
+  useEffect(() => {
+    try { localStorage.setItem("code-review-width", String(width)); } catch { /* storage disabled */ }
+  }, [width]);
+
   const closeInspector = useCallback(() => {
+    setExpanded(false);
     setInspectorOpen(false);
     setMobilePane((pane) => pane === "inspector" ? "chat" : pane);
     const opener = inspectorOpenerRef.current;
@@ -308,6 +355,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     const panel = inspectorRef.current;
     panel?.querySelector<HTMLButtonElement>(".code-inspector-close")?.focus();
     function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
         event.preventDefault();
         closeInspector();
@@ -482,6 +530,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
 
   useEffect(() => {
     if (!activeId) return;
+    setTarget(undefined);
     setEvents([]);
     setSentPrompts(sessionPromptsRef.current.get(activeId) ?? []);
     setLiveText("");
@@ -749,20 +798,12 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     }
   }
 
-  async function handleOpenPr() {
-    if (!activeThread?.repo_id) return;
-    if (activeThread.pr_url) {
-      window.open(activeThread.pr_url, "_blank", "noopener,noreferrer");
-      return;
-    }
-    try {
-      const res = await codeApi.createPr(activeThread.id, { title: activeThread.title });
-      if (res.pr_url) window.open(res.pr_url, "_blank", "noopener,noreferrer");
-      await refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create PR");
-    }
-  }
+  const timeline = useMemo(() => buildTimeline(events, sentPrompts), [events, sentPrompts]);
+  const isRunning = !!activeThread
+    && (activeThread.runner_mode === "local" || activeThread.sandbox_state === "running")
+    && wsState === "open"
+    && ["running", "streaming", "awaiting_approval"].includes(activeThread.agent_state);
+  const findings = useFindings(activeId ?? "", timeline, diff, sendPromptText, isRunning || !!sendPhase);
 
   if (unauth) {
     return (
@@ -784,16 +825,11 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     );
   }
 
-  const timeline = buildTimeline(events, sentPrompts);
-  const isRunning = !!activeThread
-    && (activeThread.runner_mode === "local" || activeThread.sandbox_state === "running")
-    && wsState === "open"
-    && ["running", "streaming", "awaiting_approval"].includes(activeThread.agent_state);
   const lastResponse = timeline.at(-1)?.kind === "assistant" ? timeline.at(-1)?.id : undefined;
   const groups: TimelineItem[][] = [];
   for (const item of timeline) {
     const last = groups[groups.length - 1];
-    if (item.kind === "tool" && last?.[0].kind === "tool") last.push(item);
+    if (item.kind === "tool" && last?.[0].kind === "tool" && activity(item) === activity(last[0])) last.push(item);
     else groups.push([item]);
   }
   const isWide = view === "settings" || view === "onboarding";
@@ -808,7 +844,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         accountLabel={me.user.email}
       />
       <div
-        className={`code-shell${isWide ? " is-wide" : ""}${inspectorOpen ? " is-inspector-open" : ""}${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
+        style={{ "--review-width": width + "px" } as React.CSSProperties}
+        className={`code-shell${expanded && inspectorOpen && rightTab === "review" ? " is-expanded-review" : ""}${isWide ? " is-wide" : ""}${inspectorOpen ? " is-inspector-open" : ""}${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
         data-pane={view === "onboarding" ? "onboarding" : view === "settings" ? "settings" : mobilePane}
       >
         <aside className="code-sidebar">
@@ -1122,6 +1159,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                       type="button"
                       className="code-btn code-inspector-toggle"
                       aria-expanded={inspectorOpen}
+                      aria-keyshortcuts="Control+Shift+E Meta+Shift+E"
                       onClick={() => {
                         if (inspectorOpen) closeInspector();
                         else openInspector();
@@ -1162,7 +1200,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   if (group.length > 1) return <ToolGroup key={item.id} items={group} />;
                   return item.kind === "user" ? (
                     <div key={item.id} className="code-card user">
-                      <div className="code-label">You</div>
                       {item.body}
                     </div>
                   ) : item.kind === "tool" ? (
@@ -1170,9 +1207,9 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   ) : item.kind === "assistant" ? (
                     <div key={item.id} className="code-response-turn">
                       <ResponseCard text={item.body} />
-                      {!!item.changes?.length && <TurnChanges changes={item.changes} />}
+                      {!!item.changes?.length && <TurnChanges changes={item.changes} patches={item.patches} />}
                       {item.id === lastResponse && !isRunning && rewindPending !== item.id && (
-                        <button type="button" className="code-turn-action" disabled={!!sendPhase} onClick={() => void rewindTurn(item.id)}>Rewind turn</button>
+                        <button type="button" className="code-turn-action" disabled={!!sendPhase} onClick={() => void rewindTurn(item.id)}>Undo turn</button>
                       )}
                     </div>
                   ) : (
@@ -1181,6 +1218,15 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 })}
                 {liveText && (
                   <ResponseCard text={liveText} streaming />
+                )}
+                {activeThread?.pr_number && activeThread.pr_url?.startsWith("https://github.com/") && (
+                  <div className="code-row code-thread-pr">
+                    <a href={activeThread.pr_url} target="_blank" rel="noreferrer">Pull request #{activeThread.pr_number} ↗</a>
+                    <button type="button" className="code-turn-action" onClick={() => {
+                      setRightTab("review"); openInspector();
+                      requestAnimationFrame(() => inspectorRef.current?.querySelector<HTMLButtonElement>(".code-pr-trigger")?.click());
+                    }}>Checks and comments</button>
+                  </div>
                 )}
                 {diff && !isRunning && <WorkspaceChanges diff={diff} onReview={() => {
                   setRightTab("review");
@@ -1271,37 +1317,57 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             <section className="code-diff-pane" ref={inspectorRef} aria-label="Review and live portal"
               role={inspectorOpen && window.matchMedia("(min-width: 820px) and (max-width: 1179px)").matches ? "dialog" : "region"}
               aria-modal={inspectorOpen && window.matchMedia("(min-width: 820px) and (max-width: 1179px)").matches ? true : undefined}>
+              {!(expanded && rightTab === "review") && <div className="code-resize" role="separator" aria-label="Resize inspector" aria-orientation="vertical"
+                tabIndex={0} aria-valuemin={390} aria-valuemax={1000} aria-valuenow={width}
+                onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+                onPointerMove={e => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(Math.max(390, Math.min(1000, window.innerWidth - e.clientX)));
+                }}
+                onKeyDown={e => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  e.preventDefault();
+                  setWidth(w => Math.max(390, Math.min(1000, w + (e.key === "ArrowLeft" ? 30 : -30))));
+                }} />}
               <div className="code-topbar">
                 <div className="code-row">
                   <button
                     type="button"
-                    className={`code-file-chip${rightTab === "review" ? " is-active" : ""}`}
+                    aria-pressed={rightTab === "review"} className={`code-file-chip${rightTab === "review" ? " is-active" : ""}`}
                     onClick={() => setRightTab("review")}
                   >
-                    Review
+                    Changes
+                  </button>
+                  <button type="button" aria-pressed={rightTab === "findings"} className={`code-file-chip${rightTab === "findings" ? " is-active" : ""}`} onClick={() => setRightTab("findings")}>
+                    Findings{findings.count ? " " + findings.count : ""}
                   </button>
                   <button
                     type="button"
-                    className={`code-file-chip${rightTab === "portal" ? " is-active" : ""}`}
+                    aria-pressed={rightTab === "portal"} className={`code-file-chip${rightTab === "portal" ? " is-active" : ""}`}
                     onClick={() => setRightTab("portal")}
                   >
                     Live Portal
                   </button>
                 </div>
-                {activeThread?.repo_id && <button type="button" className="code-btn" onClick={() => void handleOpenPr()}>{activeThread.pr_url ? "View PR" : "Open PR"}</button>}
+                {activeThread?.repo_id && <PrPanel latestResponse={[...timeline].reverse().find(item => item.kind === "assistant")?.body} key={activeThread.id} thread={activeThread} diff={diff} onSendReview={sendPromptText} onCreated={refreshAll} />}
+                {rightTab === "review" && <button type="button" className="code-mini-btn code-expand" onClick={() => setExpanded(v => !v)}
+                  aria-label={expanded ? "Restore review panel" : "Expand review panel"} title={expanded ? "Restore review panel" : "Expand review panel"}>
+                  <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                    <path d={expanded ? "M2 7h5V2m6 16v-5h5M7 7 2 2m11 11 5 5" : "M2 8V2h6m4 16h6v-6M2 2l6 6m10 10-6-6"} />
+                  </svg>
+                </button>}
                 <button type="button" className="code-mini-btn code-inspector-close" aria-label="Close review panel" onClick={closeInspector}>
                   <CodeIcon name="close" size={16} />
                 </button>
               </div>
               {rightTab === "review" ? (
-                <ReviewPanel
+                <ReviewPanel reviewerInitial={me.user.email[0]} key={activeId} threadId={activeId ?? undefined} expanded={expanded} target={target} renderFinding={findings.render} findingKeys={findings.keys}
                   diff={diff}
                   loading={diffLoading}
                   error={diffError}
                   onRefresh={() => void handleRefreshDiff()}
                   onSendReview={(reviewPrompt) => sendPromptText(reviewPrompt)}
                 />
-              ) : activeId ? (
+              ) : rightTab === "findings" ? findings.panel : activeId ? (
                 <PortalPanel threadId={activeId} onVisualComment={(note) => {
                   void sendPromptText(note).then((sent) => {
                     if (!sent) {

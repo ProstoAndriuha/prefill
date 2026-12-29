@@ -1,7 +1,9 @@
 import { recordedChanges, type TurnChange } from "./diffStats";
+import { FileReference } from "./ResponsePrimitives";
+import { DiffViewer } from "./DiffViewer";
 
-export function TurnChanges({ changes }: { changes: TurnChange[] }) {
-  if (!changes.length) return null;
+export function TurnChanges({ changes, patches = [] }: { changes: TurnChange[]; patches?: string[] }) {
+  if (!changes.length && !patches.length) return null;
   const additions = changes.reduce((sum, change) => sum + change.additions, 0);
   const deletions = changes.reduce((sum, change) => sum + change.deletions, 0);
   return <details className="code-turn-changes">
@@ -10,9 +12,14 @@ export function TurnChanges({ changes }: { changes: TurnChange[] }) {
       <span className="code-change-counts"><span className="code-add-count">+{additions}</span><span className="code-del-count">−{deletions}</span></span>
     </summary>
     <ul>{changes.map((change) => <li key={change.path}>
-      <span className="code-change-path" title={change.path}>{change.path}</span>
+      <span className="code-change-path"><FileReference path={change.path} titlePrefix="Open in workspace review" /></span>
       <span className="code-change-counts"><span className="code-add-count">+{change.additions}</span><span className="code-del-count">−{change.deletions}</span></span>
     </li>)}</ul>
+    {!!patches.length && <details className="response-turn-preview">
+      <summary>Preview this turn’s patches</summary>
+      <p>Recorded edit output for this turn. File links above open the current workspace review.</p>
+      {patches.map((patch, index) => <DiffViewer key={index} text={patch} />)}
+    </details>}
   </details>;
 }
 
@@ -37,7 +44,7 @@ export function WorkspaceChanges({ diff, onReview }: {
       <ul>{paths.map((path) => {
         const file = byPath.get(path);
         return <li key={path}>
-          <span className="code-change-path" title={path}>{path}</span>
+          <span className="code-change-path"><FileReference path={path} titlePrefix="Open in workspace review" /></span>
           {file ? <span className="code-change-counts"><span className="code-add-count">+{file.additions}</span><span className="code-del-count">−{file.deletions}</span></span> : <span>Counts unavailable</span>}
         </li>;
       })}</ul>

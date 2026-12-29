@@ -1225,3 +1225,79 @@ html[data-theme="dark"] .diff-del-txt {
 @media (min-width: 820px) {
   .code-shell:not(.is-sidebar-collapsed) .code-guide-header { display: none; }
 }
+
+.code-resize, .code-expand { display: none; }
+@media (min-width: 1180px) {
+  .code-shell.is-inspector-open:not(.is-wide) {
+    grid-template-columns: 236px minmax(0, 1fr) min(var(--review-width), 46vw);
+  }
+  .code-shell.is-inspector-open.is-sidebar-collapsed:not(.is-wide) {
+    grid-template-columns: minmax(0, 1fr) min(var(--review-width), 60vw);
+  }
+  .code-shell.is-inspector-open.is-expanded-review:not(.is-wide) {
+    grid-template-columns: minmax(0, 1fr) clamp(350px, 30vw, 520px);
+  }
+  .is-expanded-review .code-sidebar { display: none; }
+  .is-expanded-review .code-main { grid-area: 1 / 2; border-left: 1px solid var(--color-hair); }
+  .is-expanded-review .code-diff-pane { grid-area: 1 / 1; border-left: none; }
+  .code-diff-pane { position: relative; min-width: 0; }
+  .code-expand { display: inline-flex; align-items: center; }
+  .code-resize {
+    display: block; position: absolute; inset: 0 auto 0 0; width: 5px; z-index: 5;
+    cursor: col-resize; touch-action: none;
+  }
+  .code-resize:is(:hover, :focus-visible, :active) { background: var(--color-muted); opacity: .45; }
+}
+.code-findings { overflow: auto; padding: 16px; font-size: 13px; line-height: 1.55; }
+.code-findings fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+.code-findings legend { font-weight: 600; margin-bottom: 8px; }
+.code-findings label { display: inline-flex; align-items: center; margin: 0 12px 6px 0; gap: 4px; }
+.code-finding { padding: 12px; margin: 12px 0; border-left: 2px solid var(--color-muted); background: var(--color-paper); font: 13px/1.5 var(--font-sans, system-ui); white-space: normal; overflow-wrap: anywhere; color: var(--color-ink); }
+.code-finding .code-row { flex-wrap: wrap; }
+.code-finding p { margin: 6px 0 10px; }
+.code-finding .code-turn-action { margin: 0; overflow-wrap: anywhere; }
+.code-thread-pr { font-size: 13px; padding-block: 8px; flex-wrap: wrap; }
+.code-thread-pr a { color: inherit; font-weight: 550; text-decoration: none; }
+.code-thread-pr a:hover { text-decoration: underline; }
+.code-thread-pr .code-turn-action { margin: 0; }
+.code-stream .code-tool-group { background: transparent; border: 0; }
+.code-stream .code-tool-group > summary { padding: 4px 0; color: var(--color-muted); }
+
+/* Inspector navigation shares the file viewer's baseline and spacing. */
+.code-diff-pane > .code-topbar {
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 46px;
+  padding: 0 10px 0 16px;
+  row-gap: 6px;
+  background: var(--color-paper);
+}
+.code-diff-pane > .code-topbar > .code-row { gap: 16px; margin-right: auto; }
+.code-diff-pane > .code-topbar .code-file-chip {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  padding: 13px 0;
+  background: transparent;
+  color: var(--color-muted);
+  font: 500 12px/19px var(--font-sans);
+}
+.code-diff-pane > .code-topbar .code-file-chip:is(:hover,.is-active) { color: var(--color-ink); }
+.code-diff-pane > .code-topbar .code-file-chip.is-active::after {
+  content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: currentColor;
+}
+.code-diff-pane > .code-topbar > .code-mini-btn {
+  margin: 0; min-width: 26px; min-height: 26px; padding: 4px;
+  color: var(--color-muted); border: 0; border-radius: 5px; background: transparent;
+}
+.code-diff-pane > .code-topbar > .code-mini-btn:hover { background: var(--color-side); color: var(--color-ink); }
+.code-stream .code-card.user {
+  border: 0; padding: 10px 15px; border-radius: 15px 15px 4px 15px;
+  background: color-mix(in srgb, var(--color-ink) 5%, var(--color-paper));
+}
+.code-stream .code-tool-group > summary::after { margin-left: 2px; font-size: 15px; }
+.code-stream .code-tool-group-items { padding: 0 0 0 14px; border-left: 1px solid var(--color-hair); margin: 4px 0 6px 7px; }
+@media (max-width: 480px) {
+  .code-diff-pane > .code-topbar { padding: 0 8px; }
+  .code-diff-pane > .code-topbar > .code-row { gap: 10px; }
+}

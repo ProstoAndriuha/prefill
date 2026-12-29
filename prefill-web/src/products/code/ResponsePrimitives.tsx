@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { DiffViewer } from "./DiffViewer";
 import "./response.css";
+
+export function reviewFile(path: string, line?: number) {
+  window.dispatchEvent(new CustomEvent("code:review-file", { detail: { path, line } }));
+}
+
+export function FileReference({ path, line, children, titlePrefix = "Review" }: { path: string; line?: number; children?: React.ReactNode; titlePrefix?: string }) {
+  return <button type="button" className="response-file-reference" onClick={() => reviewFile(path, line)}
+    title={`${titlePrefix} ${path}${line ? `:${line}` : ""}`}>{children ?? path}</button>;
+}
 
 // Only navigation schemes intended for user activation are allowed.
 export function safeHref(value: string): string | undefined {
@@ -40,13 +50,7 @@ export function isUnifiedDiff(text: string): boolean {
 }
 
 export function DiffBlock({ text }: { text: string }) {
-  return <pre className="response-diff" tabIndex={0} aria-label="Unified diff"><code>
-    {text.split("\n").map((line, i, lines) => {
-      const kind = line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ") ? "meta"
-        : line.startsWith("@@") ? "hunk" : line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : "context";
-      return <span key={i} className={`response-diff-${kind}`}>{line}{i < lines.length - 1 ? "\n" : ""}</span>;
-    })}
-  </code></pre>;
+  return <DiffViewer text={text} />;
 }
 
 export function CodeBlock({ text, language }: { text: string; language?: string }) {

@@ -116,7 +116,7 @@ fn router(state: AppState) -> Router {
         .route("/api/threads/{id}/ready", get(hub::thread_ready))
         .route("/api/threads/{id}/portals", get(portals::list_portals))
         .route("/api/threads/{id}/wake", post(sandbox::wake_thread))
-        .route("/api/threads/{id}/pr", post(github::create_pr))
+        .route("/api/threads/{id}/pr", get(github::pr_status).post(github::create_pr).put(github::save_pr_draft))
         .route("/api/bin/ruy", get(portals::download_ruy_binary))
         .route("/portal/{id}/{port}", any(portals::proxy_root))
         .route("/portal/{id}/{port}/", any(portals::proxy_root))
