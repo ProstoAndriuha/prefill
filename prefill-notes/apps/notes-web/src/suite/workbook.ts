@@ -328,6 +328,10 @@ export function sortRangeInPlace(
     return ascending ? cmp : -cmp;
   });
 
+  const prevView = model.getSelectedView();
+  const [prevR1, prevC1, prevR2, prevC2] = prevView.range;
+  const sortedStyles = rows.map((row) => row.cells.map((cell) => cell.style));
+
   model.pauseEvaluation();
   try {
     for (let i = 0; i < rowCount; i++) {
@@ -340,7 +344,14 @@ export function sortRangeInPlace(
         else model.setUserInput(sheet, r, c, value);
       }
     }
+    model.setSelectedSheet(sheet);
+    model.setSelectedCell(startRow, left);
+    model.setSelectedRange(startRow, left, bottom, right);
+    model.onPasteStyles(sortedStyles);
   } finally {
+    model.setSelectedSheet(prevView.sheet);
+    model.setSelectedCell(prevView.row, prevView.column);
+    model.setSelectedRange(prevR1, prevC1, prevR2, prevC2);
     model.resumeEvaluation();
   }
   model.evaluate();
