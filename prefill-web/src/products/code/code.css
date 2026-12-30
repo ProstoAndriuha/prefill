@@ -1357,3 +1357,26 @@ html[data-theme="dark"] .diff-del-txt {
 .code-disk-details { display: grid; gap: 6px; min-width: 0; padding-block: 5px; }
 .code-cleanup-option { display: flex; align-items: center; gap: 6px; color: var(--color-muted); cursor: pointer; font: 12px/1.45 var(--font-sans); }
 .code-cleanup-option input { accent-color: var(--color-ink); flex: none; }
+
+/* Keep the conversation quiet while making the active workspace easy to find. */
+.code-shell .code-compose-box {
+  border-color: var(--color-hair);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-ink) 6%, transparent);
+}
+.code-shell .code-compose-box:focus-within {
+  border-color: color-mix(in srgb, var(--color-ink) 45%, var(--color-hair));
+}
+.code-shell .code-history-threads .code-thread-item.is-active {
+  box-shadow: inset 2px 0 0 var(--color-ink);
+}
+.code-shell .code-sidebar-head,
+.code-shell .code-main > .code-topbar {
+  border-bottom-color: var(--color-hair);
+}
+.code-shell .code-compose-footer {
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .code-shell .code-compose-box { box-shadow: none; }
+  .code-shell .code-compose-footer { gap: 4px; }
+}

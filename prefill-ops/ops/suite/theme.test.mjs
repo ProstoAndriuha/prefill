@@ -8,6 +8,9 @@ registerHooks({
     if (specifier === "./base" && context.parentURL?.includes("/theme.ts?")) {
       return next("./base.ts" + new URL(context.parentURL).search, context);
     }
+    if (specifier === "../../../../prefill-web/src/product" && context.parentURL?.includes("/notes-web/src/base.ts")) {
+      return next(specifier + ".ts", context);
+    }
     return next(specifier, context);
   },
 });

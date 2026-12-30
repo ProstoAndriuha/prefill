@@ -704,3 +704,82 @@ button.notch-sm { clip-path: none; border-radius: 8px; }
 .nbtn { clip-path: none; border-radius: 8px; }
 .task-empty-symbol { width: 64px; height: 64px; }
 .task-empty-symbol svg { width: 28px; height: 28px; }
+
+/* Carry the soft paper surfaces and compact controls through planning views. */
+.board-scroll .board-column {
+  border-color: var(--color-hair);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--color-side) 65%, var(--color-paper));
+}
+.board-scroll .board-column > div:first-child {
+  padding-inline: 8px;
+  border-bottom-color: var(--color-hair);
+}
+.board-card {
+  border-color: var(--color-hair);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+.board-card:hover {
+  border-color: color-mix(in srgb, var(--color-ink) 36%, var(--color-hair));
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--color-ink) 12%, transparent);
+}
+.board-card:focus-visible { outline-offset: 2px; }
+.board-hint {
+  border: 1px solid var(--color-hair);
+  border-radius: 10px;
+  background: var(--color-side);
+  font-family: var(--font-sans);
+}
+.board-scroll-btn {
+  border-color: var(--color-hair);
+  border-radius: 8px;
+  background: var(--color-card);
+}
+.calendar-surface, .calendar-unscheduled {
+  border: 1px solid var(--color-hair);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.calendar-unscheduled [role="button"] {
+  border-color: var(--color-hair);
+  border-radius: 8px;
+}
+.calendar-toolbar > .flex {
+  border-color: var(--color-hair);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--color-card);
+}
+.calendar-toolbar > .flex button { border-color: var(--color-hair); }
+.calendar-toolbar > .flex button:hover:not([aria-pressed="true"]) {
+  background: var(--color-side);
+}
+.focus-timer {
+  border-color: var(--color-hair);
+  border-radius: 16px;
+  background: var(--color-card);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+.weekly-card {
+  border-color: var(--color-hair);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.focus-overlay .task-row:has(input) {
+  border: 1px solid var(--color-hair);
+  border-radius: 10px;
+  margin-top: 8px;
+}
+.task-content .list-switch [role="group"] {
+  border-color: var(--color-hair);
+  border-radius: 8px;
+  overflow: hidden;
+}
+@media (width < 60rem) {
+  .calendar-toolbar { gap: 8px; }
+  .calendar-toolbar h1 { line-height: 1.2; }
+  .calendar-surface { margin-inline: 12px; width: calc(100% - 24px); flex: none; }
+  .calendar-unscheduled { margin-inline: 12px; width: calc(100% - 24px); }
+  .board-card { box-shadow: none; }
+}

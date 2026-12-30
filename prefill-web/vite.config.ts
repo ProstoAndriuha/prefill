@@ -35,6 +35,13 @@ const productPaths: Plugin = {
         req.headers["x-prefill-app"] = product;
         return next();
       }
+      if (["favicon.svg", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"].includes(file)) {
+        const path = fileURLToPath(new URL(`./product-icons/${product}/${file}`, import.meta.url));
+        if (!existsSync(path)) return next();
+        res.setHeader("Content-Type", types[file.split(".").pop() ?? ""] ?? "application/octet-stream");
+        createReadStream(path).pipe(res);
+        return;
+      }
       if (publicFiles.has(file)) {
         const actual = file === "manifest.webmanifest" && ["drive", "docs", "sheets", "books", "code"].includes(product)
           ? `manifest-${product}.webmanifest` : file;

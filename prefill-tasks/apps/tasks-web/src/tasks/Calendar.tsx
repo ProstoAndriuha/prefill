@@ -267,7 +267,7 @@ export function Calendar({
   const previousLabel = `Previous ${mode}`;
   const nextLabel = `Next ${mode}`;
   const header = (
-    <div className="flex flex-wrap items-center gap-3 max-md:gap-2 max-md:px-3 max-md:justify-between max-md:[&_button]:h-10 max-md:[&_button]:px-2">
+    <div className="calendar-toolbar flex flex-wrap items-center gap-3 max-md:gap-2 max-md:px-3 max-md:justify-between max-md:[&_button]:h-10 max-md:[&_button]:px-2">
       <h1 className="mr-auto text-[28px] font-semibold tracking-[-.02em] max-sm:w-full max-md:text-[22px]">{rangeTitle(mode, days, anchor)}</h1>
       <div className="flex border border-ink">
         <button type="button" aria-label={previousLabel} title={previousLabel} onClick={() => step(-1)} className="grid h-[30px] w-9 place-items-center [&>svg]:rotate-180">
@@ -296,7 +296,7 @@ export function Calendar({
   );
 
   const side = (
-    <aside aria-labelledby="unsched-h" className="flex w-[260px] flex-none flex-col border border-ink bg-card max-xl:w-full">
+    <aside aria-labelledby="unsched-h" className="calendar-unscheduled flex w-[260px] flex-none flex-col border border-ink bg-card max-xl:w-full">
       <h2 id="unsched-h" className="flex items-center gap-2 border-b border-hair px-3 py-2.5 text-[13.5px] font-semibold">
         Not scheduled
         <span className="font-mono text-[12px] font-normal text-muted">{`${unscheduled.length}${minutesLeft(unscheduled) ? ` · ${durationLabel(minutesLeft(unscheduled))}` : ""}`}</span>
@@ -327,7 +327,7 @@ export function Calendar({
     return (
       <>
         {header}
-        <div className="border border-ink bg-card max-md:mx-4">
+        <div className="calendar-surface border border-ink bg-card max-md:mx-4">
           <div className="grid grid-cols-7 border-b border-hair font-mono text-[11.5px] text-muted">
             {weekdayLetters().map((d, i) => (
               <span key={i} className="px-2 py-1.5">
@@ -374,7 +374,7 @@ export function Calendar({
         {status}
       </p>
       <div className="flex items-start gap-5 max-xl:flex-col">
-        <div className="min-w-0 flex-1 border border-ink bg-card max-xl:w-full max-md:border-x-0">
+        <div className="calendar-surface min-w-0 flex-1 border border-ink bg-card max-xl:w-full max-md:border-x-0">
           <div ref={scroller} className="max-h-[calc(min(65dvh,720px)+72px)] overflow-auto">
             <div className={mode === "week" ? "min-w-[680px]" : ""}>
               <div className="sticky top-0 z-30 bg-card">

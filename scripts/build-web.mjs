@@ -57,6 +57,8 @@ for (const product of products) {
     recursive: true,
     filter: (path) => product === "books" || !path.endsWith("/free-books"),
   });
+  // Product-specific icons replace the shared Notes public assets.
+  cpSync(`prefill-web/product-icons/${product}`, `dist/app/${product}`, { recursive: true });
   if (source !== product) {
     copyFileSync(`dist/app/${product}/manifest-${product}.webmanifest`, `dist/app/${product}/manifest.webmanifest`);
   }

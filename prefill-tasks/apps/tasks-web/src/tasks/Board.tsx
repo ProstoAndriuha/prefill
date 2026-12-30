@@ -336,7 +336,7 @@ export function Board({
               data-target={moving?.to === id}
               data-col={id ?? ""}
               aria-label={colName(id)}
-              className="flex min-w-[208px] flex-1 basis-0 snap-start flex-col border border-ink data-[target=true]:outline-2 data-[target=true]:-outline-offset-4 bg-[color-mix(in_srgb,var(--color-ink)_3%,var(--color-paper))] max-md:min-w-[78vw] max-md:max-w-[78vw] max-md:basis-auto max-md:flex-none"
+              className="board-column flex min-w-[208px] flex-1 basis-0 snap-start flex-col border border-ink data-[target=true]:outline-2 data-[target=true]:-outline-offset-4 bg-[color-mix(in_srgb,var(--color-ink)_3%,var(--color-paper))] max-md:min-w-[78vw] max-md:max-w-[78vw] max-md:basis-auto max-md:flex-none"
             >
               <div className="flex items-center border-b border-hair px-1 py-1">
                 {id && sections.length > 1 && (
@@ -551,7 +551,7 @@ function Card({ task, ctx, lifted, ...rest }: { task: Entry<Task>; ctx: RowConte
         if (e.key === " ") (e.preventDefault(), ctx.onToggle(task.id));
       }}
       onFocus={() => ctx.onSelect(task.id)}
-      className={`cursor-grab select-none border border-ink bg-card px-3 py-2.5 text-left [-webkit-touch-callout:none] ${done ? "bg-paper" : ""} ${lifted ? "shadow-[4px_4px_0_var(--color-ink)]" : "hover:shadow-[2px_2px_0_var(--color-ink)]"} ${selected ? "outline outline-2 outline-offset-1 outline-ink" : ""}`}
+      className={`board-card cursor-grab select-none border border-ink bg-card px-3 py-2.5 text-left [-webkit-touch-callout:none] ${done ? "bg-paper" : ""} ${lifted ? "shadow-[4px_4px_0_var(--color-ink)]" : "hover:shadow-[2px_2px_0_var(--color-ink)]"} ${selected ? "outline outline-2 outline-offset-1 outline-ink" : ""}`}
       {...rest}
     >
       <div className="flex items-start gap-2.5 pr-7">

@@ -87,7 +87,7 @@ export function FocusMode({
           {meta.length > 0 && <p className="mt-2 font-mono text-[12px] text-muted">{meta.join(" · ")}</p>}
           {t.notes.trim() && <p className="mt-3 text-[14.5px] leading-[1.6] whitespace-pre-wrap text-muted">{t.notes}</p>}
         </div>
-        <div className="border border-ink bg-card p-5 shadow-[3px_3px_0_var(--color-ink)]">
+        <div className="focus-timer border border-ink bg-card p-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <div className="font-mono text-[11px] text-muted">{estimate ? (remaining === 0 ? "Time is up — wrap up or keep going" : "Time left") : "Elapsed"}</div>

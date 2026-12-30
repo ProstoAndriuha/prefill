@@ -979,3 +979,67 @@ button.notch-sm { clip-path: none; border-radius: 8px; }
 @media (max-height: 520px) {
   .journal-welcome .welcome-symbol { display: none; }
 }
+
+/* Reading and writing surfaces */
+.journal-nav {
+  background: var(--color-paper);
+  gap: 6px;
+}
+.journal-nav button, .journal-sidebar-header button {
+  border-radius: 8px;
+}
+.journal-nav button:hover, .journal-sidebar-header button:hover {
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+aside .suite-nav-item {
+  border-radius: 8px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+aside .suite-nav-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--color-ink) 9%, var(--color-side));
+}
+.sheet > h1 {
+  font-family: var(--font-sans);
+  font-size: clamp(24px, 2.8vw, 32px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -.045em;
+}
+.sheet textarea.ink::placeholder {
+  color: var(--color-muted);
+  opacity: .75;
+}
+.tool-dock {
+  border-color: var(--color-hair);
+  border-radius: 12px;
+  background: var(--color-side);
+  box-shadow: none;
+  padding: 6px;
+  gap: 3px;
+}
+.tool-dock :is(button, select) {
+  border-radius: 8px;
+  font-family: var(--font-sans);
+}
+.tool-dock button[aria-pressed="true"] {
+  box-shadow: none;
+}
+.mood-chip {
+  border-radius: 16px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+.memories-card {
+  border-color: var(--color-hair);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.memory-row {
+  padding: 12px 16px;
+}
+@media (width < 60rem) {
+  .journal-nav { gap: 3px; }
+  .journal-nav p { flex: 1 1 0%; min-width: 0; padding-inline: 0; }
+  .sheet > h1 { font-size: clamp(21px, 6vw, 26px); }
+  .journal-tools .tool-dock { gap: 3px; }
+}

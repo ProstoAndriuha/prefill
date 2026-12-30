@@ -829,3 +829,85 @@ button.notch-sm { clip-path: none; border-radius: 8px; }
   .note-nav { gap: 4px; }
   .note-nav button { min-width: 32px; }
 }
+
+/* Reading and editing surfaces */
+.note-nav, .notes-sidebar-header {
+  background: var(--color-paper);
+}
+.notes-sidebar-header {
+  background: var(--color-side);
+}
+.note-nav {
+  gap: 6px;
+  padding-inline: 12px;
+}
+.note-nav button, .notes-sidebar-header button {
+  border-radius: 8px;
+}
+.note-nav button:hover, .notes-sidebar-header button:hover {
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+aside .suite-nav-item {
+  border-radius: 8px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+aside .suite-nav-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--color-ink) 9%, var(--color-side));
+}
+article.note-paper > input {
+  font-family: var(--font-sans);
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 600;
+  letter-spacing: -.045em;
+  line-height: 1.18;
+}
+article.note-paper .note-secondary {
+  opacity: 1;
+}
+article.note-paper .note-secondary .action {
+  background: var(--color-side);
+  color: var(--color-ink);
+  border-color: var(--color-hair);
+}
+article.note-paper .note-secondary .action:hover,
+article.note-paper .note-secondary .action[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--color-ink) 9%, var(--color-paper));
+}
+article.note-paper [aria-label="Page style"] {
+  border-radius: 12px;
+  background: var(--color-side);
+}
+article.note-paper [aria-label="Page style"] button {
+  border-radius: 8px;
+  border-color: var(--color-hair);
+}
+.page-body {
+  font-size: 16px;
+  line-height: 1.75;
+  caret-color: var(--color-ink);
+}
+.page-body h1, .page-body h2, .page-body h3 {
+  letter-spacing: -.035em;
+}
+.page-body pre, .page-body code {
+  border-radius: 6px;
+}
+.continue-card {
+  border: 1px solid var(--color-hair);
+  border-radius: 12px;
+  background: var(--color-paper);
+  box-shadow: none;
+  padding: 16px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.continue-card:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--color-muted);
+  background: color-mix(in srgb, var(--color-side) 45%, var(--color-paper));
+}
+@media (width < 60rem) {
+  .note-nav { gap: 4px; padding-inline: 6px; }
+  article.note-paper > input { font-size: 28px; }
+  article.note-paper .note-secondary .action { background: transparent; }
+}
