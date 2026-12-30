@@ -18,6 +18,7 @@ import { bytes, download, isFile, type Data, type Item } from "./storage";
 import { docxBlob, type DocxEmbed } from "./docx";
 import { countCharacters, countWords, formatWordCount } from "./word-count";
 import { DocFind } from "./DocFind";
+import { selectedFindQuery } from "./docs-find";
 import { docDate } from "./docs-date";
 import { deleteColumn, deleteRow } from "./docs-table";
 import { CodeBlockCopy } from "./code-block-copy";
@@ -1654,6 +1655,7 @@ export function Docs({
   const [, refresh] = useState(0);
   const [menu, setMenu] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
+  const [findSeed, setFindSeed] = useState<{ query?: string; nonce: number }>({ nonce: 0 });
   const [panel, setPanel] = useState(false);
   const [focus, setFocus] = useState(false);
   const [pageSetupOpen, setPageSetupOpen] = useState(false);
@@ -1958,6 +1960,8 @@ export function Docs({
         setLinkError("");
         linkWasActive.current = false;
         setMenu(null);
+        const sel = selectedFindQuery(editor.state.doc, editor.state.selection.from, editor.state.selection.to);
+        setFindSeed((prev) => ({ query: sel ?? undefined, nonce: prev.nonce + 1 }));
         setFinding(true);
         return;
       }
@@ -1970,6 +1974,8 @@ export function Docs({
         setLinkError("");
         linkWasActive.current = false;
         setMenu(null);
+        const sel = selectedFindQuery(editor.state.doc, editor.state.selection.from, editor.state.selection.to);
+        setFindSeed((prev) => ({ query: sel ?? undefined, nonce: prev.nonce + 1 }));
         setFinding(true);
         return;
       }
@@ -2222,7 +2228,13 @@ export function Docs({
     setPanel(false);
     setLink(null);
     setMenu(null);
-    setFinding((open) => !open);
+    setFinding((open) => {
+      if (!open && editor) {
+        const sel = selectedFindQuery(editor.state.doc, editor.state.selection.from, editor.state.selection.to);
+        setFindSeed((prev) => ({ query: sel ?? undefined, nonce: prev.nonce + 1 }));
+      }
+      return !open;
+    });
   }
   function openLink() {
     setFinding(false);
@@ -3042,7 +3054,17 @@ export function Docs({
           </button>
         )}
 
-        {finding && <DocFind editor={editor} close={() => { setFinding(false); editor.commands.focus(); }} />}
+        {finding && (
+          <DocFind
+            editor={editor}
+            initialQuery={findSeed.query}
+            focusNonce={findSeed.nonce}
+            close={() => {
+              setFinding(false);
+              editor.commands.focus();
+            }}
+          />
+        )}
 
         {/* Floating Anchored Link Popover */}
         {linkViewVisible && currentLinkHref && (

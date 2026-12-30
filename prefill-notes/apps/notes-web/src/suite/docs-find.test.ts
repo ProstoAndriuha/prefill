@@ -4,7 +4,7 @@ import { getSchema, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { history, undo, undoDepth } from "@tiptap/pm/history";
 import { EditorState } from "@tiptap/pm/state";
-import { findText, replaceText } from "./docs-find.ts";
+import { findText, replaceText, selectedFindQuery } from "./docs-find.ts";
 
 const schema = getSchema([StarterKit, Node.create({ name: "attachment", group: "block", atom: true })]);
 const text = (s: string, mark?: string) => schema.text(s, mark ? [schema.mark(mark)] : []);
@@ -53,4 +53,31 @@ test("matchCase filters matches by exact letter casing", () => {
   assert.equal(findText(doc, "orion", { matchCase: true }).length, 0);
   const hits = findText(doc, "ORION", { matchCase: true });
   assert.deepEqual(hits.map(({ from, to }) => doc.textBetween(from, to)), ["ORION"]);
+});
+
+test("wholeWord matches only on word boundaries", () => {
+  const sample = schema.node("doc", null, [
+    paragraph(text("cat, cat. catalog scatter cat_1 (cat) café cafés")),
+  ]);
+  const hits = findText(sample, "cat", { wholeWord: true });
+  assert.deepEqual(
+    hits.map(({ from, to }) => sample.textBetween(from, to)),
+    ["cat", "cat", "cat"],
+  );
+  const unicodeHits = findText(sample, "café", { wholeWord: true });
+  assert.deepEqual(
+    unicodeHits.map(({ from, to }) => sample.textBetween(from, to)),
+    ["café"],
+  );
+  assert.equal(findText(sample, "CAT", { wholeWord: true, matchCase: true }).length, 0);
+});
+
+test("selectedFindQuery returns single-line selections and ignores empty or multiline selections", () => {
+  const multi = schema.node("doc", null, [
+    paragraph(text("hello world")),
+    paragraph(text("second line")),
+  ]);
+  assert.equal(selectedFindQuery(multi, 1, 1), null);
+  assert.equal(selectedFindQuery(multi, 1, 6), "hello");
+  assert.equal(selectedFindQuery(multi, 1, 18), null);
 });
