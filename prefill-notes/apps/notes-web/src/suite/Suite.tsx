@@ -18,6 +18,7 @@ import { modKey } from "../platform";
 import { exportFolder } from "./export";
 import { moveWouldCycle } from "./move";
 import { confirmRecursiveTrash, planRecursiveRestore, planRecursiveTrash } from "./trash";
+import { largeFileFilter } from "./large-files";
 import { selectedFileBytes } from "./bulk-selection";
 import { BulkSelectionSummary } from "./BulkSelectionSummary";
 import { scanDuplicateFiles, startDuplicateScan } from "./duplicates";
@@ -750,6 +751,8 @@ export default function Suite(props: Props) {
       setSortDir(col === "Name" ? "asc" : "desc");
     }
   };
+  const [sizeMB, setSizeMB] = useState("1");
+  const largeEnough = largeFileFilter(sizeMB);
   const [typeFilter, setTypeFilter] = useState("all");
   const [layout, setLayoutState] = useState<"list" | "grid">(() => {
     try {
@@ -1606,6 +1609,7 @@ export default function Suite(props: Props) {
       if (view === "Home") return false;
       const needle = search.trim().toLowerCase();
       if (!d.name.toLowerCase().includes(needle)) return false;
+      if (view === "Large files" && !largeEnough?.(itemBytes(i))) return false;
       if (needle) return app !== "drive" || view === "Trash" || matchesType(i);
       if (view === "Attachments")
         return isFile(i) && (i.source !== "drive" || usedIn(i).length > 0) && (!source || i.source === source || usedIn(i).some((v) => v.app === source));
@@ -1613,7 +1617,6 @@ export default function Suite(props: Props) {
       if (view === "Images") return kindOf(i) === "image";
       if (view === "Books") return readings.some((r) => !r.data.hidden && r.data.file === bookKey(i));
       if (view === "PDFs") return kindOf(i) === "pdf";
-      if (view === "Large files") return itemBytes(i) > 1024 * 1024;
       if (view === "Recently modified") return Date.now() - (d.updated ?? d.created) <= 7 * 86400000 && isFile(i);
       if (view === "Duplicates") return dupIds.has(i.id);
       if (view === "Recent") return d.type !== "folder";
@@ -1657,6 +1660,13 @@ export default function Suite(props: Props) {
   const trigger = () => input.current?.click();
 
   // ── bulk actions
+  function changeSize(value: string) {
+    if (sizeMB === value) return;
+    setSizeMB(value);
+    // Bulk actions must not include files hidden by a new size limit.
+    setChecked(new Set());
+    selectionAnchor.current = "";
+  }
   const checkOne = (id: string) =>
     setChecked((s) => {
       const n = new Set(s);
@@ -2499,6 +2509,33 @@ export default function Suite(props: Props) {
                   </div>
                 </div>
 
+                {view === "Large files" && (
+                  <div className="large-file-size">
+                    <label>
+                      Files over
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        aria-label="Files over (MB)"
+                        aria-invalid={!largeEnough}
+                        aria-describedby={!largeEnough ? "file-size-hint" : undefined}
+                        value={sizeMB}
+                        onChange={(e) => changeSize(e.target.value)}
+                      />
+                      MB
+                    </label>
+                    <div>
+                      {[10, 100].map((size) => (
+                        <button type="button" key={size} aria-pressed={Number(sizeMB) === size} onClick={() => changeSize(String(size))}>
+                          {size} MB
+                        </button>
+                      ))}
+                      <button type="button" disabled={sizeMB === "1"} onClick={() => changeSize("1")}>Reset</button>
+                    </div>
+                  </div>
+                )}
+
                 {view === "Duplicates" && dupFailed > 0 && (
                   <div role="status" className="tools">
                     Scan incomplete: {dupFailed} {dupFailed === 1 ? "file" : "files"} could not be checked. Any verified duplicates are shown below.
@@ -2923,6 +2960,13 @@ export default function Suite(props: Props) {
                                   ? `No ${view.toLowerCase()}`
                                   : view + " is empty"}
                         </h2>
+                        {view === "Large files" && (
+                          <p id="file-size-hint" role="status">
+                            {!largeEnough
+                              ? "Enter a size of at least 1 MB."
+                              : `No files over ${sizeMB} MB match. Try a smaller size or change your filters.`}
+                          </p>
+                        )}
                         {view === "My files" && !search && app === "drive" && (
                           <button className="solid empty-btn" onClick={trigger}>
                             Drop files here or browse

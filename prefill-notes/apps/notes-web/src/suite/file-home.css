@@ -201,6 +201,27 @@
   background: transparent;
   font: 13px var(--font-sans);
 }
+.suite[data-screen="library"] .large-file-size {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+  font: 13px var(--font-sans);
+}
+.suite .large-file-size :is(label, div) { display: flex; align-items: center; gap: 6px; }
+.suite .large-file-size :is(input, button) {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--browser-rule);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.suite .large-file-size input { width: 7em; }
+.suite[data-screen="library"] .large-file-size button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.suite .large-file-size button:disabled { opacity: .5; }
 .suite[data-screen="library"] .layout-toggle {
   padding: 2px;
   gap: 2px;
