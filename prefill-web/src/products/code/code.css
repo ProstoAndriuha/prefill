@@ -236,22 +236,6 @@ html[data-theme="nord"] .code-btn.danger {
   letter-spacing: 0.04em;
 }
 
-.code-pill:is(.running, .streaming, .running_tools) {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border-color: var(--color-hair);
-  color: var(--color-muted);
-}
-.code-pill:is(.running, .streaming, .running_tools)::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border: 1px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-}
-
 .code-pill.awaiting_approval {
   border-color: #b7791f;
   color: #b7791f;
@@ -327,14 +311,6 @@ html[data-theme="nord"] .code-btn.danger {
   margin-bottom: 6px;
 }
 
-.code-tool-summary {
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  user-select: none;
-}
 
 .code-tool-body {
   margin: 8px 0 0;
@@ -967,26 +943,6 @@ html[data-theme="dark"] .diff-del-txt {
   .code-topbar .code-mini-btn { min-width: 26px; }
 }
 
-.code-tool-group {
-  border: 1px solid var(--color-hair);
-  border-radius: 10px;
-  background: var(--code-surface);
-  color: var(--color-muted);
-  font: 500 12px/1.5 var(--font-sans);
-}
-.code-tool-group > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  cursor: pointer;
-  list-style: none;
-}
-.code-tool-group > summary::-webkit-details-marker { display: none; }
-.code-tool-group > summary::after { content: "›"; margin-left: auto; font-size: 18px; line-height: 1; }
-.code-tool-group[open] > summary::after { transform: rotate(90deg); }
-.code-tool-group-items { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; }
-
 /* Quiet navigation states keep the thread list easy to scan. */
 .code-thread-item.is-active {
   background: color-mix(in srgb, var(--color-ink) 7%, var(--color-side));
@@ -1106,7 +1062,6 @@ html[data-theme="dark"] .diff-del-txt {
   .code-new-repo-fields { grid-template-columns: minmax(0, 1fr); }
   .code-new-repo-fields .code-row, .code-new-thread-actions { flex-wrap: wrap; }
 }
-
 .code-field-label > span { color: var(--color-muted); font-size: 12px; font-weight: 400; }
 .code-workspace-changes {
   display: flex;
@@ -1294,8 +1249,6 @@ html[data-theme="dark"] .diff-del-txt {
 .code-thread-pr a { color: inherit; font-weight: 550; text-decoration: none; }
 .code-thread-pr a:hover { text-decoration: underline; }
 .code-thread-pr .code-turn-action { margin: 0; }
-.code-stream .code-tool-group { background: transparent; border: 0; }
-.code-stream .code-tool-group > summary { padding: 4px 0; color: var(--color-muted); }
 
 /* Inspector navigation shares the file viewer's baseline and spacing. */
 .code-diff-pane > .code-topbar {
@@ -1329,8 +1282,6 @@ html[data-theme="dark"] .diff-del-txt {
   border: 0; padding: 10px 15px; border-radius: 15px 15px 4px 15px;
   background: color-mix(in srgb, var(--color-ink) 5%, var(--color-paper));
 }
-.code-stream .code-tool-group > summary::after { margin-left: 2px; font-size: 15px; }
-.code-stream .code-tool-group-items { padding: 0 0 0 14px; border-left: 1px solid var(--color-hair); margin: 4px 0 6px 7px; }
 @media (max-width: 480px) {
   .code-diff-pane > .code-topbar { padding: 0 8px; }
   .code-diff-pane > .code-topbar > .code-row { gap: 10px; }
@@ -1369,6 +1320,76 @@ html[data-theme="dark"] .diff-del-txt {
 .code-cleanup-option { display: flex; align-items: center; gap: 6px; color: var(--color-muted); cursor: pointer; font: 12px/1.45 var(--font-sans); }
 .code-cleanup-option input { accent-color: var(--color-ink); flex: none; }
 
+/* Project navigation */
+.code-history-group > .code-history-row { padding-block: 2px; }
+.code-history-group-name { font-weight: 600; }
+.code-project-add, .code-history-menu-trigger { display: grid; place-items: center; }
+.code-project-add:disabled { opacity: .45; cursor: progress; }
+.code-history-threads .code-thread-item {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 8px;
+}
+.code-history-threads .code-thread-title { flex: 1; min-width: 0; }
+.code-thread-item time { color: var(--color-muted); font: 11px var(--font-mono); white-space: nowrap; }
+.code-thread-item .code-thread-state { color: var(--color-muted); }
+.code-history-threads .code-thread-item.is-active { background: color-mix(in srgb, var(--color-ink) 9%, transparent); }
+@media (hover: hover) {
+  .code-history-threads .code-history-row:not(:hover):not(:focus-within) .code-history-menu-trigger[aria-expanded="false"] { opacity: 0; }
+}
+.code-history-row button:focus-visible { outline: 2px solid var(--color-ink); outline-offset: -2px; }
+
+/* Model controls stay inside the composer at narrow widths. */
+.code-compose-model { flex: 1; min-width: 0; padding: 0; border: none; margin: 0; }
+.code-compose-model .code-model-picker { display: flex; flex-wrap: wrap; margin: 0; gap: 4px; align-items: center; }
+.code-compose-model .code-model-name { order: 1; flex: 1 1 125px; max-width: 270px; }
+.code-compose-model .code-model-effort { flex: 0 1 112px; }
+.code-compose-model .code-model-picker label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.code-compose-model .code-model-picker :is(.code-select,.code-input) {
+  border: 1px solid transparent; background-color: transparent; min-height: 30px; height: 30px;
+  padding: 3px 6px; border-radius: 6px; color: var(--color-muted); font: 500 12px var(--font-sans); text-overflow: ellipsis;
+}
+.code-compose-model .code-model-picker :is(.code-select,.code-input):is(:hover,:focus) {
+  border-color: var(--color-hair); color: var(--color-ink); background-color: var(--code-surface);
+}
+.code-response-stats { color: var(--color-muted); font: 11px/1.6 var(--font-mono); margin-top: 6px; }
+
+.code-history-menu .code-rename-action { color: var(--color-ink); }
+.code-history-menu .code-rename-action:hover { background: color-mix(in srgb, var(--color-ink) 6%, transparent); }
+.code-rename {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
+  gap: 4px; padding: 3px 4px; min-width: 0;
+}
+.code-rename .code-input { width: 100%; min-width: 0; height: 32px; padding: 5px 8px; font-size: 13px; }
+.code-rename small { width: 100%; color: var(--color-muted); }
+.code-rename button {
+  border: 0; border-radius: 6px; padding: 6px 10px; background: transparent;
+  color: var(--color-muted); font: 500 12px var(--font-sans); cursor: pointer;
+}
+.code-rename button[type="submit"] { color: var(--color-paper); background: var(--color-ink); }
+.code-rename button:disabled { opacity: .5; cursor: default; }
+.code-progress {
+  display: flex; align-items: center; gap: 10px; min-height: 24px;
+  color: var(--color-muted); font: 500 13px/1.5 var(--font-sans);
+}
+.code-progress > span:first-child {
+  width: 12px; height: 12px; border: 1.5px solid var(--color-hair);
+  border-top-color: currentColor; border-right-color: currentColor; border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .code-progress { animation: code-progress-enter .18s .18s backwards; }
+  .code-progress > span:first-child { animation: code-progress-spin .85s linear infinite; }
+}
+@keyframes code-progress-enter { from { opacity: 0; transform: translateY(2px); } }
+@keyframes code-progress-spin { to { transform: rotate(1turn); } }
+
+.code-tool-activity {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto;
+  color: var(--color-muted); font: 500 11px/1.5 var(--font-sans); overflow-wrap: anywhere;
+}
+.code-tool-activity::before {
+  content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%;
+  border: 1.5px solid var(--color-hair); border-top-color: currentColor; border-right-color: currentColor;
+}
+
 /* Keep the conversation quiet while making the active workspace easy to find. */
 .code-shell .code-compose-box {
   border-color: var(--color-hair);
@@ -1387,6 +1408,11 @@ html[data-theme="dark"] .diff-del-txt {
 @media (max-width: 600px) {
   .code-shell .code-compose-box { box-shadow: none; }
   .code-shell .code-compose-footer { gap: 4px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .code-tool-activity::before, .code-thread-state:is(.running, .streaming, .running_tools)::before {
+    animation: code-progress-spin .9s linear infinite;
+  }
 }
 
 /* Code uses the Latte palette for the light Paper and Latte themes. */
@@ -1438,14 +1464,6 @@ html:is([data-theme="paper"], [data-theme="latte"], :not([data-theme])) .code-sh
 .code-shell[data-input-mode="pointer"] :is(.code-compose-input, .code-history-search-field input):focus {
   outline: none;
   box-shadow: none;
-}
-
-@keyframes code-activity-spin { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: no-preference) {
-  .code-pill:is(.running, .streaming, .running_tools)::before,
-  .code-thread-state:is(.running, .streaming, .running_tools)::before {
-    animation: code-activity-spin .9s linear infinite;
-  }
 }
 
 .code-command-activity {

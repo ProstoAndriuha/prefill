@@ -36,15 +36,6 @@ export interface ProviderRow {
   is_default: boolean;
 }
 
-export interface RunnerRow {
-  id: string;
-  name: string;
-  status: string;
-  os_arch: string | null;
-  ruy_version: string | null;
-  last_seen_at: string | null;
-}
-
 export interface RepoRow {
   id: string;
   github_repo_id: number;
@@ -103,26 +94,36 @@ export interface StreamEvent {
   payload: Record<string, unknown>;
 }
 
-const API_BASE = "/code/api";
-
-export class CodeApiError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-    this.name = "CodeApiError";
-  }
+export interface ThreadEventPage {
+  events: StreamEvent[];
+  has_more: boolean;
+  next_before_seq: number | null;
+  last_seq: number;
 }
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
+const API_BASE = "/code/api";
+
+export type RequestTiming = (phase: "headers" | "body" | "parsed") => void;
+
+async function req<T>(path: string, init?: RequestInit, timing?: RequestTiming): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: "include",
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     ...init,
   });
+  timing?.("headers");
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new CodeApiError(body.error || `HTTP ${res.status}`, res.status);
+    throw new Error(body.error || `HTTP ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
+  if (timing) {
+    const body = await res.text();
+    timing("body");
+    const result = JSON.parse(body) as T;
+    timing("parsed");
+    return result;
+  }
   return res.json() as Promise<T>;
 }
 
@@ -133,8 +134,9 @@ export const codeApi = {
   githubConnectUrl: API_BASE + "/github/connect",
   githubDisconnect: () => req<void>("/github/disconnect", { method: "POST" }),
   githubRepos: () => req<GitHubRepo[]>("/github/repositories"),
-  listThreads: (before?: { updated_at: string; id: string }) => {
+  listThreads: (before?: { updated_at: string; id: string }, repoId?: string) => {
     const query = new URLSearchParams({ limit: "200" });
+    if (repoId) query.set("repo_id", repoId);
     if (before) {
       query.set("before", before.updated_at);
       query.set("before_id", before.id);
@@ -145,7 +147,7 @@ export const codeApi = {
     title?: string;
     repo_id?: string | null;
     base_branch?: string;
-    runner_mode?: "agent37" | "local";
+    runner_mode?: "agent37";
     provider?: string;
     model?: string;
     reasoning_effort?: string;
@@ -154,6 +156,10 @@ export const codeApi = {
   }) => req<ThreadRow>("/threads", { method: "POST", body: JSON.stringify(body) }),
   setCleanup: (id: string, enabled: boolean) => req<ThreadRow>(`/threads/${id}/cleanup`, {
     method: "PATCH", body: JSON.stringify({ enabled }),
+  }),
+  getThread: (id: string) => req<ThreadRow>(`/threads/${id}`),
+  renameThread: (id: string, title: string) => req<void>(`/threads/${id}`, {
+    method: "PATCH", body: JSON.stringify({ title }),
   }),
   deleteThread: (id: string) => req<void>(`/threads/${id}`, { method: "DELETE" }),
   compute: () => req<{ retained_disks: number; limits: { retained_disks: number; max_weight: number; hours_monthly: number; retention_hours: number }; overage_enabled: boolean }>("/compute"),
@@ -179,13 +185,6 @@ export const codeApi = {
     is_default?: boolean;
   }) => req<ProviderRow>("/providers", { method: "POST", body: JSON.stringify(body) }),
   deleteProvider: (id: string) => req<void>(`/providers/${id}`, { method: "DELETE" }),
-  listRunners: () => req<RunnerRow[]>("/runners"),
-  createRunner: (name: string) =>
-    req<{ runner: RunnerRow; token: string }>("/runners", {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    }),
-  deleteRunner: (id: string) => req<void>(`/runners/${id}`, { method: "DELETE" }),
   listRepos: () => req<RepoRow[]>("/repos"),
   deleteRepo: (id: string) => req<void>(`/repos/${id}`, { method: "DELETE" }),
   upsertRepo: (body: {
@@ -196,8 +195,12 @@ export const codeApi = {
     setup_script?: string;
   }) => req<RepoRow>("/repos", { method: "POST", body: JSON.stringify(body) }),
   getUsage: () => req<UsageSummary>("/usage"),
-  threadWsUrl: (id: string, afterSeq = 0) => {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    return `${proto}//${location.host}${API_BASE}/ws/threads/${id}?after_seq=${afterSeq}`;
+  threadEvents: (id: string, beforeSeq?: number, signal?: AbortSignal, timing?: RequestTiming, priority: RequestPriority = "auto") => {
+    const query = new URLSearchParams({ limit: beforeSeq === undefined ? "32" : "100" });
+    if (beforeSeq !== undefined) query.set("before_seq", String(beforeSeq));
+    return req<ThreadEventPage>(`/threads/${id}/events?${query}`, { signal, priority }, timing);
   },
+  threadStreamUrl: (id: string, afterSeq: number) => `${API_BASE}/threads/${id}/stream?after_seq=${afterSeq}`,
+  threadCommand: (id: string, cmd: Record<string, unknown>) =>
+    req<{ event?: StreamEvent }>(`/threads/${id}/commands`, { method: "POST", body: JSON.stringify(cmd) }),
 };

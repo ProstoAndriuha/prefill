@@ -67,26 +67,10 @@ async fn proxy_request(
     .map_err(db_error)?
     .ok_or(ApiError::UNAUTHORIZED)?;
 
-    let advanced = matches!(effort.as_str(), "xhigh" | "max");
-    // Advanced selections are validated and persisted at thread creation.
-    // No external catalog request is necessary during a running conversation.
-    let anthropic_effort = thread_provider == "anthropic"
-        && is_anthropic
-        && matches!(effort.as_str(), "low" | "medium" | "high")
-        && model_catalog::anthropic_effort_transport(&thread_model);
-    let router_effort = thread_provider == "openrouter"
-        && !is_anthropic
-        && matches!(effort.as_str(), "low" | "medium" | "high");
-    let body = if advanced || anthropic_effort || router_effort {
-        let mut json: Value = serde_json::from_slice(&body).map_err(|_| ApiError::BAD_REQUEST)?;
-        if json.get("model").and_then(Value::as_str) != Some(thread_model.as_str()) {
-            return Err(ApiError::BAD_REQUEST);
-        }
-        translate_effort(&mut json, &thread_provider, &effort, is_anthropic)?;
-        Bytes::from(serde_json::to_vec(&json).map_err(|_| ApiError::SERVER)?)
-    } else {
-        body
-    };
+    // A warm daemon still sends the model and effort from its launch command.
+    let mut json: Value = serde_json::from_slice(&body).map_err(|_| ApiError::BAD_REQUEST)?;
+    apply_selection(&mut json, &thread_provider, &thread_model, &effort, is_anthropic)?;
+    let body = Bytes::from(serde_json::to_vec(&json).map_err(|_| ApiError::SERVER)?);
 
     let upstream = resolve_upstream(state, claims.uid, &thread_provider).await?;
     let target_url = format!("{}/{}", upstream.base_url.trim_end_matches('/'), suffix);
@@ -173,6 +157,26 @@ async fn proxy_request(
 // Apply the selected effort only after checking the provider/model catalog.
 // Anthropic documents output_config.effort, OpenRouter documents the unified
 // reasoning object, and OpenAI-compatible APIs use reasoning_effort.
+fn apply_selection(body: &mut Value, provider: &str, model: &str, effort: &str, anthropic: bool) -> Result<(), ApiError> {
+    let obj = body.as_object_mut().ok_or(ApiError::BAD_REQUEST)?;
+    obj.insert("model".into(), Value::String(model.to_owned()));
+    obj.remove("reasoning_effort");
+    obj.remove("reasoning");
+    if anthropic {
+        obj.remove("thinking");
+        if let Some(config) = obj.get_mut("output_config").and_then(Value::as_object_mut) {
+            config.remove("effort");
+        }
+        if !model_catalog::anthropic_effort_transport(model) {
+            return Ok(());
+        }
+    }
+    if effort != "off" {
+        translate_effort(body, provider, effort, anthropic)?;
+    }
+    Ok(())
+}
+
 fn translate_effort(
     body: &mut Value,
     provider: &str,
@@ -300,6 +304,15 @@ async fn persist_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warm_runner_settings_are_overridden() {
+        let mut body = serde_json::json!({"model":"old","reasoning_effort":"high","messages":[]});
+        apply_selection(&mut body, "openai", "new", "off", false).unwrap();
+        assert_eq!(body, serde_json::json!({"model":"new","messages":[]}));
+        apply_selection(&mut body, "openrouter", "new", "low", false).unwrap();
+        assert_eq!(body["reasoning"]["effort"], "low");
+    }
 
     #[test]
     fn translates_verified_efforts_to_provider_wire_formats() {

@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::{HashMap, VecDeque}, convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     extract::{
@@ -6,7 +6,7 @@ use axum::{
         Path, Query, State, WebSocketUpgrade,
     },
     http::{header, HeaderMap, StatusCode},
-    response::IntoResponse,
+    response::{sse::{Event, KeepAlive, Sse}, IntoResponse, Response},
     Json,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -18,7 +18,6 @@ use uuid::Uuid;
 
 use crate::{
     accounts::{db_error, session_user},
-    runners::hash_token,
     util::ApiError,
     AppState,
 };
@@ -176,6 +175,8 @@ impl ThreadHub {
 #[derive(Debug, Deserialize)]
 pub struct ReplayQuery {
     pub after_seq: Option<i64>,
+    #[serde(default)]
+    pub batch_replay: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -207,18 +208,240 @@ pub async fn ws_thread(
     }
 
     let after_seq = q.after_seq.unwrap_or(0);
-    Ok(ws.on_upgrade(move |socket| handle_browser_ws(state, user.id, thread_id, after_seq, socket)))
+    Ok(ws.on_upgrade(move |socket| handle_browser_ws(state, user.id, thread_id, after_seq, q.batch_replay, socket)))
 }
 
 // Keep raw provider reasoning out of durable history and browser streams.
 // Unknown event kinds are excluded so future reasoning event formats cannot
 // silently become visible or persisted.
 fn browser_safe_event_kind(kind: &str) -> bool {
-    matches!(kind,
-        "user_prompt" | "state_changed" | "text_delta" | "tool_start"
-        | "tool_output_delta" | "approval_required" | "tool_finished"
-        | "turn_finished" | "compacted" | "rewound" | "steer_applied"
-        | "error" | "done")
+    BROWSER_SAFE_KINDS.contains(&kind)
+}
+
+const BROWSER_SAFE_KINDS: &[&str] = &[
+    "user_prompt", "state_changed", "text_delta", "tool_start",
+    "tool_output_delta", "approval_required", "tool_finished", "turn_finished",
+    "compacted", "rewound", "steer_applied", "error", "done",
+];
+
+fn browser_event(
+    state: &AppState,
+    user_id: Uuid,
+    thread_id: Uuid,
+    row: PersistedEvent,
+) -> Result<Option<BroadcastEvent>, ApiError> {
+    if !browser_safe_event_kind(&row.kind) {
+        return Ok(None);
+    }
+    let payload = if row.kind == "user_prompt" {
+        open_prompt(&state.vault, user_id, thread_id, &row.payload)?
+    } else {
+        row.payload
+    };
+    Ok(Some(BroadcastEvent { seq: row.seq, kind: row.kind, payload }))
+}
+
+async fn require_thread_owner(state: &AppState, headers: &HeaderMap, thread_id: Uuid) -> Result<Uuid, ApiError> {
+    let user = session_user(state, headers).await?;
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM threads WHERE id = $1 AND user_id = $2)",
+    )
+    .bind(thread_id).bind(user.id)
+    .fetch_one(&state.db).await.map_err(db_error)?;
+    if !owned { return Err(ApiError::NOT_FOUND); }
+    Ok(user.id)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HistoryQuery {
+    before_seq: Option<i64>,
+    limit: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct HistoryPage {
+    events: Vec<BroadcastEvent>,
+    has_more: bool,
+    next_before_seq: Option<i64>,
+    last_seq: i64,
+}
+
+/// Return a chronological page ending before the exclusive cursor.
+pub async fn thread_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(thread_id): Path<Uuid>,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Response, ApiError> {
+    let started = std::time::Instant::now();
+    let user = session_user(&state, &headers).await?;
+    let auth_done = std::time::Instant::now();
+    let user_id = user.id;
+    let limit = query.limit.unwrap_or(100).clamp(1, 500) as usize;
+    // Verify ownership and capture the high-water mark in one statement.
+    let last_seq: i64 = sqlx::query_scalar(
+        "SELECT COALESCE((SELECT MAX(seq) FROM thread_events WHERE thread_id = threads.id), 0)
+         FROM threads WHERE id = $1 AND user_id = $2",
+    ).bind(thread_id).bind(user_id).fetch_optional(&state.db).await.map_err(db_error)?
+        .ok_or(ApiError::NOT_FOUND)?;
+    // A single upper bound lets PostgreSQL use the (thread_id, seq) index
+    // for both initial and older pages.
+    let upper_seq = query.before_seq.map_or(last_seq, |before| last_seq.min(before.saturating_sub(1)));
+    let mut rows = sqlx::query_as::<_, PersistedEvent>(
+        "SELECT seq, kind, payload FROM thread_events
+         WHERE thread_id = $1 AND seq <= $2 AND kind = ANY($3)
+         ORDER BY seq DESC LIMIT $4",
+    )
+    .bind(thread_id).bind(upper_seq)
+    .bind(BROWSER_SAFE_KINDS).bind((limit + 1) as i64)
+    .fetch_all(&state.db).await.map_err(db_error)?;
+    let db_done = std::time::Instant::now();
+    let has_more = rows.len() > limit;
+    rows.truncate(limit);
+    rows.reverse();
+    let next_before_seq = if has_more { rows.first().map(|row| row.seq) } else { None };
+    let mut events = Vec::with_capacity(rows.len());
+    for row in rows {
+        if let Some(event) = browser_event(&state, user_id, thread_id, row).map_err(|_| ApiError::SERVER)? {
+            events.push(event);
+        }
+    }
+    let body = serde_json::to_vec(&HistoryPage {
+        events, has_more, next_before_seq, last_seq,
+    }).map_err(|_| ApiError::SERVER)?;
+    let finished = std::time::Instant::now();
+    let millis = |duration: Duration| duration.as_secs_f64() * 1000.0;
+    let timing = format!("auth;dur={:.2}, db;dur={:.2}, process;dur={:.2}, app;dur={:.2}",
+        millis(auth_done - started), millis(db_done - auth_done),
+        millis(finished - db_done), millis(finished - started));
+    Ok(([
+        (header::CACHE_CONTROL, "no-store"),
+        (header::CONTENT_TYPE, "application/json"),
+        (header::HeaderName::from_static("server-timing"), timing.as_str()),
+    ], body).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StreamQuery {
+    after_seq: Option<i64>,
+}
+
+struct EventStream {
+    state: AppState,
+    user_id: Uuid,
+    thread_id: Uuid,
+    cursor: i64,
+    live: broadcast::Receiver<BroadcastEvent>,
+    pending: VecDeque<BroadcastEvent>,
+    replay_needed: bool,
+}
+
+fn stream_cursor(query: Option<i64>, last_event_id: Option<&str>) -> i64 {
+    last_event_id.and_then(|s| s.parse::<i64>().ok()).or(query).unwrap_or(0).max(0)
+}
+
+fn sse_event(event: BroadcastEvent) -> Option<Event> {
+    let data = serde_json::to_string(&event).ok()?;
+    let frame = Event::default().data(data);
+    Some(if event.seq > 0 { frame.id(event.seq.to_string()) } else { frame })
+}
+
+/// Subscribe before replay so commits during catch-up cannot be missed.
+pub async fn thread_stream(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(thread_id): Path<Uuid>,
+    Query(query): Query<StreamQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let user_id = require_thread_owner(&state, &headers, thread_id).await?;
+    let cursor = stream_cursor(query.after_seq, headers.get("last-event-id").and_then(|v| v.to_str().ok()));
+    let live = state.hub.subscribe(thread_id).await;
+    let initial = EventStream {
+        state, user_id, thread_id, cursor, live,
+        pending: VecDeque::new(), replay_needed: true,
+    };
+    let stream = futures_util::stream::unfold(initial, |mut stream| async move {
+        loop {
+            if let Some(event) = stream.pending.pop_front() {
+                if let Some(frame) = sse_event(event) {
+                    return Some((Ok::<_, Infallible>(frame), stream));
+                }
+                return None;
+            }
+            if stream.replay_needed {
+                let rows = sqlx::query_as::<_, PersistedEvent>(
+                    "SELECT seq, kind, payload FROM thread_events
+                     WHERE thread_id = $1 AND seq > $2 ORDER BY seq ASC LIMIT 500",
+                ).bind(stream.thread_id).bind(stream.cursor).fetch_all(&stream.state.db).await.ok()?;
+                stream.replay_needed = rows.len() == REPLAY_PAGE_ROWS;
+                for row in rows {
+                    stream.cursor = row.seq;
+                    if let Some(event) = browser_event(&stream.state, stream.user_id, stream.thread_id, row).ok()? {
+                        stream.pending.push_back(event);
+                    }
+                }
+                continue;
+            }
+            match stream.live.recv().await {
+                Ok(event) if event.seq > stream.cursor => stream.replay_needed = true,
+                Ok(event) if event.seq == 0 && browser_safe_event_kind(&event.kind) => {
+                    stream.pending.push_back(event);
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => stream.replay_needed = true,
+                Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+    let connected = futures_util::stream::once(async {
+        Ok::<_, Infallible>(Event::default().comment("connected"))
+    });
+    Ok(([(header::CACHE_CONTROL, "no-store, no-transform"), (header::HeaderName::from_static("x-accel-buffering"), "no")],
+        Sse::new(connected.chain(stream)).keep_alive(KeepAlive::default())))
+}
+
+const REPLAY_PAGE_ROWS: usize = 500;
+const REPLAY_FRAME_BYTES: usize = 256 * 1024;
+
+/// Accumulate serialized events without repeatedly serializing the whole array.
+#[derive(Default)]
+struct ReplayBatch {
+    text: String,
+    count: usize,
+}
+
+impl ReplayBatch {
+    fn would_overflow(&self, event: &str) -> bool {
+        self.count > 0 && (self.count >= REPLAY_PAGE_ROWS
+            || self.text.len() + 1 + event.len() + 1 > REPLAY_FRAME_BYTES)
+    }
+
+    fn push(&mut self, event: &str) {
+        if self.count == 0 {
+            self.text.push('[');
+        } else {
+            self.text.push(',');
+        }
+        self.text.push_str(event);
+        self.count += 1;
+    }
+
+    fn take(&mut self) -> Option<String> {
+        if self.count == 0 { return None; }
+        self.text.push(']');
+        self.count = 0;
+        Some(std::mem::take(&mut self.text))
+    }
+}
+
+async fn flush_batch(
+    batch: &mut ReplayBatch,
+    sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+) -> Result<(), ()> {
+    if let Some(text) = batch.take() {
+        sink.feed(Message::Text(text.into())).await.map_err(|_| ())?;
+    }
+    Ok(())
 }
 
 async fn replay_events(
@@ -226,6 +449,7 @@ async fn replay_events(
     user_id: Uuid,
     thread_id: Uuid,
     last_sent: &mut i64,
+    batch_replay: bool,
     sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
 ) -> Result<(), ()> {
     loop {
@@ -242,6 +466,7 @@ async fn replay_events(
             Err(_) => return Err(()),
         };
         let count = rows.len();
+        let mut batch = ReplayBatch::default();
         for row in rows {
             *last_sent = row.seq;
             if !browser_safe_event_kind(&row.kind) {
@@ -256,15 +481,22 @@ async fn replay_events(
                 row.payload
             };
             let msg = json!({ "seq": row.seq, "kind": row.kind, "payload": payload });
-            if sink.feed(Message::Text(msg.to_string().into())).await.is_err() {
-                return Err(());
+            let text = msg.to_string();
+            if batch_replay {
+                if batch.would_overflow(&text) {
+                    flush_batch(&mut batch, sink).await?;
+                }
+                batch.push(&text);
+            } else {
+                sink.feed(Message::Text(text.into())).await.map_err(|_| ())?;
             }
         }
+        flush_batch(&mut batch, sink).await?;
         // Flush each replay page together. Live messages still use send.
         if sink.flush().await.is_err() {
             return Err(());
         }
-        if count < 500 { break; }
+        if count < REPLAY_PAGE_ROWS { break; }
     }
 
     Ok(())
@@ -275,13 +507,14 @@ async fn handle_browser_ws(
     user_id: Uuid,
     thread_id: Uuid,
     after_seq: i64,
+    batch_replay: bool,
     socket: WebSocket,
 ) {
     let mut live_rx = state.hub.subscribe(thread_id).await;
     let (mut sink, mut stream) = socket.split();
 
     let mut last_sent = after_seq.max(0);
-    if replay_events(&state, user_id, thread_id, &mut last_sent, &mut sink).await.is_err() {
+    if replay_events(&state, user_id, thread_id, &mut last_sent, batch_replay, &mut sink).await.is_err() {
         return;
     }
 
@@ -293,7 +526,7 @@ async fn handle_browser_ws(
                         if item.seq > 0 {
                             // Read committed events in sequence order even if concurrent
                             // publishers happen to broadcast them out of order.
-                            if item.seq > last_sent && replay_events(&state, user_id, thread_id, &mut last_sent, &mut sink).await.is_err() {
+                            if item.seq > last_sent && replay_events(&state, user_id, thread_id, &mut last_sent, false, &mut sink).await.is_err() {
                                 break;
                             }
                         } else {
@@ -302,7 +535,7 @@ async fn handle_browser_ws(
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        if replay_events(&state, user_id, thread_id, &mut last_sent, &mut sink).await.is_err() { break; }
+                        if replay_events(&state, user_id, thread_id, &mut last_sent, batch_replay, &mut sink).await.is_err() { break; }
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -311,38 +544,20 @@ async fn handle_browser_ws(
                 match incoming {
                     Some(Ok(Message::Text(raw))) => {
                         if let Ok(cmd) = serde_json::from_str::<Value>(&raw) {
-                            if cmd.get("kind").and_then(Value::as_str) == Some("prompt") {
-                                match accept_prompt(&state, user_id, thread_id, &cmd).await {
-                                    Ok(Some(event)) => {
-                                        // A retry receives the original acknowledgement without
-                                        // sending the command to the runner a second time.
-                                        if let Ok(text) = serde_json::to_string(&event) {
-                                            let _ = sink.send(Message::Text(text.into())).await;
-                                        }
-                                    }
-                                    Ok(None) => {} // An identical request was already accepted.
-                                    Err(error) => {
-                                        let err_ev = json!({
-                                            "seq": 0, "kind": "error",
-                                            "payload": { "message": error.1, "request_id": cmd.get("request_id") }
-                                        });
-                                        let _ = sink.send(Message::Text(err_ev.to_string().into())).await;
+                            match crate::commands::dispatch(&state, user_id, thread_id, &cmd).await {
+                                Ok(Some(event)) => {
+                                    if let Ok(text) = serde_json::to_string(&event) {
+                                        let _ = sink.send(Message::Text(text.into())).await;
                                     }
                                 }
-                                continue;
-                            }
-                            let frame = json!({
-                                "type": "cmd",
-                                "thread_id": thread_id.to_string(),
-                                "cmd": cmd,
-                            });
-                            if state.hub.send_to_runner(thread_id, frame).await.is_err() {
-                                let err_ev = json!({
-                                    "seq": 0,
-                                    "kind": "error",
-                                    "payload": { "message": "Runner is offline or waking up" }
-                                });
-                                let _ = sink.send(Message::Text(err_ev.to_string().into())).await;
+                                Ok(None) => {}
+                                Err(error) => {
+                                    let err_ev = json!({
+                                        "seq": 0, "kind": "error",
+                                        "payload": { "message": error.1, "request_id": cmd.get("request_id") }
+                                    });
+                                    let _ = sink.send(Message::Text(err_ev.to_string().into())).await;
+                                }
                             }
                         }
                     }
@@ -352,11 +567,6 @@ async fn handle_browser_ws(
             }
         }
     }
-}
-
-enum RunnerAuth {
-    SandboxJwt { thread_id: Uuid },
-    LocalRunner { user_id: Uuid, runner_id: Uuid },
 }
 
 /// Outbound runner/sandbox WebSocket (`GET /code/api/ws/runner`).
@@ -373,41 +583,15 @@ pub async fn ws_runner(
         .filter(|s| !s.is_empty())
         .ok_or(ApiError::UNAUTHORIZED)?;
 
-    let auth = if bearer.starts_with("ruy_rk_") {
-        let hashed = hash_token(bearer);
-        let row: Option<(Uuid, Uuid)> =
-            sqlx::query_as("SELECT id, user_id FROM runners WHERE token_hash = $1")
-                .bind(&hashed)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(db_error)?;
-        let Some((runner_id, user_id)) = row else {
-            return Err(ApiError::UNAUTHORIZED);
-        };
-        RunnerAuth::LocalRunner { user_id, runner_id }
-    } else {
-        let claims = state.tokens.verify(bearer, "runner")?;
-        RunnerAuth::SandboxJwt {
-            thread_id: claims.tid,
-        }
-    };
+    let claims = state.tokens.verify(bearer, "runner")?;
 
-    Ok(ws.on_upgrade(move |socket| handle_runner_ws(state, auth, socket)))
+    Ok(ws.on_upgrade(move |socket| handle_runner_ws(state, claims.tid, socket)))
 }
 
-async fn handle_runner_ws(state: AppState, auth: RunnerAuth, socket: WebSocket) {
+async fn handle_runner_ws(state: AppState, thread_id: Uuid, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Value>(64);
     let mut attached_thread: Option<Uuid> = None;
-
-    if let RunnerAuth::LocalRunner { runner_id, .. } = auth {
-        let _ = sqlx::query(
-            "UPDATE runners SET status = 'online', last_seen_at = now() WHERE id = $1",
-        )
-        .bind(runner_id)
-        .execute(&state.db)
-        .await;
-    }
 
     loop {
         tokio::select! {
@@ -429,31 +613,7 @@ async fn handle_runner_ws(state: AppState, auth: RunnerAuth, socket: WebSocket) 
                     "hello" => {
                         let tid_str = frame.get("thread_id").and_then(Value::as_str).unwrap_or("");
                         let Ok(tid) = Uuid::parse_str(tid_str) else { continue; };
-                        let allowed = match auth {
-                            RunnerAuth::SandboxJwt { thread_id, .. } => thread_id == tid,
-                            RunnerAuth::LocalRunner { user_id, runner_id } => {
-                                let ok: bool = sqlx::query_scalar(
-                                    "SELECT EXISTS (SELECT 1 FROM threads WHERE id = $1 AND user_id = $2)"
-                                )
-                                .bind(tid)
-                                .bind(user_id)
-                                .fetch_one(&state.db)
-                                .await
-                                .unwrap_or(false);
-                                if ok {
-                                    let _ = sqlx::query(
-                                        "UPDATE runners SET os_arch = $1, ruy_version = $2, last_seen_at = now() WHERE id = $3"
-                                    )
-                                    .bind(frame.get("os_arch").and_then(Value::as_str))
-                                    .bind(frame.get("ruy_version").and_then(Value::as_str))
-                                    .bind(runner_id)
-                                    .execute(&state.db)
-                                    .await;
-                                }
-                                ok
-                            }
-                        };
-                        if allowed {
+                        if thread_id == tid {
                             attached_thread = Some(tid);
                             state.hub.attach_runner(tid, out_tx.clone()).await;
                         }
@@ -497,14 +657,6 @@ async fn handle_runner_ws(state: AppState, auth: RunnerAuth, socket: WebSocket) 
                             }).await;
                         }
                     }
-                    "heartbeat" => {
-                        if let RunnerAuth::LocalRunner { runner_id, .. } = auth {
-                            let _ = sqlx::query("UPDATE runners SET last_seen_at = now() WHERE id = $1")
-                                .bind(runner_id)
-                                .execute(&state.db)
-                                .await;
-                        }
-                    }
                     _ => {}
                 }
             }
@@ -513,12 +665,6 @@ async fn handle_runner_ws(state: AppState, auth: RunnerAuth, socket: WebSocket) 
 
     if let Some(tid) = attached_thread {
         state.hub.detach_runner(tid).await;
-    }
-    if let RunnerAuth::LocalRunner { runner_id, .. } = auth {
-        let _ = sqlx::query("UPDATE runners SET status = 'offline' WHERE id = $1")
-            .bind(runner_id)
-            .execute(&state.db)
-            .await;
     }
 }
 
@@ -551,7 +697,7 @@ fn seal_prompt(
     .map_err(|_| ApiError::SERVER)
 }
 
-fn open_prompt(
+pub(crate) fn open_prompt(
     vault: &crate::vault::VaultKey,
     user_id: Uuid,
     thread_id: Uuid,
@@ -600,7 +746,7 @@ async fn insert_event(
 
 /// Persist and dispatch a prompt once. A repeated request returns its original
 /// acknowledgement. Only authenticated thread owners reach this socket.
-async fn accept_prompt(
+pub(crate) async fn accept_prompt(
     state: &AppState,
     user_id: Uuid,
     thread_id: Uuid,
@@ -636,6 +782,28 @@ async fn accept_prompt(
             return Err(ApiError::BAD_REQUEST);
         }
         return Ok(Some(BroadcastEvent { seq, kind: "user_prompt".into(), payload }));
+    }
+    if let Some(selection) = cmd.get("selection") {
+        let model = selection.get("model").and_then(Value::as_str)
+            .filter(|m| crate::threads::valid_model_id(m)).ok_or(ApiError::BAD_REQUEST)?;
+        let effort = selection.get("effort").and_then(Value::as_str)
+            .filter(|e| crate::threads::valid_reasoning_effort(e)).ok_or(ApiError::BAD_REQUEST)?;
+        let provider = selection.get("provider").and_then(Value::as_str).ok_or(ApiError::BAD_REQUEST)?;
+        if matches!(effort, "max" | "xhigh")
+            && !crate::model_catalog::supports_effort(provider, model, effort).await?
+        {
+            return Err(ApiError::BAD_REQUEST);
+        }
+        let changed = sqlx::query(
+            "UPDATE threads SET model=$3, reasoning_effort=$4
+             WHERE id=$1 AND user_id=$2 AND provider=$5 AND runner_mode='agent37'
+             AND agent_state IN ('idle','failed')",
+        )
+        .bind(thread_id).bind(user_id).bind(model).bind(effort).bind(provider)
+        .execute(&mut *tx).await.map_err(db_error)?;
+        if changed.rows_affected() == 0 {
+            return Err(ApiError(StatusCode::CONFLICT, "thread_settings_unavailable"));
+        }
     }
     let sender = state.hub.runner_sender(thread_id).await
         .ok_or(ApiError(StatusCode::CONFLICT, "runner_offline"))?;
@@ -720,6 +888,66 @@ pub async fn thread_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_resume_prefers_last_event_id() {
+        assert_eq!(stream_cursor(Some(12), Some("45")), 45);
+        assert_eq!(stream_cursor(Some(12), Some("invalid")), 12);
+        assert_eq!(stream_cursor(None, None), 0);
+        assert_eq!(stream_cursor(Some(-1), None), 0);
+    }
+
+    #[tokio::test]
+    async fn stream_frames_identify_only_persisted_events() {
+        for seq in [0, 42] {
+            let event = BroadcastEvent { seq, kind: "text_delta".into(), payload: json!({"text":"hello"}) };
+            let frame = sse_event(event).unwrap();
+            let stream = futures_util::stream::once(async { Ok::<_, Infallible>(frame) });
+            let response = Sse::new(stream).into_response();
+            let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(text.contains("id:"), seq > 0);
+            assert!(text.contains("\"kind\":\"text_delta\""));
+        }
+    }
+
+    #[test]
+    fn replay_batch_respects_row_and_byte_limits() {
+        let mut batch = ReplayBatch::default();
+        assert!(batch.take().is_none());
+        for _ in 0..REPLAY_PAGE_ROWS {
+            assert!(!batch.would_overflow("{}"));
+            batch.push("{}");
+        }
+        assert!(batch.would_overflow("{}"));
+        let events: Vec<Value> = serde_json::from_str(&batch.take().unwrap()).unwrap();
+        assert_eq!(events.len(), REPLAY_PAGE_ROWS);
+
+        let small = format!(r#"{{"text":"{}"}}"#, "x".repeat(REPLAY_FRAME_BYTES - 13));
+        batch.push(&small);
+        assert!(batch.would_overflow("{}"));
+        assert!(batch.take().unwrap().len() <= REPLAY_FRAME_BYTES);
+
+        let large = format!(r#"{{"text":"{}"}}"#, "é".repeat(REPLAY_FRAME_BYTES));
+        assert!(!batch.would_overflow(&large));
+        batch.push(&large);
+        assert!(batch.would_overflow("{}"));
+        let events: Vec<Value> = serde_json::from_str(&batch.take().unwrap()).unwrap();
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn replay_batch_preserves_event_objects() {
+        let mut batch = ReplayBatch::default();
+        let events = [
+            json!({"seq": 1, "kind": "user_prompt", "payload": {"text": "hello"}}),
+            json!({"seq": 3, "kind": "done", "payload": {}}),
+        ];
+        for event in &events {
+            batch.push(&event.to_string());
+        }
+        assert_eq!(serde_json::from_str::<Value>(&batch.take().unwrap()).unwrap(), json!(events));
+    }
 
     #[test]
     fn excludes_reasoning_events_from_stream_and_replay() {

@@ -103,7 +103,7 @@ export function PortalPanel({
         />
       ) : (
         <div style={{ padding: 16, fontSize: 12, color: "var(--color-muted)", lineHeight: 1.5 }}>
-          Start a dev server inside this thread (e.g. <code>pnpm dev</code> or <code>npm run dev</code>), Port discovery retries automatically while waiting. Once loaded, click <strong>Annotate UI</strong> inside the preview to leave visual comments directly on elements for <code>ruy</code>.
+          Start a dev server inside this thread (e.g. <code>pnpm dev</code> or <code>npm run dev</code>). Port discovery retries automatically while waiting. Once loaded, click <strong>Annotate UI</strong> inside the preview to leave visual comments directly on elements for <code>ruy</code>.
         </div>
       )}
     </div>

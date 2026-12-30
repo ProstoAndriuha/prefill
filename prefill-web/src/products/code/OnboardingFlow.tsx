@@ -15,10 +15,12 @@ export function OnboardingFlow({
   providers,
   repos,
   onProviderSaved,
+  onRepoSaved,
   onThreadStarted,
 }: {
   providers: ProviderRow[];
   repos: RepoRow[];
+  onRepoSaved: (repo: RepoRow) => void;
   onProviderSaved: () => Promise<void>;
   onThreadStarted: (thread: ThreadRow, initialPrompt: string) => void;
 }) {
@@ -34,7 +36,6 @@ export function OnboardingFlow({
   const [ghToken, setGhToken] = useState("");
   const [savingGh, setSavingGh] = useState(false);
 
-  const [mode, setMode] = useState<"agent37" | "local">("agent37");
   const [repoSlug, setRepoSlug] = useState(repos[0]?.full_name ?? "");
   const [branch, setBranch] = useState(repos[0]?.default_branch || "main");
   const [selection, setSelection] = useState<ModelSelection>(() => ({
@@ -44,7 +45,6 @@ export function OnboardingFlow({
   }));
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
-  const [localToken, setLocalToken] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -88,16 +88,6 @@ export function OnboardingFlow({
     }
   }
 
-  async function generateRunner() {
-    setErr(null);
-    try {
-      const res = await codeApi.createRunner("my-laptop");
-      setLocalToken(res.token);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed to create runner token");
-    }
-  }
-
   async function startFirstThread() {
     setLaunching(true);
     setErr(null);
@@ -109,13 +99,14 @@ export function OnboardingFlow({
           full_name: cleanRepoName(repoSlug),
           default_branch: branch.trim() || "main",
         });
+        onRepoSaved(saved);
         repoId = saved.id;
       }
       const thread = await codeApi.createThread({
-        title: title.trim() || cleanRepoName(repoSlug) || "First coding thread",
+        title: title.trim() || undefined,
         repo_id: repoId,
         base_branch: branch.trim() || "main",
-        runner_mode: mode,
+        runner_mode: "agent37",
         provider: selection.provider,
         model: selection.model.trim() || defaultModelForProvider(selection.provider),
         reasoning_effort: selection.effort,
@@ -132,9 +123,9 @@ export function OnboardingFlow({
     <main className="code-onboarding">
       <div className="code-onboarding-hero">
         <div className="code-label">Getting Started · Prefill Code</div>
-        <h1>Delegate coding tasks to ruy in the cloud or locally.</h1>
+        <h1>Delegate coding tasks in the cloud.</h1>
         <p>
-          Bring your own provider or AI gateway key (OpenRouter, Vercel AI Gateway, Cloudflare AI Gateway, Anthropic, OpenAI) with 0% markup. Run asynchronously in isolated cloud sandboxes or on your own machine with <code className="code-inline">ruy runner</code>.
+          Bring your own provider or AI gateway key (OpenRouter, Vercel AI Gateway, Cloudflare AI Gateway, Anthropic, OpenAI) with 0% markup. Run asynchronously in isolated cloud sandboxes.
         </p>
       </div>
 
@@ -189,29 +180,9 @@ export function OnboardingFlow({
         <div className="code-step-head">
           <span className="code-step-title">
             <span className="code-step-num">2</span>
-            Choose where ruy runs
+            Choose a repository and branch
           </span>
         </div>
-        <div className="code-row" style={{ marginBottom: 12 }}>
-          <button
-            type="button"
-            className={`code-file-chip${mode === "agent37" ? " is-active" : ""}`}
-            onClick={() => setMode("agent37")}
-          >
-            Cloud Sandbox
-          </button>
-          <button
-            type="button"
-            className={`code-file-chip${mode === "local" ? " is-active" : ""}`}
-            onClick={() => {
-              setMode("local");
-              setSelection((value) => ["low", "medium", "high", "off"].includes(value.effort) ? value : { ...value, effort: "off" });
-            }}
-          >
-            Local Machine (ruy runner)
-          </button>
-        </div>
-        {mode === "agent37" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div className="code-row">
               <RepoPicker repos={repos} value={repoSlug} onChange={(name, repo) => {
@@ -248,36 +219,6 @@ export function OnboardingFlow({
               </button>
             </div>
           </div>
-        ) : (
-          <div>
-            <p className="code-step-desc">
-              Run <code className="code-inline">ruy runner</code> on your laptop or server to work on local repos (private or public) with zero cloud setup.
-            </p>
-            {localToken ? (
-              <div className="code-fence">
-                <div className="code-fence-head">
-                  <span>Run in your repo</span>
-                  <button
-                    type="button"
-                    className="code-mini-btn"
-                    onClick={() =>
-                      void navigator.clipboard?.writeText(
-                        `ruy runner --connect wss://${location.host}/code/api/ws/runner --token ${localToken} --thread-id <THREAD_ID>`,
-                      )
-                    }
-                  >
-                    Copy
-                  </button>
-                </div>
-                <pre><code>{`ruy runner --connect wss://${location.host}/code/api/ws/runner --token ${localToken} --thread-id <THREAD_ID>`}</code></pre>
-              </div>
-            ) : (
-              <button type="button" className="code-btn" onClick={() => void generateRunner()}>
-                Generate Local Runner Token
-              </button>
-            )}
-          </div>
-        )}
       </section>
 
       <section className="code-step">
@@ -287,10 +228,10 @@ export function OnboardingFlow({
             Launch your first thread
           </span>
         </div>
-        <ModelPicker value={selection} onChange={setSelection} providers={providers} savedOnly cloud={mode === "agent37"} />
+        <ModelPicker value={selection} onChange={setSelection} providers={providers} savedOnly />
         <label className="code-field-label">
-          Thread title <span>(optional, visible in history)</span>
-          <input className="code-input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Improve API tests" />
+          Thread title <span>(optional)</span>
+          <input className="code-input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} placeholder="Auto-generated from your first prompt" />
         </label>
         <div className="code-starter-grid">
           {STARTER_PROMPTS.map((starter) => (

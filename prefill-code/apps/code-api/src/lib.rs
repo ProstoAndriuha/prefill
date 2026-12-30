@@ -1,5 +1,5 @@
 //! Prefill Code API: async cloud coding agent threads powered by `ruy v2`,
-//! Agent37 sandboxes, local runners, and Prefill's shared accounts/Postgres/R2 stack.
+//! Agent37 sandboxes and Prefill's shared accounts/Postgres/R2 stack.
 
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -18,6 +18,7 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer};
 
 mod accounts;
+mod commands;
 mod github;
 mod github_app;
 mod hub;
@@ -25,7 +26,6 @@ mod llm_proxy;
 mod model_catalog;
 mod portals;
 mod providers;
-mod runners;
 mod sandbox;
 mod threads;
 mod usage;
@@ -111,11 +111,14 @@ fn router(state: AppState) -> Router {
         .route("/api/threads", get(threads::list).post(threads::create))
         .route(
             "/api/threads/{id}",
-            get(threads::one).delete(threads::delete),
+            get(threads::one).patch(threads::rename).delete(threads::delete),
         )
         .route("/api/threads/{id}/cleanup", patch(threads::set_cleanup))
         .route("/api/threads/{id}/diff", get(hub::thread_diff))
         .route("/api/threads/{id}/ready", get(hub::thread_ready))
+        .route("/api/threads/{id}/events", get(hub::thread_events))
+        .route("/api/threads/{id}/stream", get(hub::thread_stream))
+        .route("/api/threads/{id}/commands", post(commands::thread_commands))
         .route("/api/threads/{id}/portals", get(portals::list_portals))
         .route("/api/threads/{id}/wake", post(sandbox::wake_thread))
         .route("/api/threads/{id}/pr", get(github::pr_status).post(github::create_pr).put(github::save_pr_draft))
@@ -132,8 +135,6 @@ fn router(state: AppState) -> Router {
         .route("/api/repos/{id}", patch(github::update_repo).delete(github::delete_repo))
         .route("/api/ws/threads/{id}", get(hub::ws_thread))
         .route("/api/ws/runner", get(hub::ws_runner))
-        .route("/api/runners", get(runners::list).post(runners::create))
-        .route("/api/runners/{id}", delete(runners::delete))
         .route(
             "/api/providers",
             get(providers::list).post(providers::upsert),
@@ -327,13 +328,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hashes_runner_tokens_deterministically() {
-        let h1 = runners::hash_token("ruy_rk_abc");
-        let h2 = runners::hash_token("ruy_rk_abc");
-        let h3 = runners::hash_token("ruy_rk_xyz");
-        assert_eq!(h1.len(), 32);
-        assert_eq!(h1, h2);
-        assert_ne!(h1, h3);
-    }
 }

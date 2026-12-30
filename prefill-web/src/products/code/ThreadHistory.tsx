@@ -3,9 +3,20 @@ import { useEffect, useMemo, useState } from "react";
 import type { RepoRow, ThreadRow } from "./api";
 import { repoKey } from "./repoNames";
 
+function threadAge(date: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(date)) / 60000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return minutes + "m";
+  if (minutes < 1440) return Math.floor(minutes / 60) + "h";
+  if (minutes < 10080) return Math.floor(minutes / 1440) + "d";
+  return new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 export function ThreadHistory({
-  threads, repos, activeId, activePromptText, selected, loaded, onSelect, hasMore, loadingMore, error, onLoadMore, onDeleteThread, onDeleteProject,
+  creating, onNewThread, threads, repos, activeId, activePromptText, selected, loaded, onSelect, hasMore, loadingMore, error, onLoadMore, onRenameThread, onDeleteThread, onDeleteProject,
 }: {
+  creating: boolean;
+  onNewThread: (repo: RepoRow) => void;
   threads: ThreadRow[];
   repos: RepoRow[];
   activeId: string | null;
@@ -17,9 +28,11 @@ export function ThreadHistory({
   loadingMore: boolean;
   error: string | null;
   onLoadMore: () => void;
+  onRenameThread: (id: string, title: string) => Promise<void>;
   onDeleteThread: (thread: ThreadRow) => void;
   onDeleteProject: (name: string | null) => void;
 }) {
+  const [editing, setEditing] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   useEffect(() => {
     if (!menu) return;
@@ -66,9 +79,10 @@ export function ThreadHistory({
         <input type="search" placeholder="Search threads" aria-label="Search titles, repositories, branches and current thread messages" title="Search titles, repositories, branches and messages in the current thread" value={query} onChange={(event) => { setQuery(event.target.value); setSearchCollapsed(new Set()); }} />
       </label>
     </div>
-    <div className="code-sidebar-caption"><span>Threads</span><span aria-live="polite">{query ? `${count} / ${threads.length}` : threads.length}</span></div>
+    <div className="code-sidebar-caption"><span>Projects</span><span aria-live="polite">{query ? `${count} / ${threads.length}` : groups.length}</span></div>
     <div className="code-thread-list">
       {groups.map(([key, group]) => {
+        const project = key.startsWith("repo:") ? repos.find(repo => key === "repo:" + repoKey(repo.full_name)) : undefined;
         const expanded = !(query.trim() ? searchCollapsed : collapsed).has(key);
         const toggle = query.trim() ? setSearchCollapsed : setCollapsed;
         return <section className="code-history-group" key={key}>
@@ -82,8 +96,15 @@ export function ThreadHistory({
           }} title={group.name}>
             <span className="code-history-chevron" aria-hidden="true"><CodeIcon name="chevron" size={14} /></span>
             <span className="code-history-group-name">{group.name}</span>
-            <span className="code-history-count">{group.threads.length}</span>
+
           </button>
+          {project && <button type="button" className="code-history-menu-trigger code-project-add"
+            title={`New thread in ${group.name}`} aria-label={`New thread in ${group.name}`} disabled={creating}
+            onClick={() => {
+              setQuery("");
+              setCollapsed(previous => { const next = new Set(previous); next.delete(key); return next; });
+              onNewThread(project);
+            }}><CodeIcon name="plus" size={16} /></button>}
           <div className="code-history-menu-wrap">
             <button type="button" className="code-history-menu-trigger" aria-label={`Actions for ${group.name}`} aria-expanded={menu === key} onClick={(event) => { event.stopPropagation(); setMenu(menu === key ? null : key); }}><CodeIcon name="more" size={17} /></button>
             {menu === key && <div className="code-history-menu">
@@ -93,20 +114,23 @@ export function ThreadHistory({
           </div>
           {expanded && <div className="code-history-threads">
             {!group.threads.length && <span className="code-project-empty">No threads yet</span>}
-            {group.threads.map((thread) => <div className="code-history-row" key={thread.id} onContextMenu={(event) => { event.preventDefault(); setMenu(thread.id); }}>
+            {group.threads.map((thread) => editing === thread.id
+              ? <RenameThread key={thread.id} thread={thread} save={onRenameThread} close={() => setEditing(current => current === thread.id ? null : current)} />
+              : <div className="code-history-row" key={thread.id} onContextMenu={(event) => { event.preventDefault(); setMenu(thread.id); }}>
               <button type="button"
               className={`code-thread-item${thread.id === activeId && selected ? " is-active" : ""}`}
               aria-current={thread.id === activeId && selected ? "page" : undefined}
               onClick={() => onSelect(thread.id)}>
-              <div className="code-thread-title" title={thread.title}>{thread.title}</div>
-              <div className="code-thread-meta">
-                <span className={`code-thread-state ${thread.agent_state}`}>{thread.agent_state.replaceAll("_", " ")}</span>
-                <span className="code-thread-runner"><CodeIcon name={thread.runner_mode === "agent37" ? "cloud" : "terminal"} size={13} />{thread.runner_mode === "agent37" ? "Cloud" : "Local"}</span>
-              </div>
+              <span className={`code-thread-state ${thread.agent_state}`} title={thread.agent_state.replaceAll("_", " ")} aria-label={thread.agent_state.replaceAll("_", " ")} />
+              <span className="code-thread-title" title={thread.title}>{thread.title}</span>
+              <time dateTime={thread.updated_at} title={new Date(thread.updated_at).toLocaleString()}>
+                {thread.runner_mode === "local" ? "Archive" : threadAge(thread.updated_at)}
+              </time>
             </button>
               <div className="code-history-menu-wrap">
                 <button type="button" className="code-history-menu-trigger" aria-label={`Actions for ${thread.title}`} aria-expanded={menu === thread.id} onClick={(event) => { event.stopPropagation(); setMenu(menu === thread.id ? null : thread.id); }}><CodeIcon name="more" size={17} /></button>
                 {menu === thread.id && <div className="code-history-menu">
+                  <button type="button" className="code-rename-action" onClick={() => { setMenu(null); setEditing(thread.id); }}>Rename thread</button>
                   <button type="button" onClick={() => { setMenu(null); onDeleteThread(thread); }}>Delete thread</button>
                 </div>}
               </div>
@@ -121,4 +145,37 @@ export function ThreadHistory({
       {hasMore && !loadingMore && <button type="button" className="code-history-more" onClick={onLoadMore}>{error ? "Retry loading" : "Load more threads"}</button>}
     </div>
   </>;
+}
+
+function RenameThread({ thread, save, close }: {
+  thread: ThreadRow;
+  save: (id: string, title: string) => Promise<void>;
+  close: () => void;
+}) {
+  const [title, setTitle] = useState(thread.title);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return <form className="code-rename" onKeyDown={event => {
+    if (event.key === "Escape" && !saving) { event.stopPropagation(); close(); }
+  }} onSubmit={async event => {
+    event.preventDefault();
+    const next = title.trim();
+    if (!next || saving) return;
+    if (next === thread.title) return close();
+    setSaving(true);
+    setFailed(false);
+    try {
+      await save(thread.id, next);
+      close();
+    } catch {
+      setSaving(false);
+      setFailed(true);
+    }
+  }}>
+    <input className="code-input" aria-label="Thread title" autoFocus onFocus={e => e.target.select()}
+      maxLength={100} value={title} onChange={e => setTitle(e.target.value)} disabled={saving} />
+    {failed && <small role="alert">Couldn’t rename thread. Try again.</small>}
+    <button type="button" disabled={saving} onClick={close}>Cancel</button>
+    <button type="submit" disabled={saving || !title.trim()}>{saving ? "Saving…" : "Save"}</button>
+  </form>;
 }

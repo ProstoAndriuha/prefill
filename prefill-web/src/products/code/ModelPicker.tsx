@@ -56,13 +56,13 @@ export interface ModelSelection {
 }
 
 export function ModelPicker({
-  value, onChange, providers, savedOnly = false, cloud = true,
+  value, onChange, providers, savedOnly = false, compact = false,
 }: {
   value: ModelSelection;
   onChange: (value: ModelSelection) => void;
   providers: ProviderRow[];
   savedOnly?: boolean;
-  cloud?: boolean;
+  compact?: boolean;
 }) {
   const [models, setModels] = useState<CatalogModel[]>([]);
   const [loading, setLoading] = useState(false);
@@ -84,7 +84,7 @@ export function ModelPicker({
   }, [value.provider]);
 
   const selected = models.find((model) => model.id === value.model);
-  const levels = (selected?.reasoning_levels ?? []).filter((level) => cloud || ["low", "medium", "high"].includes(level));
+  const levels = selected?.reasoning_levels ?? [];
   const savedIds = providers.filter((p) => p.provider !== "github").map((p) => p.provider);
   const choices = savedOnly && savedIds.length
     ? MODEL_PROVIDERS.filter((p) => savedIds.includes(p.id))
@@ -99,13 +99,13 @@ export function ModelPicker({
 
   return (
     <div className="code-model-picker">
-      <label className="code-model-provider">
+      {!compact && <label className="code-model-provider">
         <span>Model provider</span>
         <select className="code-select" value={value.provider} onChange={(e) => changeProvider(e.target.value)}>
           {!choices.some((p) => p.id === value.provider) && <option value={value.provider}>{value.provider}</option>}
           {choices.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
         </select>
-      </label>
+      </label>}
       <label className="code-model-name">
         <span>Model</span>
         {useManual ? (
@@ -118,7 +118,7 @@ export function ModelPicker({
               onChange({ ...value, model: e.target.value, effort: "off" });
             }}>
             {!hasCurrent && <option value={value.model}>{loading ? "Loading models…" : value.model || "Select model"}</option>}
-            {models.map((m) => <option key={m.id} value={m.id}>{m.name && m.name !== m.id ? `${m.name} · ${m.id}` : m.id}</option>)}
+            {models.map((m) => <option key={m.id} value={m.id}>{compact ? m.name || m.id : m.name && m.name !== m.id ? `${m.name} · ${m.id}` : m.id}</option>)}
             <option value="__manual__">Enter a model ID…</option>
           </select>
         )}
@@ -131,7 +131,7 @@ export function ModelPicker({
           <span>Reasoning effort</span>
           <select className="code-select" value={levels.includes(value.effort) ? value.effort : "off"}
             onChange={(e) => onChange({ ...value, effort: e.target.value })}>
-            <option value="off">Provider default</option>
+            <option value="off">{compact ? "Default" : "Provider default"}</option>
             {levels.map((level) => <option key={level} value={level}>{level[0].toUpperCase() + level.slice(1)}</option>)}
           </select>
         </label>

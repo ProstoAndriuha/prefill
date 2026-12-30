@@ -18,6 +18,9 @@ pub struct ThreadRow {
     pub id: Uuid,
     pub repo_id: Option<Uuid>,
     pub title: String,
+    #[serde(skip)]
+    #[sqlx(default)]
+    first_prompt: Option<serde_json::Value>,
     pub base_branch: String,
     pub branch_name: Option<String>,
     pub runner_mode: String,
@@ -69,7 +72,7 @@ pub struct CreateThreadBody {
     pub compute_auto_delete: Option<bool>,
 }
 
-fn valid_model_id(model: &str) -> bool {
+pub(crate) fn valid_model_id(model: &str) -> bool {
     !model.is_empty()
         && model.len() <= 200
         && model.bytes().all(|c| {
@@ -77,7 +80,7 @@ fn valid_model_id(model: &str) -> bool {
         })
 }
 
-fn valid_reasoning_effort(effort: &str) -> bool {
+pub(crate) fn valid_reasoning_effort(effort: &str) -> bool {
     matches!(effort, "off" | "low" | "medium" | "high" | "xhigh" | "max")
 }
 
@@ -91,8 +94,13 @@ pub async fn list(
     if q.before.is_some() != q.before_id.is_some() {
         return Err(ApiError::BAD_REQUEST);
     }
-    let rows = sqlx::query_as::<_, ThreadRow>(
-        "SELECT id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state, compute_auto_delete,
+    let mut rows = sqlx::query_as::<_, ThreadRow>(
+        "SELECT id, repo_id, title,
+                CASE WHEN title = '' THEN (
+                    SELECT payload FROM thread_events
+                    WHERE thread_id = threads.id AND kind = 'user_prompt'
+                    ORDER BY seq LIMIT 1
+                ) END AS first_prompt, base_branch, branch_name, runner_mode, sandbox_state, compute_auto_delete,
                 COALESCE((SELECT weight FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id),compute_requested_weight) AS compute_weight,
                 EXISTS(SELECT 1 FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id AND user_id=threads.user_id) AS has_cloud_disk,
                 (SELECT expires_at FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id) AS compute_expires_at,
@@ -113,6 +121,9 @@ pub async fn list(
     .fetch_all(&state.db)
     .await
     .map_err(db_error)?;
+    for row in &mut rows {
+        row.resolve_title(&state.vault, user.id);
+    }
     Ok(Json(rows))
 }
 
@@ -128,7 +139,7 @@ pub async fn create(
         return Err(ApiError(StatusCode::CONFLICT, "compute_size_unavailable"));
     }
     let runner_mode = body.runner_mode.as_deref().unwrap_or("agent37");
-    if !matches!(runner_mode, "agent37" | "local") {
+    if runner_mode != "agent37" || body.runner_id.is_some() {
         return Err(ApiError::BAD_REQUEST);
     }
     let title = body
@@ -136,7 +147,7 @@ pub async fn create(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("New thread");
+        .unwrap_or_default();
     let base_branch = body.base_branch.as_deref().unwrap_or("main");
     let provider = body.provider.as_deref().unwrap_or("anthropic");
     let model = body.model.as_deref().unwrap_or("claude-sonnet-4-5");
@@ -145,9 +156,7 @@ pub async fn create(
         return Err(ApiError::BAD_REQUEST);
     }
     if matches!(reasoning_effort, "xhigh" | "max") {
-        // Local runners may use older Ruy binaries and bypass the Code proxy.
-        if runner_mode != "agent37"
-            || !crate::model_catalog::supports_effort(provider, model, reasoning_effort).await?
+        if !crate::model_catalog::supports_effort(provider, model, reasoning_effort).await?
         {
             return Err(ApiError::BAD_REQUEST);
         }
@@ -157,7 +166,7 @@ pub async fn create(
     let short_id = &id.simple().to_string()[..8];
     let branch_name = format!("ruy/{short_id}");
 
-    let row = sqlx::query_as::<_, ThreadRow>(
+    let mut row = sqlx::query_as::<_, ThreadRow>(
         "INSERT INTO threads (
             id, user_id, repo_id, title, base_branch, branch_name, runner_mode,
             sandbox_provider, runner_id, provider, model, reasoning_effort, permission_mode, compute_requested_weight, compute_auto_delete
@@ -176,17 +185,18 @@ pub async fn create(
     .bind(base_branch)
     .bind(&branch_name)
     .bind(runner_mode)
-    .bind((runner_mode == "agent37").then_some("agent37"))
+    .bind("agent37")
     .bind(body.runner_id)
     .bind(provider)
     .bind(model)
     .bind(reasoning_effort)
     .bind(permission_mode)
     .bind(weight)
-    .bind(runner_mode == "agent37" && body.compute_auto_delete.unwrap_or(false))
+    .bind(body.compute_auto_delete.unwrap_or(false))
     .fetch_one(&state.db)
     .await
     .map_err(db_error)?;
+    row.resolve_title(&state.vault, user.id);
     Ok((StatusCode::CREATED, Json(row)))
 }
 
@@ -227,8 +237,13 @@ pub async fn one(
     Path(id): Path<Uuid>,
 ) -> Result<Json<ThreadRow>, ApiError> {
     let user = session_user(&state, &headers).await?;
-    let row = sqlx::query_as::<_, ThreadRow>(
-        "SELECT id, repo_id, title, base_branch, branch_name, runner_mode, sandbox_state, compute_auto_delete,
+    let mut row = sqlx::query_as::<_, ThreadRow>(
+        "SELECT id, repo_id, title,
+                CASE WHEN title = '' THEN (
+                    SELECT payload FROM thread_events
+                    WHERE thread_id = threads.id AND kind = 'user_prompt'
+                    ORDER BY seq LIMIT 1
+                ) END AS first_prompt, base_branch, branch_name, runner_mode, sandbox_state, compute_auto_delete,
                 COALESCE((SELECT weight FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id),compute_requested_weight) AS compute_weight,
                 EXISTS(SELECT 1 FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id AND user_id=threads.user_id) AS has_cloud_disk,
                 (SELECT expires_at FROM prefill_compute.disks WHERE app='code' AND resource_id=threads.id) AS compute_expires_at,
@@ -244,6 +259,7 @@ pub async fn one(
     .await
     .map_err(db_error)?
     .ok_or(ApiError::NOT_FOUND)?;
+    row.resolve_title(&state.vault, user.id);
     Ok(Json(row))
 }
 
@@ -360,4 +376,100 @@ pub async fn delete(
         .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct RenameThreadBody {
+    title: String,
+}
+
+fn valid_title(title: &str) -> bool {
+    let title = title.trim();
+    !title.is_empty() && title.chars().count() <= 100 && !title.chars().any(char::is_control)
+}
+
+pub async fn rename(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<RenameThreadBody>,
+) -> Result<StatusCode, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    if !valid_title(&body.title) {
+        return Err(ApiError::BAD_REQUEST);
+    }
+    let result = sqlx::query("UPDATE threads SET title = $1 WHERE id = $2 AND user_id = $3")
+        .bind(body.title.trim())
+        .bind(id)
+        .bind(user.id)
+        .execute(&state.db)
+        .await
+        .map_err(db_error)?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NOT_FOUND);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[test]
+fn rename_requires_a_short_single_line_title() {
+    assert!(valid_title("  Review API changes  "));
+    assert!(valid_title(&"界".repeat(100)));
+    assert!(!valid_title("  "));
+    assert!(!valid_title("first\nsecond"));
+    assert!(!valid_title(&"x".repeat(101)));
+}
+
+// An empty stored title opts into automatic naming. Read only the first sealed
+// prompt so a later rename always wins and no prompt excerpt is stored in clear.
+impl ThreadRow {
+    fn resolve_title(&mut self, vault: &crate::vault::VaultKey, user_id: Uuid) {
+        if !self.title.is_empty() {
+            return;
+        }
+        self.title = self.first_prompt.take()
+            .and_then(|payload| crate::hub::open_prompt(vault, user_id, self.id, &payload).ok())
+            .and_then(|prompt| prompt.get("text")?.as_str().map(prompt_title))
+            .unwrap_or_else(|| "New thread".to_owned());
+    }
+}
+
+fn prompt_title(text: &str) -> String {
+    let mut line = text.lines().map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))
+        .unwrap_or_default()
+        .trim_start_matches(['#', '-', '*', ' ']);
+    for prefix in ["hey, ", "hi, ", "please ", "can you ", "could you ", "can we ",
+                   "let's ", "lets ", "i want you to ", "i need you to ", "please "] {
+        if line.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix)) {
+            line = line[prefix.len()..].trim_start();
+        }
+    }
+    let mut title = String::new();
+    for word in line.split_whitespace() {
+        if word.contains("://") || word.contains('@') || word.contains('=')
+            || word.starts_with("sk-") || word.starts_with("ghp_")
+            || word.chars().count() > 40 {
+            continue;
+        }
+        let clean = word.trim_matches(['`', '*']).trim_end_matches(['.', '?', '!', ',', ':']);
+        if clean.is_empty() { continue; }
+        if title.chars().count() + clean.chars().count() + 1 > 54 { break; }
+        if !title.is_empty() { title.push(' '); }
+        title.push_str(clean);
+        if word.ends_with(['.', '?', '!']) { break; }
+    }
+    if title.is_empty() { return "Coding task".to_owned(); }
+    if let Some(first) = title.get_mut(..1) { first.make_ascii_uppercase(); }
+    title
+}
+
+#[test]
+fn automatic_titles_describe_the_opening_task() {
+    assert_eq!(prompt_title("Can you please fix the login flow? Then deploy."), "Fix the login flow");
+    assert_eq!(prompt_title("## Add sidebar search\nDetails here"), "Add sidebar search");
+    assert_eq!(prompt_title("review https://example.com/private auth.rs"), "Review auth.rs");
+    assert_eq!(prompt_title("修复加载问题"), "修复加载问题");
+    assert_eq!(prompt_title("TOKEN=private"), "Coding task");
+    assert!(prompt_title(&"word ".repeat(40)).chars().count() <= 54);
 }

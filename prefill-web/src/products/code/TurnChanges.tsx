@@ -2,7 +2,8 @@ import { recordedChanges, type TurnChange } from "./diffStats";
 import { FileReference } from "./ResponsePrimitives";
 import { DiffViewer } from "./DiffViewer";
 
-export function TurnChanges({ changes, patches = [] }: { changes: TurnChange[]; patches?: string[] }) {
+export const TurnChanges = memo(function TurnChanges({ changes, patches = [] }: { changes: TurnChange[]; patches?: string[] }) {
+  const [previewOpen, setPreviewOpen] = useState(false);
   if (!changes.length && !patches.length) return null;
   const additions = changes.reduce((sum, change) => sum + change.additions, 0);
   const deletions = changes.reduce((sum, change) => sum + change.deletions, 0);
@@ -15,13 +16,13 @@ export function TurnChanges({ changes, patches = [] }: { changes: TurnChange[]; 
       <span className="code-change-path"><FileReference path={change.path} titlePrefix="Open in workspace review" /></span>
       <span className="code-change-counts"><span className="code-add-count">+{change.additions}</span><span className="code-del-count">−{change.deletions}</span></span>
     </li>)}</ul>
-    {!!patches.length && <details className="response-turn-preview">
+    {!!patches.length && <details className="response-turn-preview" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}>
       <summary>Preview this turn’s patches</summary>
       <p>Recorded edit output for this turn. File links above open the current workspace review.</p>
-      {patches.map((patch, index) => <DiffViewer key={index} text={patch} />)}
+      {previewOpen && patches.map((patch, index) => <DiffViewer key={index} text={patch} />)}
     </details>}
   </details>;
-}
+});
 
 export function WorkspaceChanges({ diff, onReview }: {
   diff: import("./api").GitDiffResult;
@@ -52,3 +53,4 @@ export function WorkspaceChanges({ diff, onReview }: {
     <button type="button" className="code-turn-action" onClick={onReview}>Open review</button>
   </section>;
 }
+import { memo, useState } from "react";

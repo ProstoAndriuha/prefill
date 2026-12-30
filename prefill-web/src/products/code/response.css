@@ -258,12 +258,3 @@
 .response-copy-status[data-state="copied"] {
   width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%);
 }
-.code-progress { display: flex; align-items: center; gap: 10px; min-height: 24px; color: var(--color-muted); font: 500 13px/1.5 var(--font-sans); }
-.code-progress > span:first-child { width: 12px; height: 12px; border: 1.5px solid var(--color-hair); border-top-color: currentColor; border-right-color: currentColor; border-radius: 50%; }
-.code-tool-activity { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; color: var(--color-muted); font: 500 11px/1.5 var(--font-sans); }
-.code-tool-activity::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--color-hair); border-top-color: currentColor; border-right-color: currentColor; }
-@media (prefers-reduced-motion: no-preference) {
-  .code-progress > span:first-child, .code-tool-activity::before { animation: response-spin .85s linear infinite; }
-}
-@keyframes response-spin { to { transform: rotate(1turn); } }
-.code-response-stats { color: var(--color-muted); font: 11px/1.6 var(--font-mono); }

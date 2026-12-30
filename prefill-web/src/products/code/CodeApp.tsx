@@ -1,43 +1,45 @@
+import { workedFor } from "./toolActivity";
+import { restoreDraft } from "./promptDelivery";
 import { RepoPicker } from "./RepoPicker";
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { AppMenuButton, AppRail } from "../../../../prefill-notes/apps/notes-web/src/AppRail";
 import type { ShellProps } from "../../../../prefill-notes/apps/notes-web/src/App";
 import { SuiteWordmark } from "../../SuiteWordmark";
 import {
   codeApi,
-  CodeApiError,
   type GitDiffResult,
   type ProviderRow,
   type RepoRow,
-  type RunnerRow,
   type StreamEvent,
   type ThreadRow,
   type UsageSummary,
 } from "./api";
 import { ResponseCard, ToolActivity, Thinking, StatusCard } from "./ResponseView";
-import { workedFor } from "./toolActivity";
 import { defaultModelForProvider, OnboardingFlow } from "./OnboardingFlow";
 import { PortalPanel } from "./PortalPanel";
 import { useFindings } from "./ReviewFindings";
 import { PrPanel } from "./PrPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { CodeIcon } from "./CodeIcon";
-import { MODEL_PROVIDERS, ModelPicker } from "./ModelPicker";
+import { MODEL_PROVIDERS, ModelPicker, type ModelSelection } from "./ModelPicker";
 import { ThreadHistory } from "./ThreadHistory";
 import { repoKey } from "./repoNames";
 import { validRepoName, cleanRepoName, findSavedRepo, newLocalRepoId, uniqueRepos } from "./repoNames";
 import { TurnChanges, WorkspaceChanges } from "./TurnChanges";
 import { recordedChanges, type TurnChange } from "./diffStats";
+import { historySnapshot, isStreamEvent, LatestHistoryRequests, mergeThreadEvents, ThreadReplayCache } from "./threadReplay";
+import { ThreadTiming, ThreadTimingPanel, type TimingRow } from "./threadTiming";
 import "./code.css";
 
 function friendlyError(raw: string): string {
-  if (raw.includes("compute_quota_exhausted")) return "Your monthly cloud compute allowance is exhausted. Use a local runner or review your plan.";
+  if (raw.includes("compute_quota_exhausted")) return "Your monthly cloud compute allowance is exhausted. Review your plan.";
   if (raw.includes("compute_disk_limit")) return "All cloud workspace slots are in use. Resume an existing workspace or free a slot.";
   if (raw.includes("compute_concurrency_limit")) return "Your cloud concurrency limit is reached. Wait for another machine to sleep.";
   if (raw.includes("compute_size_unavailable")) return "This machine size is unavailable on your current plan.";
   if (raw.includes("compute_already_running")) return "This cloud machine is already starting or running. Try reconnecting shortly.";
+  if (raw.includes("thread_settings_unavailable")) return "Wait for this response to finish before changing models.";
   if (raw.includes("runner_offline")) {
-    return "The runner is offline. Check the runner connection and try sending again.";
+    return "The cloud workspace is offline. Try sending again.";
   }
   if (raw.includes("sandbox_create_failed") || raw.includes("sandbox_start_failed") || raw.includes("sandbox_exec_failed")) {
     return "Could not start the cloud sandbox. Your draft is preserved. Try sending again.";
@@ -95,11 +97,15 @@ interface TimelineItem {
   progress?: string;
 }
 
+const EMPTY_PROMPTS: SessionPrompt[] = [];
+
 interface SessionPrompt {
   text: string;
   afterEvent: number;
   requestId: string;
 }
+
+const completedTurnChanges = new WeakMap<StreamEvent, { changes: TurnChange[]; patches?: string[] }>();
 
 function newestThreadFirst(a: ThreadRow, b: ThreadRow): number {
   const normalize = (date: string) => date.replace(/(?:\.(\d+))?Z$/, (_, fraction: string | undefined) => `.${(fraction ?? "").padEnd(9, "0")}Z`);
@@ -111,12 +117,19 @@ function newestThreadFirst(a: ThreadRow, b: ThreadRow): number {
 function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   const toolIndex = new Map<string, number>();
+  const completedEvents = new Map<string, StreamEvent>();
   const persistedIds = new Set(events.filter((event) => event.kind === "user_prompt").map((event) => String(event.payload.request_id ?? "")));
   const pendingPrompts = prompts.filter((prompt) => !persistedIds.has(prompt.requestId));
+  const promptsAt = new Map<number, SessionPrompt[]>();
+  for (const prompt of pendingPrompts) {
+    const at = promptsAt.get(prompt.afterEvent) ?? [];
+    at.push(prompt);
+    promptsAt.set(prompt.afterEvent, at);
+  }
 
   for (let i = 0; i < events.length; i++) {
-    pendingPrompts.forEach((prompt) => {
-      if (prompt.afterEvent === i) items.push({ id: `user-${prompt.requestId}`, kind: "user", body: prompt.text });
+    promptsAt.get(i)?.forEach((prompt) => {
+      items.push({ id: `user-${prompt.requestId}`, kind: "user", body: prompt.text });
     });
     const ev = events[i];
     const p = ev.payload;
@@ -138,7 +151,7 @@ function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): Timelin
         items[idx].status = isErr ? "error" : "ok";
         if (content) items[idx].body = content;
       } else {
-        items.push({ id: `tool-fin-${i}`, kind: "tool", title: id || "tool", body: content, status: isErr ? "error" : "ok" });
+        items.push({ id: `tool-fin-${i}`, kind: "tool", title: "Tool output", body: content, status: isErr ? "error" : "ok" });
       }
     } else if (ev.kind === "done") {
       const summary = p.summary as { final_text?: string; metrics?: {
@@ -146,13 +159,19 @@ function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): Timelin
         duration_ms?: number;
       } } | undefined;
       const usage = summary?.metrics?.total_usage;
+      const duration = summary?.metrics?.duration_ms;
       const stats = usage && Number.isFinite(usage.input) && Number.isFinite(usage.output)
-        ? [usage.input.toLocaleString() + " tokens in", usage.output.toLocaleString() + " out",
-          usage.cache_read && usage.cache_read.toLocaleString() + " cache read",
-          usage.cache_write && usage.cache_write.toLocaleString() + " cache write"].filter(Boolean).join(" · ")
+        ? [
+            usage.input.toLocaleString() + " tokens in", usage.output.toLocaleString() + " out",
+            usage.cache_read && usage.cache_read.toLocaleString() + " cache read",
+            usage.cache_write && usage.cache_write.toLocaleString() + " cache write",
+          ].filter(Boolean).join(" · ")
         : undefined;
-      if (summary?.final_text) items.push({ id: `done-${i}`, kind: "assistant", body: summary.final_text,
-        stats, elapsed: workedFor(summary.metrics?.duration_ms) });
+      if (summary?.final_text) {
+        const id = `done-${i}`;
+        completedEvents.set(id, ev);
+        items.push({ id, kind: "assistant", body: summary.final_text, stats, elapsed: workedFor(duration) });
+      }
     } else if (ev.kind === "error") {
       items.push({ id: `err-${i}`, kind: "status", title: "Error", body: String(p.message ?? "Unknown error") });
     } else if (ev.kind === "rewound") {
@@ -172,8 +191,15 @@ function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): Timelin
     if (item.kind === "tool") tools.push(item);
     else {
       if (item.kind === "assistant") {
-        item.changes = recordedChanges(tools);
-        if (item.changes.length) item.patches = tools.filter(tool => recordedChanges([tool]).length).map(tool => tool.body);
+        const event = completedEvents.get(item.id);
+        let result = event && completedTurnChanges.get(event);
+        if (!result) {
+          const changes = recordedChanges(tools);
+          result = { changes, patches: changes.length ? tools.filter(tool => recordedChanges([tool]).length).map(tool => tool.body) : undefined };
+          if (event) completedTurnChanges.set(event, result);
+        }
+        item.changes = result.changes;
+        item.patches = result.patches;
       }
       tools = [];
     }
@@ -212,6 +238,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     }
   });
 
+  const [selections, setSelections] = useState<Record<string, ModelSelection>>({});
   const [threads, setThreads] = useState<ThreadRow[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<{ label: string; ids: string[]; project?: boolean; repoIds?: string[] } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -227,13 +254,19 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const historyLoadingRef = useRef(false);
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [providers, setProviders] = useState<ProviderRow[]>([]);
-  const [runners, setRunners] = useState<RunnerRow[]>([]);
-  const [runnersAvailable, setRunnersAvailable] = useState(false);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [events, setEvents] = useState<StreamEvent[]>([]);
-  const [sentPrompts, setSentPrompts] = useState<SessionPrompt[]>([]);
+  const [pendingByThread, setPendingByThread] = useState<Record<string, SessionPrompt[]>>({});
+  const sentPrompts = activeId ? pendingByThread[activeId] ?? EMPTY_PROMPTS : EMPTY_PROMPTS;
+  const removePending = useCallback((id: string, ids: Set<string>) => {
+    setPendingByThread(previous => {
+      const pending = previous[id];
+      if (!pending?.some(item => ids.has(item.requestId))) return previous;
+      return { ...previous, [id]: pending.filter(item => !ids.has(item.requestId)) };
+    });
+  }, []);
   const [liveText, setLiveText] = useState("");
   const [approval, setApproval] = useState<PendingApproval | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -252,7 +285,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [diffError, setDiffError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [wsState, setWsState] = useState<"connecting" | "open" | "reconnecting">("connecting");
-  const [sendPhase, setSendPhase] = useState<"waking" | "connecting" | null>(null);
+  const [historyLoadingThread, setHistoryLoadingThread] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [hasOlderEvents, setHasOlderEvents] = useState(false);
+  const [eventHistoryError, setEventHistoryError] = useState<string | null>(null);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [delivery, setDelivery] = useState<{ id: string; phase: "waking" | "connecting" | "sending" | "rewinding" } | null>(null);
+  const sendPhase = delivery?.id === activeId ? delivery?.phase : null;
   const [rewindPending, setRewindPending] = useState<string | null>(null);
 
   const [showNewModal, setShowNewModal] = useState(false);
@@ -275,7 +314,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     }).catch(() => { if (!cancelled) { setMaxWeight(1); setNewWeight(1); } });
     return () => { cancelled = true; };
   }, [showNewModal, diskRecovery, recoveryThreads.length]);
-  const [newMode, setNewMode] = useState<"agent37" | "local">("agent37");
   const [newRepoSlug, setNewRepoSlug] = useState("");
   const [newBranch, setNewBranch] = useState("main");
   const [newProvider, setNewProvider] = useState("opencode-go");
@@ -288,13 +326,13 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [newKeyProvider, setNewKeyProvider] = useState("openrouter");
   const [newKeyValue, setNewKeyValue] = useState("");
   const [newKeyBaseUrl, setNewKeyBaseUrl] = useState("");
-  const [newRunnerName, setNewRunnerName] = useState("");
-  const [createdRunnerToken, setCreatedRunnerToken] = useState<string | null>(null);
   const [repoInput, setRepoInput] = useState("");
   const [repoSetupInput, setRepoSetupInput] = useState("");
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const socketThreadRef = useRef<string | null>(null);
+  const commandEventRef = useRef<((event: StreamEvent) => void) | null>(null);
+  const clearApprovalRef = useRef<((id: string) => void) | null>(null);
+  const loadOlderRef = useRef<(() => void) | null>(null);
+  const scrollAnchorRef = useRef<{ height: number; top: number } | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const streamRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -305,19 +343,33 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const manualDiffRef = useRef<number | null>(null);
   const readinessRef = useRef(new Map<string, Promise<void>>());
   const lastSeqRef = useRef<number>(0);
+  const replayCache = useMemo(() => new ThreadReplayCache(), [me.user.id]);
+  const historyRequests = useMemo(() => new LatestHistoryRequests<import("./api").ThreadEventPage>(), [me.user.id]);
+  const selectedRequestRef = useRef<{ id: string; promise: Promise<import("./api").ThreadEventPage> } | null>(null);
+  const [timingRows, setTimingRows] = useState<TimingRow[]>([]);
+  const [coldOnly, setColdOnly] = useState(true);
+  const timing = useMemo(() => new ThreadTiming(row => setTimingRows(rows => [row, ...rows].slice(0, 10))), []);
+  const coldTiming = timing.enabled && coldOnly;
+  const startHistory = useCallback((id: string) => {
+    selectedRequestRef.current = null;
+    if (!coldTiming && replayCache.get(me.user.id + ":" + id)) return;
+    const promise = historyRequests.get(id, () =>
+      timing.request(id, "selection", mark => codeApi.threadEvents(id, undefined, undefined, mark, "high"))
+    );
+    selectedRequestRef.current = { id, promise };
+    void promise.catch(() => {});
+  }, [coldTiming, replayCache, me.user.id, historyRequests, timing]);
+  const approvalRef = useRef(approval);
+  approvalRef.current = approval;
   const queuedPromptRef = useRef<{ threadId: string; text: string } | null>(null);
   const sendingRef = useRef(false);
-  const unacknowledgedPromptRef = useRef<{ threadId: string; text: string; requestId: string } | null>(null);
   const activeIdRef = useRef(activeId);
   const eventCountRef = useRef(0);
-  const sessionPromptsRef = useRef(new Map<string, SessionPrompt[]>());
-  const sentPromptsRef = useRef(sentPrompts);
   const activeThread = threads.find((t) => t.id === activeId) ?? null;
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
   activeIdRef.current = activeId;
   eventCountRef.current = events.length;
-  sentPromptsRef.current = sentPrompts;
 
   const openInspector = useCallback(() => {
     inspectorOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -394,11 +446,23 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     stickToBottom.current = true;
   }, [activeId]);
 
+  useLayoutEffect(() => {
+    timing.committed(activeId, events, events.length);
+  }, [timing, activeId, events]);
+
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    const el = streamRef.current;
+    if (!anchor || !el) return;
+    scrollAnchorRef.current = null;
+    el.scrollTop = anchor.top + el.scrollHeight - anchor.height;
+  }, [events]);
+
   useEffect(() => {
     if (stickToBottom.current && streamRef.current) {
       streamRef.current.scrollTop = streamRef.current.scrollHeight;
     }
-  }, [events, sentPrompts, liveText, approval, activeId]);
+  }, [events, sentPrompts, liveText, approval, activeId, sendPhase, error]);
 
   useEffect(() => {
     if (!showNewModal) return;
@@ -456,6 +520,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
         await metadata;
         setView((v) => (v === "settings" ? "settings" : "onboarding"));
       } else {
+        if (!activeIdRef.current) startHistory(list[0].id);
         setActiveId((prev) => prev ?? list[0].id);
       }
       setLoaded(true);
@@ -469,7 +534,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       }
       setLoaded(true);
     }
-  }, []);
+  }, [startHistory]);
 
   const loadMoreThreads = useCallback(async () => {
     const cursor = threads.at(-1);
@@ -499,19 +564,12 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
 
   async function refreshSettings() {
     try {
-      const [p, r, u, rp] = await Promise.all([
+      const [p, u, rp] = await Promise.all([
         codeApi.listProviders(),
-        codeApi.listRunners().catch((err: unknown) => {
-          if (err instanceof CodeApiError && err.status === 404) return null;
-          throw err;
-        }),
         codeApi.getUsage(),
         codeApi.listRepos(),
       ]);
       setProviders(p);
-      setRunners(r ?? []);
-      setRunnersAvailable(r !== null);
-      if (r === null) setNewMode("agent37");
       setUsage(u);
       setRepos(rp);
     } catch (err) {
@@ -542,152 +600,231 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     void refreshAll();
   }, [refreshAll]);
 
+  const prefetchIds = threads.slice(0, 4).map(thread => thread.id).join(",");
   useEffect(() => {
-    if (view === "settings" || showNewModal) void refreshSettings();
-  }, [view, showNewModal]);
+    if (timing.enabled) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const id of prefetchIds.split(",").filter(Boolean)) {
+          if (cancelled) return;
+          const key = me.user.id + ":" + id;
+          if (id === activeId || replayCache.get(key)) continue;
+          try {
+            const page = await historyRequests.get(id, () => codeApi.threadEvents(id, undefined, undefined, undefined, "low"));
+            if (!cancelled && activeIdRef.current !== id && !replayCache.get(key)) replayCache.set(key, historySnapshot(page));
+          } catch { /* Prefetch is optional. */ }
+        }
+      })();
+    }, 750);
+    return () => { window.clearTimeout(timer); cancelled = true; };
+  }, [prefetchIds, activeId, me.user.id, replayCache, historyRequests, timing]);
 
   useEffect(() => {
+    if (view === "settings") void refreshSettings();
+  }, [view]);
+
+  useLayoutEffect(() => {
     if (!activeId) return;
+    const cacheKey = me.user.id + ":" + activeId;
+    const cached = coldTiming ? undefined : replayCache.get(cacheKey);
+    timing.cacheUsed(activeId, !!cached);
+    const abort = new AbortController();
+    let allEvents = cached?.events.slice() ?? [];
+    let maxStoredSeq = allEvents.reduce((max, event) => Math.max(max, event.seq), 0);
+    const seen = new Set(allEvents.filter(event => event.seq > 0).map(event => event.seq));
+    let currentLiveText = cached?.liveText ?? "";
+    let currentApproval = cached?.approval ?? null;
+    let size = cached?.size ?? 0;
+    let hasMore = cached?.hasMore ?? false;
+    let beforeSeq = cached?.nextBeforeSeq ?? null;
+    let ready = !!cached;
+    let cancelled = false;
+    let olderBusy = false;
+    let source: EventSource | undefined;
+    let frame: number | undefined;
+    let completionTimer: number | undefined;
+    const earlyEvents: StreamEvent[] = [];
     setTarget(undefined);
-    setEvents([]);
-    setSentPrompts(sessionPromptsRef.current.get(activeId) ?? []);
-    setLiveText("");
-    setApproval(null);
+    const initialEvents = allEvents.slice();
+    if (cached) timing.expectCommit(activeId, initialEvents);
+    setEvents(initialEvents);
+    setLiveText(currentLiveText);
+    setApproval(currentApproval);
+    approvalRef.current = currentApproval;
+    setHasOlderEvents(hasMore);
+    setOlderLoading(false);
+    setHistoryLoadingThread(!ready);
+    setEventHistoryError(null);
+    setWsState("connecting");
     setDiff(null);
     setDiffLoading(false);
     setDiffError(null);
     diffRequestRef.current++;
     manualDiffRef.current = null;
     setRewindPending(null);
-    lastSeqRef.current = 0;
+    lastSeqRef.current = cached?.lastSeq ?? 0;
 
-    let cancelled = false;
-    let retryMs = 1000;
-    let timer: number | undefined;
-    let frame: number | undefined;
-    let completionTimer: number | undefined;
-    let currentLiveText = "";
-    let bufferedEvents: StreamEvent[] = [];
-    let bufferedState: string | undefined;
-
-    // Replay can contain thousands of frames. Fold each animation frame into
-    // one React update to avoid rebuilding the entire timeline per event.
-    function flushEvents() {
+    function flush() {
       frame = undefined;
-      const batch = bufferedEvents;
-      bufferedEvents = [];
-      if (batch.length) setEvents((previous) => [...previous, ...batch]);
-      if (bufferedState !== undefined) {
-        const state = bufferedState;
-        bufferedState = undefined;
-        setThreads((previous) => previous.map((thread) => thread.id === activeId ? { ...thread, agent_state: state } : thread));
+      if (cancelled) return;
+      setEvents(allEvents.slice());
+      setLiveText(currentLiveText);
+      approvalRef.current = currentApproval;
+      setApproval(currentApproval);
+    }
+    function schedule() {
+      if (frame === undefined) frame = window.requestAnimationFrame(flush);
+    }
+    function applyEvent(event: StreamEvent, live: boolean) {
+      if (event.seq > 0 && seen.has(event.seq)) return;
+      if (event.seq > 0) seen.add(event.seq);
+      const p = event.payload;
+      size += JSON.stringify(event).length;
+      if (activeId && event.kind === "user_prompt" && p.request_id) {
+        const requestId = String(p.request_id);
+        removePending(activeId, new Set([requestId]));
       }
-    }
-
-    function connect() {
-      if (cancelled || !activeId) return;
-      setWsState((prev) => (prev === "open" ? "reconnecting" : "connecting"));
-      const ws = new WebSocket(codeApi.threadWsUrl(activeId, lastSeqRef.current));
-      wsRef.current = ws;
-      socketThreadRef.current = activeId;
-      ws.onopen = () => {
-        retryMs = 1000;
-        setWsState("open");
-      };
-      ws.onmessage = (msg) => {
-        if (cancelled || socketThreadRef.current !== activeId) return;
-        try {
-          let ev = JSON.parse(msg.data as string) as StreamEvent;
-          if (ev.kind === "error") setRewindPending(null);
-          if (ev.seq > lastSeqRef.current) lastSeqRef.current = ev.seq;
-          if (ev.kind === "error" && ev.seq === 0 && String(ev.payload.message ?? "").includes("Runner is offline")) {
-            const pending = unacknowledgedPromptRef.current;
-            if (pending?.threadId === activeId) {
-              unacknowledgedPromptRef.current = null;
-              setPrompt((draft) => draft && draft !== pending.text ? `${pending.text}\n\n${draft}` : pending.text);
-              setSentPrompts((prev) => {
-                return prev.filter((p) => p.requestId !== pending.requestId);
-              });
-            }
-            setError("The runner is offline. Your draft is preserved. Try sending again.");
-            return;
-          }
-          if (ev.kind !== "error") unacknowledgedPromptRef.current = null;
-          if (ev.kind === "user_prompt" && ev.payload.request_id) {
-            const requestId = String(ev.payload.request_id);
-            setSentPrompts((prev) => prev.filter((prompt) => prompt.requestId !== requestId));
-          }
-          if (ev.kind === "text_delta") {
-            currentLiveText += String(ev.payload.text ?? "");
-            setLiveText(currentLiveText);
-            return;
-          }
-          if (ev.kind === "thinking_delta") {
-            // Reasoning deltas can contain private model reasoning.
-            return;
-          }
-          // Keep public intermediate text with its tool, separate from the final answer.
-          if (ev.kind === "tool_start" && currentLiveText.trim()) {
-            ev = { ...ev, payload: { ...ev.payload, progress: currentLiveText.trim() } };
-            currentLiveText = "";
-            setLiveText("");
-          }
-          if (ev.kind === "done") {
-            currentLiveText = "";
-            setLiveText("");
-            if (completionTimer !== undefined) window.clearTimeout(completionTimer);
-            completionTimer = window.setTimeout(() => {
-              setDiffRevision((revision) => revision + 1);
-              void refreshAll();
-            }, 250);
-          }
-          if (ev.kind === "error") { currentLiveText = ""; setLiveText(""); }
-          if (ev.kind === "rewound") setDiffRevision((revision) => revision + 1);
-          if (ev.kind === "state_changed" && ev.payload.state) {
-            const state = String(ev.payload.state);
-            if (state === "idle") { currentLiveText = ""; setLiveText(""); }
-            bufferedState = state;
-          }
-          if (ev.kind === "approval_required") {
-            setApproval({
-              id: String(ev.payload.id ?? ""),
-              name: String(ev.payload.name ?? ""),
-              risk: String(ev.payload.risk ?? "write"),
-              preview: String(ev.payload.preview ?? ""),
-            });
-          }
-          bufferedEvents.push(ev);
-          if (frame === undefined) frame = window.requestAnimationFrame(flushEvents);
-        } catch {
-          // ignore malformed frame
+      if (event.kind === "text_delta") {
+        currentLiveText += String(p.text ?? "");
+      } else if (event.kind !== "thinking_delta") {
+        // Keep public text from intermediate steps with its tool, separate from the final answer.
+        if (event.kind === "tool_start" && currentLiveText.trim()) {
+          event = { ...event, payload: { ...p, progress: currentLiveText.trim() } };
+          currentLiveText = "";
         }
-      };
-      ws.onclose = () => {
-        if (wsRef.current === ws) { wsRef.current = null; socketThreadRef.current = null; }
+        if (event.seq <= 0 || event.seq > maxStoredSeq) allEvents.push(event);
+        else allEvents = mergeThreadEvents(allEvents, [event]);
+        maxStoredSeq = Math.max(maxStoredSeq, event.seq);
+      }
+      if (event.kind === "done" || event.kind === "error" || (event.kind === "state_changed" && p.state === "idle")) {
+        currentLiveText = "";
+        currentApproval = null;
+      }
+      if (event.kind === "approval_required") {
+        currentApproval = { id: String(p.id ?? ""), name: String(p.name ?? ""), risk: String(p.risk ?? "write"), preview: String(p.preview ?? "") };
+      }
+      if (event.kind === "state_changed" && p.state) {
+        const state = String(p.state);
+        setThreads(previous => previous.map(thread => thread.id === activeId ? { ...thread, agent_state: state } : thread));
+      }
+      if (live && event.kind === "done") {
+        if (completionTimer !== undefined) window.clearTimeout(completionTimer);
+        completionTimer = window.setTimeout(() => {
+          setDiffRevision(revision => revision + 1);
+          void refreshAll();
+        }, 250);
+      }
+      if (live && event.kind === "rewound") setDiffRevision(revision => revision + 1);
+      if (event.kind === "error") setRewindPending(null);
+      approvalRef.current = currentApproval;
+      if (event.kind === "user_prompt") flush();
+      else schedule();
+    }
+    commandEventRef.current = event => {
+      if (cancelled) return;
+      if (!ready) earlyEvents.push(event);
+      else applyEvent(event, true);
+    };
+    clearApprovalRef.current = id => {
+      if (currentApproval?.id !== id) return;
+      currentApproval = null;
+      approvalRef.current = null;
+      schedule();
+    };
+    loadOlderRef.current = () => {
+      if (!ready || !hasMore || beforeSeq === null || olderBusy) return;
+      olderBusy = true;
+      setOlderLoading(true);
+      setEventHistoryError(null);
+      void codeApi.threadEvents(activeId, beforeSeq, abort.signal).then(page => {
         if (cancelled) return;
-        setWsState("reconnecting");
-        timer = window.setTimeout(() => {
-          retryMs = Math.min(retryMs * 2, 10000);
-          connect();
-        }, retryMs);
+        const el = streamRef.current;
+        if (el) scrollAnchorRef.current = { height: el.scrollHeight, top: el.scrollTop };
+        stickToBottom.current = false;
+        const older = page.events.filter(event => event.seq > 0 && !seen.has(event.seq));
+        allEvents = [...older, ...allEvents];
+        for (const event of page.events) if (event.seq > 0) { seen.add(event.seq); maxStoredSeq = Math.max(maxStoredSeq, event.seq); }
+        size += JSON.stringify(page.events).length;
+        hasMore = page.has_more && page.next_before_seq !== beforeSeq;
+        beforeSeq = page.next_before_seq;
+        setHasOlderEvents(hasMore);
+        setEvents(allEvents.slice());
+      }).catch(err => {
+        if (!cancelled) setEventHistoryError(err instanceof Error ? err.message : "Could not load older messages.");
+      }).finally(() => {
+        olderBusy = false;
+        if (!cancelled) setOlderLoading(false);
+      });
+    };
+    function connect() {
+      if (cancelled) return;
+      source = new EventSource(codeApi.threadStreamUrl(activeId!, lastSeqRef.current), { withCredentials: true });
+      source.onopen = () => { if (!cancelled) setWsState("open"); };
+      source.onerror = () => { if (!cancelled) setWsState("reconnecting"); };
+      source.onmessage = message => {
+        if (cancelled) return;
+        try {
+          const event: unknown = JSON.parse(message.data);
+          if (!isStreamEvent(event)) return;
+          if (event.seq > lastSeqRef.current) lastSeqRef.current = event.seq;
+          applyEvent(event, true);
+        } catch { /* Ignore malformed stream messages. */ }
       };
     }
-
-    connect();
+    const selectedRequest = selectedRequestRef.current?.id === activeId ? selectedRequestRef.current.promise : undefined;
+    if (selectedRequest) selectedRequestRef.current = null;
+    if (cached) connect();
+    else void (selectedRequest ?? historyRequests.get(activeId, () =>
+      timing.request(activeId, "selection", mark => codeApi.threadEvents(activeId, undefined, undefined, mark, "high"))
+    )).then(page => {
+      if (cancelled) return;
+      const snapshot = historySnapshot(page);
+      allEvents = snapshot.events.slice();
+      for (const event of allEvents) if (event.seq > 0) { seen.add(event.seq); maxStoredSeq = Math.max(maxStoredSeq, event.seq); }
+      currentLiveText = snapshot.liveText;
+      currentApproval = snapshot.approval;
+      size = snapshot.size;
+      hasMore = snapshot.hasMore;
+      beforeSeq = snapshot.nextBeforeSeq;
+      lastSeqRef.current = snapshot.lastSeq;
+      ready = true;
+      setHasOlderEvents(hasMore);
+      setHistoryLoadingThread(false);
+      const loadedEvents = allEvents.slice();
+      timing.expectCommit(activeId, loadedEvents);
+      setEvents(loadedEvents);
+      setLiveText(currentLiveText);
+      approvalRef.current = currentApproval;
+      setApproval(currentApproval);
+      const acknowledged = new Set(allEvents.filter(event => event.kind === "user_prompt").map(event => String(event.payload.request_id ?? "")));
+      if (acknowledged.size) removePending(activeId, acknowledged);
+      for (const event of earlyEvents) applyEvent(event, true);
+      connect();
+    }).catch(err => {
+      if (cancelled) return;
+      setHistoryLoadingThread(false);
+      setEventHistoryError(err instanceof Error ? err.message : "Could not load thread history.");
+    });
     return () => {
       cancelled = true;
-      sessionPromptsRef.current.set(activeId, sentPromptsRef.current);
-      if (timer !== undefined) window.clearTimeout(timer);
+      abort.abort();
+      if (ready && !coldTiming) replayCache.set(cacheKey, {
+        events: allEvents.filter(event => event.seq > 0), lastSeq: lastSeqRef.current, size,
+        hasMore, nextBeforeSeq: beforeSeq, liveText: currentLiveText, approval: currentApproval,
+      });
       if (frame !== undefined) window.cancelAnimationFrame(frame);
       if (completionTimer !== undefined) window.clearTimeout(completionTimer);
-      wsRef.current?.close();
-      wsRef.current = null;
-      socketThreadRef.current = null;
+      source?.close();
+      commandEventRef.current = null;
+      clearApprovalRef.current = null;
+      loadOlderRef.current = null;
+      scrollAnchorRef.current = null;
     };
-  }, [activeId, refreshAll]);
+  }, [activeId, me.user.id, replayCache, historyRequests, refreshAll, historyRetry, timing, coldTiming]);
 
   useEffect(() => {
-    if (!activeId || wsState !== "open" || !activeThread || manualDiffRef.current !== null || (activeThread.runner_mode === "agent37" && activeThread.sandbox_state !== "running")) return;
+    if (!activeId || wsState !== "open" || !activeThread || manualDiffRef.current !== null || activeThread.runner_mode !== "agent37" || activeThread.sandbox_state !== "running") return;
     let cancelled = false;
     const request = ++diffRequestRef.current;
     void codeApi.getDiff(activeId).then((result) => {
@@ -698,36 +835,39 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     return () => { cancelled = true; };
   }, [activeId, wsState, activeThread?.runner_mode, activeThread?.sandbox_state, diffRevision]);
 
-  const sendCmd = useCallback((cmd: Record<string, unknown>) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || socketThreadRef.current !== activeIdRef.current) {
-      setError("The thread connection is unavailable. Try again when it reconnects.");
+  const sendCmd = useCallback(async (cmd: Record<string, unknown>) => {
+    const id = activeIdRef.current;
+    if (!id) return false;
+    setError(null);
+    try {
+      const result = await codeApi.threadCommand(id, cmd);
+      if (activeIdRef.current === id && result.event && isStreamEvent(result.event)) commandEventRef.current?.(result.event);
+      return true;
+    } catch (err) {
+      if (activeIdRef.current === id) setError(friendlyError(err instanceof Error ? err.message : "Could not send command."));
       return false;
     }
-    setError(null);
-    wsRef.current.send(JSON.stringify(cmd));
-    return true;
   }, []);
 
   const ensureRunnerReady = useCallback(async (thread: ThreadRow, reportProgress = true) => {
-    if (thread.runner_mode !== "agent37") return;
+    if (thread.runner_mode !== "agent37") throw new Error("This thread is read-only.");
     const existing = readinessRef.current.get(thread.id);
     if (existing) {
-      if (reportProgress) setSendPhase("connecting");
+      if (reportProgress) setDelivery({ id: thread.id, phase: "connecting" });
       return existing;
     }
     const operation = (async () => {
       const alreadyReady = thread.sandbox_state === "running" && (await codeApi.threadReady(thread.id)).ready;
-      if (!alreadyReady) {
-        if (reportProgress && activeIdRef.current === thread.id) setSendPhase("waking");
-        try {
-          await codeApi.wakeThread(thread.id);
-        } catch (err) {
-          if (err instanceof Error && err.message.includes("compute_disk_limit")) void openDiskRecovery();
-          throw err;
-        }
-        setThreads((prev) => prev.map((t) => t.id === thread.id ? { ...t, sandbox_state: "running" } : t));
+      if (alreadyReady) return;
+      if (reportProgress && activeIdRef.current === thread.id) setDelivery({ id: thread.id, phase: "waking" });
+      try {
+        await codeApi.wakeThread(thread.id);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes("compute_disk_limit")) void openDiskRecovery();
+        throw err;
       }
-      if (reportProgress && activeIdRef.current === thread.id) setSendPhase("connecting");
+      setThreads((prev) => prev.map((t) => t.id === thread.id ? { ...t, sandbox_state: "running" } : t));
+      if (reportProgress && activeIdRef.current === thread.id) setDelivery({ id: thread.id, phase: "connecting" });
       for (let attempt = 0; attempt < 45 && activeIdRef.current === thread.id; attempt++) {
         if ((await codeApi.threadReady(thread.id)).ready) return;
         await new Promise<void>((resolve) => window.setTimeout(resolve, 1000));
@@ -744,26 +884,50 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       const clean = text.trim();
       const thread = activeThreadRef.current;
       if (!clean || !thread || sendingRef.current) return false;
+      const requestId = crypto.randomUUID();
+      const pending = { text: clean, afterEvent: eventCountRef.current, requestId };
       sendingRef.current = true;
+      stickToBottom.current = true;
       setError(null);
+      setDelivery({ id: thread.id, phase: thread.sandbox_state === "running" ? "sending" : "waking" });
+      setPendingByThread(previous => ({
+        ...previous, [thread.id]: [...(previous[thread.id] ?? []), pending],
+      }));
+      let sent = false;
       try {
         await ensureRunnerReady(thread);
         if (activeIdRef.current !== thread.id) return false;
-        const requestId = crypto.randomUUID();
-        if (!sendCmd({ kind: "prompt", text: clean, request_id: requestId })) return false;
+        setDelivery({ id: thread.id, phase: "sending" });
         setDiff(null);
-        unacknowledgedPromptRef.current = { threadId: thread.id, text: clean, requestId };
-        setSentPrompts((prev) => [...prev, { text: clean, afterEvent: eventCountRef.current, requestId }]);
-        return true;
+        const selection = selections[thread.id];
+        sent = await sendCmd({ kind: "prompt", text: clean, request_id: requestId, selection });
+        if (sent && thread.title === "New thread") {
+          // Resolve only after acceptance. A manual rename during this fetch wins.
+          void codeApi.getThread(thread.id).then(updated => {
+            setThreads(rows => rows.map(row => row.id === thread.id && row.title === thread.title
+              ? { ...row, title: updated.title } : row));
+          }).catch(() => { /* The normal history refresh also resolves the title. */ });
+        }
+        if (sent && selection) {
+          setThreads(rows => rows.map(row => row.id === thread.id
+            ? { ...row, model: selection.model, reasoning_effort: selection.effort } : row));
+          setSelections(previous => {
+            const next = { ...previous };
+            delete next[thread.id];
+            return next;
+          });
+        }
+        return sent;
       } catch (err) {
         if (activeIdRef.current === thread.id) setError(friendlyError(err instanceof Error ? err.message : "Could not send message. Try again."));
         return false;
       } finally {
+        if (!sent) removePending(thread.id, new Set([requestId]));
         sendingRef.current = false;
-        setSendPhase(null);
+        setDelivery(null);
       }
     },
-    [ensureRunnerReady, sendCmd],
+    [ensureRunnerReady, sendCmd, selections, removePending],
   );
 
   async function rewindTurn(id: string) {
@@ -773,32 +937,35 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     sendingRef.current = true;
     setError(null);
     try {
-      await ensureRunnerReady(thread);
-      if (activeIdRef.current === thread.id && sendCmd({ kind: "rewind", steps: 1 })) setRewindPending(id);
+      setDelivery({ id: thread.id, phase: "rewinding" });
+      await ensureRunnerReady(thread, false);
+      if (activeIdRef.current === thread.id) {
+        setRewindPending(id);
+        if (!await sendCmd({ kind: "rewind", steps: 1 }) && activeIdRef.current === thread.id) setRewindPending(null);
+      }
     } catch (err) {
       if (activeIdRef.current === thread.id) setError(friendlyError(err instanceof Error ? err.message : "Could not rewind turn."));
     } finally {
       sendingRef.current = false;
-      setSendPhase(null);
+      setDelivery(null);
     }
   }
 
   useEffect(() => {
-    if (sendingRef.current || wsState !== "open" || !activeId || queuedPromptRef.current?.threadId !== activeId || socketThreadRef.current !== activeId || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    if (sendingRef.current || !activeId || queuedPromptRef.current?.threadId !== activeId) return;
     const text = queuedPromptRef.current.text;
     queuedPromptRef.current = null;
-    setPrompt(text);
     void sendPromptText(text).then((sent) => {
-      if (sent) setPrompt((draft) => draft === text ? "" : draft);
+      if (!sent) setDrafts(previous => restoreDraft(previous, activeId, text));
     });
-  }, [activeId, wsState, sendPhase, sendPromptText]);
+  }, [activeId, wsState, delivery, sendPromptText]);
 
-  async function allThreadsForActions(): Promise<ThreadRow[]> {
+  async function allThreadsForActions(repoId?: string): Promise<ThreadRow[]> {
     const result: ThreadRow[] = [];
     const seen = new Set<string>();
     let cursor: ThreadRow | undefined;
     for (;;) {
-      const page = await codeApi.listThreads(cursor);
+      const page = await codeApi.listThreads(cursor, repoId);
       const fresh = page.filter((thread) => !seen.has(thread.id));
       fresh.forEach((thread) => seen.add(thread.id));
       result.push(...fresh);
@@ -937,11 +1104,17 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     return () => { document.removeEventListener("keydown", trap); previous?.focus(); };
   }, [deleteTarget, diskRecovery]);
 
-  async function handleCreateThread() {
+  function rememberRepo(saved: RepoRow) {
+    setRepos(rows => [saved, ...rows.filter(repo => repo.id !== saved.id)]);
+  }
+
+  async function handleCreateThread(project?: RepoRow) {
     setCreating(true);
     setError(null);
     try {
-      const existing = findSavedRepo(repos, newRepoSlug);
+      const existing = project ?? findSavedRepo(repos, newRepoSlug);
+      const matches = (row: ThreadRow) => row.repo_id === project?.id && row.runner_mode === "agent37";
+      const previous = project && (threads.find(matches) ?? (hasMoreThreads ? (await allThreadsForActions(project.id)).find(matches) : undefined));
       let repoId: string | null = existing?.id ?? null;
       if (!repoId && cleanRepoName(newRepoSlug).includes("/")) {
         const saved = await codeApi.upsertRepo({
@@ -949,26 +1122,31 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           full_name: cleanRepoName(newRepoSlug),
           default_branch: newBranch.trim() || "main",
         });
+        rememberRepo(saved);
         repoId = saved.id;
       }
       const created = await codeApi.createThread({
-        title: newTitle.trim() || existing?.full_name || cleanRepoName(newRepoSlug) || `Thread ${threads.length + 1}`,
+        title: project ? undefined : newTitle.trim() || undefined,
         repo_id: repoId,
-        base_branch: newBranch.trim() || "main",
-        runner_mode: newMode,
-        compute_weight: newMode === "agent37" ? newWeight : undefined,
-        compute_auto_delete: newMode === "agent37" && temporaryWorkspace,
-        provider: newProvider,
-        model: newModel,
-        reasoning_effort: newEffort,
+        base_branch: project ? previous?.base_branch || project.default_branch || "main" : newBranch.trim() || "main",
+        runner_mode: "agent37",
+        compute_weight: project ? Math.min(previous?.compute_weight ?? 1, maxWeight) : newWeight,
+        compute_auto_delete: !project && temporaryWorkspace,
+        provider: previous?.provider ?? newProvider,
+        model: previous?.model ?? newModel.trim(),
+        reasoning_effort: previous?.reasoning_effort ?? newEffort,
       });
-      if (newPrompt.trim()) queuedPromptRef.current = { threadId: created.id, text: newPrompt.trim() };
+      if (!project && newPrompt.trim()) queuedPromptRef.current = { threadId: created.id, text: newPrompt.trim() };
+      setMobilePane("chat");
+      requestAnimationFrame(() => composerRef.current?.focus());
       setThreads((prev) => [created, ...prev]);
       setActiveId(created.id);
       setShowNewModal(false);
-      setNewPrompt("");
-      setNewTitle("");
-      setTemporaryWorkspace(false);
+      if (!project) {
+        setNewPrompt("");
+        setNewTitle("");
+        setTemporaryWorkspace(false);
+      }
       setView("threads");
     } catch (err) {
       if (err instanceof Error && err.message.includes("compute_disk_limit")) {
@@ -1002,10 +1180,10 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   }
 
   const timeline = useMemo(() => buildTimeline(events, sentPrompts), [events, sentPrompts]);
+  const archived = activeThread?.runner_mode === "local";
   const isRunning = !!activeThread
-    && (activeThread.runner_mode === "local" || activeThread.sandbox_state === "running")
-    && wsState === "open"
-    && ["running", "streaming", "awaiting_approval"].includes(activeThread.agent_state);
+    && !archived && activeThread.sandbox_state === "running"
+    && ["running", "streaming", "running_tools", "compacting", "awaiting_approval"].includes(activeThread.agent_state);
   const findings = useFindings(activeId ?? "", timeline, diff, sendPromptText, isRunning || !!sendPhase, diffLoading, () => void handleRefreshDiff());
 
   if (unauth) {
@@ -1072,7 +1250,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             <button
               type="button"
               className="code-btn primary"
-              onClick={() => { setError(null); setShowNewModal(true); }}
+              onClick={() => setShowNewModal(true)}
             >
               <CodeIcon name="plus" size={16} /> New thread
             </button>
@@ -1096,9 +1274,21 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             loadingMore={historyLoading}
             error={historyError}
             onLoadMore={() => void loadMoreThreads()}
+            creating={creating}
+            onNewThread={(repo) => void handleCreateThread(repo)}
+            onRenameThread={async (id, title) => {
+              await codeApi.renameThread(id, title);
+              const rename = (rows: ThreadRow[]) => rows.map(row => row.id === id ? { ...row, title } : row);
+              setThreads(rename);
+              setRecoveryThreads(rename);
+            }}
             onDeleteThread={requestDeleteThread}
             onDeleteProject={(name) => void requestDeleteProject(name)}
             onSelect={(id) => {
+              if (id !== activeIdRef.current) {
+                timing.select(id);
+                startHistory(id);
+              }
               setActiveId(id);
               setView("threads");
               setMobilePane("chat");
@@ -1128,6 +1318,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               providers={providers}
               repos={repos}
               onProviderSaved={refreshAll}
+              onRepoSaved={rememberRepo}
               onThreadStarted={(thread, initialPrompt) => {
                 if (initialPrompt) queuedPromptRef.current = { threadId: thread.id, text: initialPrompt };
                 setThreads((prev) => [thread, ...prev]);
@@ -1160,7 +1351,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     className={`code-file-chip${theme === t ? " is-active" : ""}`}
                     onClick={() => setTheme(t)}
                   >
-                    {t}
+                    {t === "latte" ? "Catppuccin Latte" : t}
                   </button>
                 ))}
               </div>
@@ -1280,55 +1471,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               ))}
             </section>
 
-            {runnersAvailable && (
-            <section className="code-section">
-              <h3>Local Runners (<code className="code-inline">ruy runner</code>)</h3>
-              <div className="code-row" style={{ marginBottom: 12 }}>
-                <input
-                  className="code-input"
-                  placeholder="Runner name (e.g. macbook-pro)"
-                  value={newRunnerName}
-                  onChange={(e) => setNewRunnerName(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="code-btn primary"
-                  onClick={async () => {
-                    if (!newRunnerName.trim()) return;
-                    const res = await codeApi.createRunner(newRunnerName.trim());
-                    setCreatedRunnerToken(res.token);
-                    setNewRunnerName("");
-                    await refreshSettings();
-                  }}
-                >
-                  Create Token
-                </button>
-              </div>
-              {createdRunnerToken && (
-                <div className="code-card tool" style={{ marginBottom: 12 }}>
-                  {`ruy runner --connect wss://${location.host}/code/api/ws/runner --token ${createdRunnerToken} --thread-id <THREAD_ID>`}
-                </div>
-              )}
-              {runners.map((r) => (
-                <div key={r.id} className="code-row" style={{ justifyContent: "space-between", padding: "6px 0" }}>
-                  <span>
-                    {r.name} <span className="code-pill">{r.status}</span>
-                  </span>
-                  <button
-                    type="button"
-                    className="code-btn danger"
-                    onClick={async () => {
-                      await codeApi.deleteRunner(r.id);
-                      await refreshSettings();
-                    }}
-                  >
-                    Revoke
-                  </button>
-                </div>
-              ))}
-            </section>
-            )}
-
             {usage && (
               <section className="code-section">
                 <h3>Usage &amp; Credits</h3>
@@ -1359,14 +1501,14 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     </button>
                   )}
                   <strong className="code-topbar-title">{activeThread?.title ?? "Workspace"}</strong>
-                  {activeThread && (
+                  {activeThread && !archived && (
                     <span className="code-topbar-meta" role="img" title={`Sandbox ${activeThread.sandbox_state}; connection ${wsState}`} aria-label={`Sandbox ${activeThread.sandbox_state}; connection ${wsState}`}>
                       <span className={`code-connection-dot ${wsState === "open" ? "is-connected" : ""}`} />
                       <span className="code-topbar-status-text">{wsState === "open" ? `Sandbox ${activeThread.sandbox_state}` : wsState}</span>
                     </span>
                   )}
                 </div>
-                {activeThread && (
+                {activeThread && !archived && (
                   <div className="code-row">
                     <button
                       type="button"
@@ -1388,7 +1530,20 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 const el = e.currentTarget;
                 stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
               }}>
-                {!events.length && !sentPrompts.length && !liveText && !approval && !error && (
+                {hasOlderEvents && <div className="code-row">
+                  <button type="button" className="code-btn" disabled={olderLoading} onClick={() => loadOlderRef.current?.()}>
+                    {olderLoading ? "Loading older messages…" : "Load older messages"}
+                  </button>
+                </div>}
+                {historyLoadingThread && !sentPrompts.length && <div className="code-progress" role="status"><span aria-hidden="true" />Loading conversation</div>}
+                {eventHistoryError && <div className="code-card approval" role="alert">
+                  {eventHistoryError}{" "}
+                  <button type="button" className="code-btn" onClick={() => {
+                    if (hasOlderEvents) loadOlderRef.current?.();
+                    else setHistoryRetry(value => value + 1);
+                  }}>Retry</button>
+                </div>}
+                {!archived && !historyLoadingThread && !eventHistoryError && !events.length && !sentPrompts.length && !liveText && !approval && !error && (
                   <div className="code-welcome">
                     <div className="code-welcome-mark"><CodeIcon name="terminal" size={30} /></div>
                     <div className="code-welcome-kicker">Prefill Code</div>
@@ -1407,22 +1562,22 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     </div>
                   </div>
                 )}
-                {error && <div className="code-card approval" role="alert">{error}</div>}
                 {groups.map((group, index) => {
                   const item = group[0];
-
                   return item.kind === "user" ? (
                     <div key={item.id} className="code-card user">
                       {item.body}
                     </div>
                   ) : item.kind === "tool" ? (
-                    <ToolActivity key={item.id} items={group} elapsed={groups[index + 1]?.[0].elapsed} live={index === groups.length - 1 && isRunning} />
+                    <ToolActivity key={item.id} items={group} elapsed={groups[index + 1]?.[0].elapsed}
+                      live={index === groups.length - 1 && isRunning} />
                   ) : item.kind === "assistant" ? (
                     <div key={item.id} className="code-response-turn">
-                      {item.elapsed && groups[index - 1]?.[0].kind !== "tool" && <div className="response-duration">{item.elapsed}</div>}
+                      {item.elapsed && groups[index - 1]?.[0].kind !== "tool" &&
+                        <div className="response-duration">{item.elapsed}</div>}
                       <ResponseCard text={item.body} stats={item.stats} />
                       {!!item.changes?.length && <TurnChanges changes={item.changes} patches={item.patches} />}
-                      {item.id === lastResponse && !isRunning && rewindPending !== item.id && (
+                      {!archived && item.id === lastResponse && !isRunning && rewindPending !== item.id && (
                         <button type="button" className="code-turn-action" disabled={!!sendPhase} onClick={() => void rewindTurn(item.id)}>Undo turn</button>
                       )}
                     </div>
@@ -1430,12 +1585,19 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     <StatusCard key={item.id} title={item.title} body={item.body} />
                   );
                 })}
-                {!error && !approval && !liveText && isRunning && timeline.at(-1)?.status !== "running" &&
-                  activeThread?.agent_state !== "awaiting_approval" && <Thinking key={activeThread?.id} />}
+                {error && <div className="code-card approval" role="alert">{error}</div>}
+                {!error && !approval && !liveText && (sendPhase || sentPrompts.length > 0 || (isRunning && timeline.at(-1)?.status !== "running")) && (
+                  !sendPhase && activeThread?.agent_state === "streaming" ? <Thinking key={activeThread.id} /> :
+                  <div className="code-progress" role="status">
+                    <span aria-hidden="true" />
+                    {sendPhase === "waking" ? "Starting workspace" : sendPhase === "connecting" ? "Preparing workspace"
+                      : sendPhase === "rewinding" ? "Restoring checkpoint" : sendPhase === "sending" ? "Sending" : "Working"}
+                  </div>
+                )}
                 {liveText && (
                   <ResponseCard text={liveText} streaming />
                 )}
-                {activeThread?.pr_number && activeThread.pr_url?.startsWith("https://github.com/") && (
+                {!archived && activeThread?.pr_number && activeThread.pr_url?.startsWith("https://github.com/") && (
                   <div className="code-row code-thread-pr">
                     <a href={activeThread.pr_url} target="_blank" rel="noreferrer">Pull request #{activeThread.pr_number} ↗</a>
                     <button type="button" className="code-turn-action" onClick={() => {
@@ -1448,7 +1610,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   setRightTab("review");
                   openInspector();
                 }} />}
-                {approval && (
+                {!archived && approval && (
                   <div className="code-card approval">
                     <div className="code-label">Approval required · {approval.risk}</div>
                     <div style={{ margin: "6px 0 10px", fontFamily: "var(--font-mono)", fontSize: 12.5 }}>
@@ -1458,9 +1620,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                       <button
                         type="button"
                         className="code-btn primary"
-                        onClick={() => {
-                          sendCmd({ kind: "approve", tool_use_id: approval.id });
-                          setApproval(null);
+                        onClick={async () => {
+                          if (await sendCmd({ kind: "approve", tool_use_id: approval.id })) clearApprovalRef.current?.(approval.id);
                         }}
                       >
                         Allow once
@@ -1468,9 +1629,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                       <button
                         type="button"
                         className="code-btn"
-                        onClick={() => {
-                          sendCmd({ kind: "approve_session", tool_use_id: approval.id });
-                          setApproval(null);
+                        onClick={async () => {
+                          if (await sendCmd({ kind: "approve_session", tool_use_id: approval.id })) clearApprovalRef.current?.(approval.id);
                         }}
                       >
                         Allow session
@@ -1478,9 +1638,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                       <button
                         type="button"
                         className="code-btn danger"
-                        onClick={() => {
-                          sendCmd({ kind: "deny", tool_use_id: approval.id, reason: "Denied by user" });
-                          setApproval(null);
+                        onClick={async () => {
+                          if (await sendCmd({ kind: "deny", tool_use_id: approval.id, reason: "Denied by user" })) clearApprovalRef.current?.(approval.id);
                         }}
                       >
                         Deny
@@ -1490,13 +1649,17 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 )}
               </div>
 
-              <form
+              {archived ? <div className="code-composer">Read-only history. Start a cloud thread from the sidebar.</div> : <form
                 className="code-composer"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!prompt.trim()) return;
+                  if (!prompt.trim() || (activeId && selections[activeId] && !selections[activeId].model.trim())) return;
+                  if (!activeId || sendingRef.current) return;
                   const submitted = prompt;
-                  if (await sendPromptText(submitted)) setPrompt((draft) => draft === submitted ? "" : draft);
+                  setPrompt("");
+                  if (!await sendPromptText(submitted)) {
+                    setDrafts(previous => restoreDraft(previous, activeId, submitted));
+                  }
                 }}
               >
                 <div className="code-compose-box">
@@ -1516,17 +1679,25 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     }}
                   />
                   <div className="code-compose-footer">
-                    <span role="status">{sendPhase === "waking" ? "Waking sandbox…" : sendPhase === "connecting" ? "Connecting to sandbox…" : activeThread ? `${activeThread.model} · ${activeThread.reasoning_effort === "off" ? "default effort" : activeThread.reasoning_effort + " effort"}` : "No thread selected"}</span>
+                    {!activeThread ? (
+                      <span>No thread selected</span>
+                    ) : (
+                      <fieldset className="code-compose-model" disabled={isRunning || !!sendPhase} key={activeThread.id}>
+                        <ModelPicker compact providers={providers}
+                          value={selections[activeThread.id] ?? { provider: activeThread.provider, model: activeThread.model, effort: activeThread.reasoning_effort }}
+                          onChange={choice => setSelections(prev => ({ ...prev, [activeThread.id]: choice }))} />
+                      </fieldset>
+                    )}
                     <div className="code-row">
                       {isRunning && <button type="button" className="code-btn" onClick={() => sendCmd({ kind: "cancel" })}>Stop</button>}
-                      <button type="submit" className="code-send" aria-label="Send message" disabled={!prompt.trim() || !activeThread || !!sendPhase}>
+                      <button type="submit" className="code-send" aria-label="Send message" disabled={!prompt.trim() || !activeThread || !!delivery || !(selections[activeThread.id]?.model ?? activeThread.model).trim()}>
                         <CodeIcon name="arrow" size={17} />
                       </button>
                     </div>
                   </div>
                 </div>
                 <div className="code-compose-hint">Enter to send <span>·</span> Shift + Enter for a new line</div>
-              </form>
+              </form>}
             </main>
 
             {inspectorOpen && <button type="button" className="code-inspector-backdrop" tabIndex={-1} aria-label="Close review panel" onClick={closeInspector} />}
@@ -1564,7 +1735,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     Live Portal
                   </button>
                 </div>
-                {activeThread?.repo_id && <PrPanel latestResponse={[...timeline].reverse().find(item => item.kind === "assistant")?.body} key={activeThread.id} thread={activeThread} diff={diff} onSendReview={sendPromptText} onCreated={refreshAll} />}
+                {!archived && activeThread?.repo_id && <PrPanel latestResponse={[...timeline].reverse().find(item => item.kind === "assistant")?.body} key={activeThread.id} thread={activeThread} diff={diff} onSendReview={sendPromptText} onCreated={refreshAll} />}
                 {rightTab === "review" && <button type="button" className="code-mini-btn code-expand" onClick={() => setExpanded(v => !v)}
                   aria-label={expanded ? "Restore review panel" : "Expand review panel"} title={expanded ? "Restore review panel" : "Expand review panel"}>
                   <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -1575,7 +1746,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   <CodeIcon name="close" size={16} />
                 </button>
               </div>
-              {rightTab === "review" ? (
+              {archived ? <p className="code-sidebar-empty">Review is unavailable for archived threads.</p> : rightTab === "review" ? (
                 <ReviewPanel reviewerInitial={me.user.email[0]} key={activeId} threadId={activeId ?? undefined} expanded={expanded} target={target} renderFinding={findings.render} findingKeys={findings.keys}
                   diff={diff}
                   loading={diffLoading}
@@ -1626,6 +1797,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           </button>
           <button
             type="button"
+            disabled={archived}
             className={`code-mobile-tab${view === "threads" && mobilePane === "inspector" ? " is-active" : ""}`}
             onClick={() => {
               setView("threads");
@@ -1654,6 +1826,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     <div className="code-disk-details">
                     <button type="button" className="code-workspace-link" onClick={() => {
                       setDiskRecovery(false);
+                      if (thread.id !== activeIdRef.current) { timing.select(thread.id); startHistory(thread.id); }
                       setActiveId(thread.id);
                       setThreads(list => list.some(t => t.id === thread.id) ? list : [...list, thread].sort(newestThreadFirst));
                       setView("threads");
@@ -1675,7 +1848,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               {deleteError && <p role="alert">{deleteError}</p>}
               <div className="code-row" style={{ justifyContent: "flex-end" }}>
                 <button type="button" className="code-btn" onClick={() => { setDiskRecovery(false); setDeleteError(null); }}>Close</button>
-                <button type="button" className="code-btn primary" onClick={() => { setDiskRecovery(false); setDeleteError(null); setError(null); setShowNewModal(true); }}>Return to new thread</button>
+                <button type="button" className="code-btn primary" onClick={() => { setDiskRecovery(false); setDeleteError(null); setShowNewModal(true); }}>Return to new thread</button>
               </div>
             </div>
           </div>
@@ -1702,30 +1875,9 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               <h2 id="code-new-thread-title">New coding thread</h2>
               <p className="code-modal-description">Choose a workspace and model for your coding task.</p>
               <label className="code-field-label">
-                Thread title <span>(optional, visible in history)</span>
-                <input className="code-input" value={newTitle} maxLength={100} onChange={(e) => setNewTitle(e.target.value)} placeholder="e.g. Improve API tests" />
+                Thread title <span>(optional)</span>
+                <input className="code-input" value={newTitle} maxLength={100} onChange={(e) => setNewTitle(e.target.value)} placeholder="Auto-generated from your first prompt" />
               </label>
-              <div className="code-row">
-                <button
-                  type="button"
-                  className={`code-file-chip${newMode === "agent37" ? " is-active" : ""}`}
-                  onClick={() => setNewMode("agent37")}
-                >
-                  Cloud Sandbox
-                </button>
-                {runnersAvailable && (
-                <button
-                  type="button"
-                  className={`code-file-chip${newMode === "local" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setNewMode("local");
-                    setNewEffort((effort) => ["low", "medium", "high", "off"].includes(effort) ? effort : "off");
-                  }}
-                >
-                  Local Runner
-                </button>
-                )}
-              </div>
               <div className="code-new-repo-fields">
                 <div className="code-field-label">
                   <div>GitHub repository</div>
@@ -1746,7 +1898,6 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   />
                 </label>
               </div>
-              {newMode === "agent37" && (
                 <label className="code-field-label">
                   Cloud machine
                   <select className="code-select" value={newWeight} onChange={(e) => setNewWeight(Number(e.target.value))}>
@@ -1759,23 +1910,19 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   <small>Machine size stays fixed while its disk is retained.</small>
                   {diskUsage && <small>{diskUsage.used} of {diskUsage.limit} cloud workspace slots used. Sleeping workspaces count toward this limit.</small>}
                 </label>
-              )}
-              {newMode === "agent37" && diskUsage && diskUsage.used > 0 && (
+              {diskUsage && diskUsage.used > 0 && (
                 <button type="button" className="code-btn" onClick={() => void openDiskRecovery()}>Manage cloud workspaces</button>
               )}
-              {newMode === "agent37" && (
                 <label className="code-file-chip">
                   <input type="checkbox" checked={temporaryWorkspace} onChange={(e) => setTemporaryWorkspace(e.target.checked)} />
                   Automatically clean up after {retentionHours / 24} days asleep
                 </label>
-              )}
-              {newMode === "agent37" && temporaryWorkspace && (
+              {temporaryWorkspace && (
                 <small>Cleanup permanently deletes workspace files, including unpushed changes. Thread history is kept.</small>
               )}
               <ModelPicker
                 value={{ provider: newProvider, model: newModel, effort: newEffort }}
                 providers={providers}
-                cloud={newMode === "agent37"}
                 onChange={({ provider, model, effort }) => {
                   setNewProvider(provider);
                   setNewModel(model);
@@ -1806,6 +1953,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
           </div>
         )}
       </div>
+      {timing.enabled && <ThreadTimingPanel rows={timingRows} coldOnly={coldOnly} onColdOnly={setColdOnly} />}
     </>
   );
 }
