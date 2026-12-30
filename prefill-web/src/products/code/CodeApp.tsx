@@ -566,6 +566,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     let timer: number | undefined;
     let frame: number | undefined;
     let completionTimer: number | undefined;
+    let currentLiveText = "";
     let bufferedEvents: StreamEvent[] = [];
     let bufferedState: string | undefined;
 
@@ -596,7 +597,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       ws.onmessage = (msg) => {
         if (cancelled || socketThreadRef.current !== activeId) return;
         try {
-          const ev = JSON.parse(msg.data as string) as StreamEvent;
+          let ev = JSON.parse(msg.data as string) as StreamEvent;
           if (ev.kind === "error") setRewindPending(null);
           if (ev.seq > lastSeqRef.current) lastSeqRef.current = ev.seq;
           if (ev.kind === "error" && ev.seq === 0 && String(ev.payload.message ?? "").includes("Runner is offline")) {
@@ -617,14 +618,22 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             setSentPrompts((prev) => prev.filter((prompt) => prompt.requestId !== requestId));
           }
           if (ev.kind === "text_delta") {
-            setLiveText((prev) => prev + String(ev.payload.text ?? ""));
+            currentLiveText += String(ev.payload.text ?? "");
+            setLiveText(currentLiveText);
             return;
           }
           if (ev.kind === "thinking_delta") {
             // Reasoning deltas can contain private model reasoning.
             return;
           }
+          // Keep public intermediate text with its tool, separate from the final answer.
+          if (ev.kind === "tool_start" && currentLiveText.trim()) {
+            ev = { ...ev, payload: { ...ev.payload, progress: currentLiveText.trim() } };
+            currentLiveText = "";
+            setLiveText("");
+          }
           if (ev.kind === "done") {
+            currentLiveText = "";
             setLiveText("");
             if (completionTimer !== undefined) window.clearTimeout(completionTimer);
             completionTimer = window.setTimeout(() => {
@@ -632,11 +641,11 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               void refreshAll();
             }, 250);
           }
-          if (ev.kind === "error") setLiveText("");
+          if (ev.kind === "error") { currentLiveText = ""; setLiveText(""); }
           if (ev.kind === "rewound") setDiffRevision((revision) => revision + 1);
           if (ev.kind === "state_changed" && ev.payload.state) {
             const state = String(ev.payload.state);
-            if (state === "idle") setLiveText("");
+            if (state === "idle") { currentLiveText = ""; setLiveText(""); }
             bufferedState = state;
           }
           if (ev.kind === "approval_required") {
