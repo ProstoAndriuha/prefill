@@ -211,7 +211,7 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
       const inSecurity = view === "security";
       return (
         <>
-          <div style={inSecurity ? { display: "none" } : undefined} aria-hidden={inSecurity || undefined}>
+          <div style={inSecurity ? { display: "none" } : { display: "contents" }} aria-hidden={inSecurity || undefined}>
             <Suspense fallback={<Loading label="Opening" />}><Shell
               me={me}
               onLogout={logout}

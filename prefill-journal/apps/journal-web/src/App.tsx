@@ -176,7 +176,7 @@ function Main() {
       const inSecurity = view === "security";
       return (
         <>
-          <div style={inSecurity ? { display: "none" } : undefined} aria-hidden={inSecurity || undefined}>
+          <div style={inSecurity ? { display: "none" } : { display: "contents" }} aria-hidden={inSecurity || undefined}>
             <Desk
               me={me}
               onLogout={logout}

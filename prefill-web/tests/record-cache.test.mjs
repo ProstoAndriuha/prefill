@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mergeCachedRecords } from "../src/record-cache.ts";
+import { shouldEnableStylesheet } from "../src/product.ts";
 import { clearAllCaches, consumeInMemoryHandoff, getSharedMe, onClearCaches, setSharedMe } from "../src/spa.ts";
 
 test("mergeCachedRecords merges only ciphertext fields, honours versions, and drops deleted records", () => {
@@ -47,4 +48,17 @@ test("clearAllCaches wipes shared session and invokes registered store clear lis
   assert.equal(cleared, 2);
   assert.equal(consumeInMemoryHandoff("notes"), null);
   unsub();
+});
+
+test("shouldEnableStylesheet isolates product-specific CSS across SPA switches", () => {
+  assert.equal(shouldEnableStylesheet("/notes/assets/journal-C85bwl1w.css", "journal"), true);
+  assert.equal(shouldEnableStylesheet("/notes/assets/tasks-BICes20d.css", "journal"), false);
+  assert.equal(shouldEnableStylesheet("/notes/assets/Product-DPYASCC-.css", "journal"), false);
+  assert.equal(shouldEnableStylesheet("/notes/assets/Suite-C4LrHp04.css", "journal"), false);
+  assert.equal(shouldEnableStylesheet("/notes/assets/AppRail-DS72_htr.css", "journal"), true);
+
+  assert.equal(shouldEnableStylesheet("/notes/assets/tasks-BICes20d.css", "tasks"), true);
+  assert.equal(shouldEnableStylesheet("/notes/assets/journal-C85bwl1w.css", "tasks"), false);
+  assert.equal(shouldEnableStylesheet("/notes/assets/Product-DPYASCC-.css", "notes"), true);
+  assert.equal(shouldEnableStylesheet("/notes/assets/tasks-BICes20d.css", "notes"), false);
 });

@@ -25,9 +25,52 @@ export function productFromPath(path: string): ProductId {
   return PRODUCT_IDS.find((product) => product === id) ?? "notes";
 }
 
+const PRODUCT_STYLE_OWNERS: [RegExp, readonly ProductId[]][] = [
+  [/\/assets\/journal-[^/]+\.css(?:\?|$)/, ["journal"]],
+  [/\/assets\/tasks-[^/]+\.css(?:\?|$)/, ["tasks"]],
+  [/\/assets\/Product-[^/]+\.css(?:\?|$)/, ["notes", "drive", "docs", "sheets", "books", "code"]],
+  [/\/assets\/(?:Suite|suite|Docs|Sheets)-[^/]+\.css(?:\?|$)/, ["notes", "drive", "docs", "sheets", "books"]],
+  [/\/assets\/(?:Books|Reader)-[^/]+\.css(?:\?|$)/, ["books"]],
+  [/\/assets\/CodeApp-[^/]+\.css(?:\?|$)/, ["code"]],
+];
+
+/** Decide whether a Vite stylesheet href should be active for the given product. */
+export function shouldEnableStylesheet(href: string, product: ProductId): boolean {
+  for (const [pattern, owners] of PRODUCT_STYLE_OWNERS) {
+    if (pattern.test(href)) return owners.includes(product);
+  }
+  return true;
+}
+
+let activeStyleProduct: ProductId | null = null;
+let styleObserverStarted = false;
+
+export function syncProductStylesheets(product: ProductId) {
+  activeStyleProduct = product;
+  if (typeof document === "undefined") return;
+  const apply = (link: HTMLLinkElement) => {
+    const href = link.getAttribute("href") || link.href || "";
+    if (!href) return;
+    link.disabled = !shouldEnableStylesheet(href, activeStyleProduct ?? product);
+  };
+  document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]').forEach(apply);
+  if (!styleObserverStarted && document.head && typeof MutationObserver !== "undefined") {
+    styleObserverStarted = true;
+    new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node instanceof HTMLLinkElement && node.rel === "stylesheet") apply(node);
+        }
+      }
+    }).observe(document.head, { childList: true });
+  }
+}
+
 export function configureDocument(product: ProductId) {
   const name = product[0].toUpperCase() + product.slice(1);
   document.title = "prefill " + name;
+  document.documentElement.dataset.product = product;
+  syncProductStylesheets(product);
   const meta = (selector: string, value: string) => document.querySelector(selector)?.setAttribute("content", value);
   meta('meta[name="prefill-app"]', product);
   meta('meta[name="description"]', descriptions[product]);
