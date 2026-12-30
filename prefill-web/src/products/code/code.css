@@ -236,16 +236,20 @@ html[data-theme="nord"] .code-btn.danger {
   letter-spacing: 0.04em;
 }
 
-.code-pill.running,
-.code-pill.streaming {
-  border-color: #2f855a;
-  color: #2f855a;
+.code-pill:is(.running, .streaming, .running_tools) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--color-hair);
+  color: var(--color-muted);
 }
-
-html[data-theme="dark"] .code-pill.running,
-html[data-theme="dark"] .code-pill.streaming {
-  border-color: #69be89;
-  color: #69be89;
+.code-pill:is(.running, .streaming, .running_tools)::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
 }
 
 .code-pill.awaiting_approval {
@@ -838,7 +842,7 @@ html[data-theme="dark"] .diff-del-txt {
 .code-topbar-title { font-size: 15px; font-weight: 600; letter-spacing: -.025em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-topbar-meta { display: inline-flex; align-items: center; gap: 6px; margin-left: 0; font-size: 11px; white-space: nowrap; }
 .code-connection-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-muted); }
-.code-connection-dot.is-connected { background: #39835a; }
+.code-connection-dot.is-connected { background: var(--color-muted); }
 .code-btn { min-height: 34px; }
 .code-actions-menu { position: relative; }
 .code-actions-menu > summary { list-style: none; cursor: pointer; letter-spacing: 1px; }
@@ -1096,6 +1100,13 @@ html[data-theme="dark"] .diff-del-txt {
 [data-theme="dark"] .code-del-count, [data-theme="nord"] .code-del-count, [data-theme="terminal"] .code-del-count { color: #ffa19c; }
 
 .code-field-label { display: flex; flex-direction: column; gap: 5px; color: var(--color-ink); font: 500 13px/1.4 var(--font-sans); }
+.code-new-repo-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 110px); align-items: start; gap: 8px; }
+.code-new-repo-fields .code-input { width: 100%; min-width: 0; box-sizing: border-box; }
+@media (max-width: 420px) {
+  .code-new-repo-fields { grid-template-columns: minmax(0, 1fr); }
+  .code-new-repo-fields .code-row, .code-new-thread-actions { flex-wrap: wrap; }
+}
+
 .code-field-label > span { color: var(--color-muted); font-size: 12px; font-weight: 400; }
 .code-workspace-changes {
   display: flex;
@@ -1345,7 +1356,7 @@ html[data-theme="dark"] .diff-del-txt {
 .code-history-threads .code-thread-state::after { content: none; }
 .code-thread-state, .code-thread-runner { display: inline-flex; align-items: center; gap: 4px; }
 .code-thread-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .6; }
-.code-thread-state:is(.running, .streaming, .running_tools)::before { background: #25966f; opacity: 1; }
+.code-thread-state:is(.running, .streaming, .running_tools)::before { background: transparent; border: 1px solid currentColor; border-top-color: transparent; opacity: 1; }
 .code-thread-state.failed::before { background: #d64e45; opacity: 1; }
 .code-history-menu-trigger { display: grid; place-items: center; padding: 0; }
 @media (hover: hover) and (pointer: fine) {
@@ -1376,4 +1387,88 @@ html[data-theme="dark"] .diff-del-txt {
 @media (max-width: 600px) {
   .code-shell .code-compose-box { box-shadow: none; }
   .code-shell .code-compose-footer { gap: 4px; }
+}
+
+/* Code uses the Latte palette for the light Paper and Latte themes. */
+html:is([data-theme="paper"], [data-theme="latte"], :not([data-theme])) .code-shell {
+  color-scheme: light;
+  --color-paper: #eff1f5;
+  --color-ink: #4c4f69;
+  --color-side: #e6e9ef;
+  --color-muted: #6c6f85;
+  --color-hair: #ccd0da;
+  --color-accent: #7287fd;
+  --code-focus: #1e66f5;
+}
+html:is([data-theme="paper"], [data-theme="latte"], :not([data-theme])) .code-shell :is(.diff-add-txt, .code-add-count) {
+  color: #287b45;
+}
+html:is([data-theme="paper"], [data-theme="latte"], :not([data-theme])) .code-shell :is(.diff-del-txt, .code-del-count) {
+  color: #b52a45;
+}
+
+/* Keep pointer focus subtle and provide a distinct keyboard focus indicator. */
+.code-shell :is(.code-input, .code-select, .code-textarea):focus {
+  border-color: color-mix(in srgb, var(--color-muted) 55%, var(--color-hair));
+  outline: none;
+}
+.code-shell :is(.code-input, .code-select, .code-textarea):focus-visible {
+  outline: 2px solid var(--code-focus, var(--color-accent, var(--color-ink)));
+  outline-offset: 2px;
+}
+.code-shell :is(.code-compose-box, .code-history-search-field):focus-within {
+  border-color: color-mix(in srgb, var(--color-muted) 55%, var(--color-hair));
+}
+.code-shell .code-compose-box:has(:focus-visible),
+.code-shell .code-history-search-field:has(:focus-visible) {
+  outline: 2px solid var(--code-focus, var(--color-accent, var(--color-ink)));
+  outline-offset: 2px;
+}
+
+/* Text controls can match :focus-visible after a pointer click in Chrome. */
+.code-shell[data-input-mode="pointer"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):focus,
+.code-shell[data-input-mode="pointer"] :is(.code-compose-box, .code-history-search-field):focus-within {
+  outline: none;
+}
+.code-shell[data-input-mode="pointer"] :is(.code-input, .code-select, .code-textarea):focus,
+.code-shell[data-input-mode="pointer"] :is(.code-compose-box, .code-history-search-field):focus-within {
+  border-color: color-mix(in srgb, var(--color-muted) 55%, var(--color-hair));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-muted) 22%, transparent);
+}
+.code-shell[data-input-mode="pointer"] :is(.code-compose-input, .code-history-search-field input):focus {
+  outline: none;
+  box-shadow: none;
+}
+
+@keyframes code-activity-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .code-pill:is(.running, .streaming, .running_tools)::before,
+  .code-thread-state:is(.running, .streaming, .running_tools)::before {
+    animation: code-activity-spin .9s linear infinite;
+  }
+}
+
+.code-command-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+  font: 500 12px/1.5 var(--font-sans);
+  text-transform: none;
+  background: none;
+  border: 0;
+}
+.code-command-activity::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border: 1px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+@keyframes code-command-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .code-command-activity::before { animation: code-command-spin .9s linear infinite; }
 }

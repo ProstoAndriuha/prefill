@@ -105,6 +105,13 @@ export interface StreamEvent {
 
 const API_BASE = "/code/api";
 
+export class CodeApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "CodeApiError";
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: "include",
@@ -113,7 +120,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `HTTP ${res.status}`);
+    throw new CodeApiError(body.error || `HTTP ${res.status}`, res.status);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

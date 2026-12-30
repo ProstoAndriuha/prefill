@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { codeApi, type PortalInfo } from "./api";
+import { visiblePortals, PORTAL_RETRY_MS } from "./portalDiscovery";
 
 export function PortalPanel({
   threadId,
@@ -22,8 +23,9 @@ export function PortalPanel({
     try {
       const res = await codeApi.getPortals(threadId);
       if (id !== request.current) return;
-      setPortals(res.portals);
-      setActivePort((port) => res.portals.some((p) => p.port === port) ? port : res.portals[0]?.port ?? null);
+      const available = visiblePortals(res.portals);
+      setPortals(available);
+      setActivePort((port) => available.some((p) => p.port === port) ? port : available[0]?.port ?? null);
     } catch (e) {
       if (id !== request.current) return;
       setErr(e instanceof Error ? e.message : "Failed to discover ports");
@@ -38,6 +40,12 @@ export function PortalPanel({
     void refresh();
     return () => { ++request.current; };
   }, [refresh]);
+
+  useEffect(() => {
+    if (loading || portals.length) return;
+    const timer = window.setTimeout(() => void refresh(), PORTAL_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [loading, portals.length, refresh]);
 
   useEffect(() => {
     function handleMsg(e: MessageEvent) {
@@ -95,7 +103,7 @@ export function PortalPanel({
         />
       ) : (
         <div style={{ padding: 16, fontSize: 12, color: "var(--color-muted)", lineHeight: 1.5 }}>
-          Start a dev server inside this thread (e.g. <code>pnpm dev</code> or <code>npm run dev</code>), then click <strong>Scan Ports</strong>. Once loaded, click <strong>Annotate UI</strong> inside the preview to leave visual comments directly on elements for <code>ruy</code>.
+          Start a dev server inside this thread (e.g. <code>pnpm dev</code> or <code>npm run dev</code>), Port discovery retries automatically while waiting. Once loaded, click <strong>Annotate UI</strong> inside the preview to leave visual comments directly on elements for <code>ruy</code>.
         </div>
       )}
     </div>

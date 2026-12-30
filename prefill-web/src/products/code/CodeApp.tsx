@@ -5,6 +5,7 @@ import type { ShellProps } from "../../../../prefill-notes/apps/notes-web/src/Ap
 import { SuiteWordmark } from "../../SuiteWordmark";
 import {
   codeApi,
+  CodeApiError,
   type GitDiffResult,
   type ProviderRow,
   type RepoRow,
@@ -50,7 +51,7 @@ function friendlyError(raw: string): string {
 }
 
 const THEME_KEY = "prefill-theme";
-const THEME_OPTIONS = ["auto", "paper", "sepia", "dark", "nord", "terminal"] as const;
+const THEME_OPTIONS = ["auto", "paper", "sepia", "latte", "dark", "nord", "terminal"] as const;
 type ThemePref = (typeof THEME_OPTIONS)[number];
 
 function applyTheme(pref: ThemePref) {
@@ -182,7 +183,7 @@ function ToolGroup({ items }: { items: TimelineItem[] }) {
       <summary>
         <CodeIcon name="terminal" size={14} />
         <span>{items.length} {activity(items[0])}{failed > 0 ? ` · ${failed} failed` : ""}</span>
-        {running && <span className="code-pill running">Running {running.title}</span>}
+        {running && <span className="code-command-activity">Running command</span>}
       </summary>
       <div className="code-tool-group-items">
         {items.map((item) => <ToolCard key={item.id} title={item.title} body={item.body} status={item.status} />)}
@@ -192,6 +193,15 @@ function ToolGroup({ items }: { items: TimelineItem[] }) {
 }
 
 export function CodeApp({ me, onOpenSecurity }: ShellProps) {
+  const [inputMode, setInputMode] = useState<"pointer" | "keyboard">("keyboard");
+  useEffect(() => {
+    // Tab can enter the shell from a control outside it.
+    const handleTab = (event: KeyboardEvent) => {
+      if (event.key === "Tab") setInputMode("keyboard");
+    };
+    document.addEventListener("keydown", handleTab, true);
+    return () => document.removeEventListener("keydown", handleTab, true);
+  }, []);
   const [theme, setTheme] = useState<ThemePref>(() => readStoredTheme());
   const [unauth, setUnauth] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -229,6 +239,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   const [runners, setRunners] = useState<RunnerRow[]>([]);
+  const [runnersAvailable, setRunnersAvailable] = useState(false);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
 
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -501,12 +512,17 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
     try {
       const [p, r, u, rp] = await Promise.all([
         codeApi.listProviders(),
-        codeApi.listRunners(),
+        codeApi.listRunners().catch((err: unknown) => {
+          if (err instanceof CodeApiError && err.status === 404) return null;
+          throw err;
+        }),
         codeApi.getUsage(),
         codeApi.listRepos(),
       ]);
       setProviders(p);
-      setRunners(r);
+      setRunners(r ?? []);
+      setRunnersAvailable(r !== null);
+      if (r === null) setNewMode("agent37");
       setUsage(u);
       setRepos(rp);
     } catch (err) {
@@ -538,8 +554,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   }, [refreshAll]);
 
   useEffect(() => {
-    if (view === "settings") void refreshSettings();
-  }, [view]);
+    if (view === "settings" || showNewModal) void refreshSettings();
+  }, [view, showNewModal]);
 
   useEffect(() => {
     if (!activeId) return;
@@ -1035,6 +1051,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
       <div
         style={{ "--review-width": width + "px" } as React.CSSProperties}
         className={`code-shell${expanded && inspectorOpen && rightTab === "review" ? " is-expanded-review" : ""}${isWide ? " is-wide" : ""}${inspectorOpen ? " is-inspector-open" : ""}${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
+        data-input-mode={inputMode}
+        onPointerDownCapture={() => setInputMode("pointer")}
         data-pane={view === "onboarding" ? "onboarding" : view === "settings" ? "settings" : mobilePane}
       >
         <aside className="code-sidebar">
@@ -1056,7 +1074,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             <button
               type="button"
               className="code-btn primary"
-              onClick={() => setShowNewModal(true)}
+              onClick={() => { setError(null); setShowNewModal(true); }}
             >
               <CodeIcon name="plus" size={16} /> New thread
             </button>
@@ -1264,6 +1282,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               ))}
             </section>
 
+            {runnersAvailable && (
             <section className="code-section">
               <h3>Local Runners (<code className="code-inline">ruy runner</code>)</h3>
               <div className="code-row" style={{ marginBottom: 12 }}>
@@ -1295,7 +1314,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               {runners.map((r) => (
                 <div key={r.id} className="code-row" style={{ justifyContent: "space-between", padding: "6px 0" }}>
                   <span>
-                    {r.name} <span className={`code-pill ${r.status === "online" ? "running" : ""}`}>{r.status}</span>
+                    {r.name} <span className="code-pill">{r.status}</span>
                   </span>
                   <button
                     type="button"
@@ -1310,6 +1329,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 </div>
               ))}
             </section>
+            )}
 
             {usage && (
               <section className="code-section">
@@ -1654,7 +1674,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
               {deleteError && <p role="alert">{deleteError}</p>}
               <div className="code-row" style={{ justifyContent: "flex-end" }}>
                 <button type="button" className="code-btn" onClick={() => { setDiskRecovery(false); setDeleteError(null); }}>Close</button>
-                <button type="button" className="code-btn primary" onClick={() => { setDiskRecovery(false); setDeleteError(null); setShowNewModal(true); }}>Return to new thread</button>
+                <button type="button" className="code-btn primary" onClick={() => { setDiskRecovery(false); setDeleteError(null); setError(null); setShowNewModal(true); }}>Return to new thread</button>
               </div>
             </div>
           </div>
@@ -1692,6 +1712,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 >
                   Cloud Sandbox
                 </button>
+                {runnersAvailable && (
                 <button
                   type="button"
                   className={`code-file-chip${newMode === "local" ? " is-active" : ""}`}
@@ -1702,19 +1723,27 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 >
                   Local Runner
                 </button>
+                )}
               </div>
-              <div className="code-row">
-                <RepoPicker repos={repos} value={newRepoSlug} onChange={(name, repo) => {
-                  setNewRepoSlug(name);
-                  if (repo) setNewBranch(repo.default_branch || "main");
-                }} />
-                <input
-                  className="code-input"
-                  style={{ maxWidth: 110 }}
-                  placeholder="main"
-                  value={newBranch}
-                  onChange={(e) => setNewBranch(e.target.value)}
-                />
+              <div className="code-new-repo-fields">
+                <div className="code-field-label">
+                  <div>GitHub repository</div>
+                  <div>
+                    <RepoPicker repos={repos} value={newRepoSlug} onChange={(name, repo) => {
+                      setNewRepoSlug(name);
+                      if (repo) setNewBranch(repo.default_branch || "main");
+                    }} />
+                  </div>
+                </div>
+                <label className="code-field-label">
+                  Base branch
+                  <input
+                    className="code-input"
+                    placeholder="main"
+                    value={newBranch}
+                    onChange={(e) => setNewBranch(e.target.value)}
+                  />
+                </label>
               </div>
               {newMode === "agent37" && (
                 <label className="code-field-label">
@@ -1759,7 +1788,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                 onChange={(e) => setNewPrompt(e.target.value)}
               />
               {error && <div role="alert">{error}</div>}
-              <div className="code-row" style={{ justifyContent: "flex-end" }}>
+              <div className="code-row code-new-thread-actions" style={{ justifyContent: "flex-end" }}>
                 <button type="button" className="code-btn" onClick={() => setShowNewModal(false)}>
                   Cancel
                 </button>

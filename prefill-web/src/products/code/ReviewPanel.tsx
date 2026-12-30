@@ -226,7 +226,7 @@ function ReviewContent({ diff, loading, error, onRefresh, onSendReview, threadId
     {error && <div role="alert" className="code-review-error">{error}</div>}
     {sendError && <div role="alert" className="code-review-error">{sendError}</div>}
     {loading && <div role="status" className="code-review-loading">Preparing workspace diff…</div>}
-    {!loading && !files.length && <p className="dv-empty-message">{diff ? "No textual tracked changes available." : "Workspace diff unavailable. Connect the runner and refresh."}</p>}
+    {!loading && !files.length && <p className="dv-empty-message">{diff ? "No textual tracked changes available." : "Workspace diff unavailable. Refresh to load current changes."}</p>}
     {files.filter(f => !recent || saved.baseline?.[f.path] !== baseline[f.path]).map(file => {
       const isCollapsed = collapsed.has(file.path);
       const viewed = saved.viewed[file.path] === baseline[file.path];

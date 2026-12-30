@@ -85,7 +85,24 @@
 .response-chevron { display: inline-block; font-size: 16px; line-height: 1; }
 .response-tool[open] .response-chevron { transform: rotate(90deg); }
 .response-status { white-space: nowrap; }
-.response-status-running { border-color: var(--color-muted); }
+.response-status-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-muted);
+  border-color: var(--color-hair);
+}
+.response-status-running::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .response-status-running::before { animation: code-activity-spin .9s linear infinite; }
+}
 .response-status-error, .response-notice-error { border-color: #b95249; }
 .response-tool-content { border-top: 1px solid var(--color-hair); margin-top: 8px; padding-top: 8px; }
 .response-tool-content .code-tool-body { border: 0; margin: 0; padding: 6px 0; }
