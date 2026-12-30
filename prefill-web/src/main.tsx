@@ -1,28 +1,53 @@
 import { lazy, Suspense, useSyncExternalStore } from "react";
 import { mount } from "./mount";
-import { canonicalPath, configureDocument, productFromPath } from "./product";
-import { enableSpaRouter, getActiveProduct, getRouteSnapshot, subscribeRoute } from "./spa";
+import { canonicalPath, configureDocument, isSuiteAuth, productFromPath, type ProductId } from "./product";
+import { enableSpaRouter, getActiveProduct, getRouteSnapshot, prefetchMe, registerProductPrefetcher, subscribeRoute } from "./spa";
 import { isTasksLoadFailure, TasksLoadFailure } from "./tasks-load-failure";
 
-const products = {
-  notes: lazy(() => import("./products/notes")),
-  drive: lazy(() => import("./products/drive")),
-  books: lazy(() => import("./products/books")),
-  docs: lazy(() => import("./products/docs")),
-  sheets: lazy(() => import("./products/sheets")),
-  journal: lazy(() => import("./products/journal")),
-  tasks: lazy(() => import("./products/tasks").catch((error: unknown) => {
+const loaders: Record<ProductId, () => Promise<{ default: React.ComponentType }>> = {
+  notes: () => import("./products/notes"),
+  drive: () => import("./products/drive"),
+  books: () => import("./products/books"),
+  docs: () => import("./products/docs"),
+  sheets: () => import("./products/sheets"),
+  journal: () => import("./products/journal"),
+  tasks: () => import("./products/tasks").catch((error: unknown) => {
     if (!isTasksLoadFailure(error)) throw error;
     reportRenderError(error);
     return { default: TasksLoadFailure };
-  })),
-  code: lazy(() => import("./products/code")),
+  }),
+  code: () => import("./products/code"),
+};
+
+const prefetched = new Set<ProductId>();
+function warmProduct(id: ProductId) {
+  if (prefetched.has(id)) return;
+  prefetched.add(id);
+  void loaders[id]().catch(() => { prefetched.delete(id); });
+}
+registerProductPrefetcher(warmProduct);
+
+const products = {
+  notes: lazy(loaders.notes),
+  drive: lazy(loaders.drive),
+  books: lazy(loaders.books),
+  docs: lazy(loaders.docs),
+  sheets: lazy(loaders.sheets),
+  journal: lazy(loaders.journal),
+  tasks: lazy(loaders.tasks),
+  code: lazy(loaders.code),
 };
 
 const path = canonicalPath(location.pathname);
 if (path !== location.pathname) history.replaceState(history.state, "", path + location.search + location.hash);
-configureDocument(productFromPath(path));
+const initialProduct = productFromPath(path);
+configureDocument(initialProduct);
 enableSpaRouter();
+// Start loading the active product chunk AND fetching the session profile in parallel at t=0.
+warmProduct(initialProduct);
+if (!isSuiteAuth(path) && !/^\/(?:notes|drive|docs|sheets|books|journal|tasks|code)\/(?:login|signup|recover|terms|privacy|verify|confirm-email|s\/)/.test(path)) {
+  prefetchMe(initialProduct);
+}
 
 const reporters = {
   notes: () => import("../../prefill-notes/apps/notes-web/src/report"),

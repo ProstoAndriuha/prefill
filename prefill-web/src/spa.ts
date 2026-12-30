@@ -27,6 +27,41 @@ let spaEnabled = false;
 let currentLocation = typeof location !== "undefined" ? location.pathname + location.search + location.hash : "/";
 let sharedMe: SharedMe | null = null;
 let inMemoryHandoff: { target: string; key: string } | null = null;
+let prefetchedMe: Promise<SharedMe | null> | null = null;
+let productPrefetcher: ((id: ProductId) => void) | null = null;
+
+/** Start fetching /api/account/me immediately at t=0 in parallel with lazy product chunks. */
+export function prefetchMe(product: ProductId) {
+  if (typeof fetch === "undefined" || sharedMe || prefetchedMe) return;
+  const apiApp = product === "books" || product === "docs" || product === "sheets" ? "drive" : product;
+  prefetchedMe = fetch(`/${apiApp}/api/account/me`, {
+    headers: { "x-prefill-app": apiApp },
+    credentials: "same-origin",
+  })
+    .then(async (res) => {
+      if (res.status === 401) return null;
+      if (!res.ok) return null;
+      const data = (await res.json().catch(() => null)) as SharedMe | null;
+      if (data && data.user?.id) return data;
+      return null;
+    })
+    .catch(() => null);
+}
+
+/** Consume the in-flight t=0 profile fetch once, if one was started. */
+export function consumePrefetchedMe(): Promise<SharedMe | null> | null {
+  const p = prefetchedMe;
+  prefetchedMe = null;
+  return p;
+}
+
+export function registerProductPrefetcher(fn: (id: ProductId) => void) {
+  productPrefetcher = fn;
+}
+
+export function prefetchProduct(id: ProductId) {
+  productPrefetcher?.(id);
+}
 
 function notifyRoute() {
   if (typeof location === "undefined") return;
@@ -110,6 +145,7 @@ export function onClearCaches(listener: Listener): () => void {
 export function clearAllCaches(includeIndexedDb = true) {
   sharedMe = null;
   inMemoryHandoff = null;
+  prefetchedMe = null;
   for (const fn of clearListeners) {
     try {
       fn();

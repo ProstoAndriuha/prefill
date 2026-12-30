@@ -28,30 +28,37 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin || !url.pathname.startsWith(BASE)) return;
+  const sharedAsset = url.pathname.startsWith("/notes/assets/");
+  if (url.origin !== location.origin || (!url.pathname.startsWith(BASE) && !sharedAsset)) return;
   if (url.pathname.startsWith(BASE + "api/") || url.pathname.startsWith(BASE + "bugs/")) return;
 
-  // Page loads: always ask the network (the server decides landing page or app), and keep the
-  // latest app shell so the app still opens offline.
+  // Page loads: serve the cached app shell immediately (stale-while-revalidate) while
+  // refreshing from the network in the background so deploys roll out automatically.
   if (req.mode === "navigate") {
     e.respondWith(
-      fetch(req)
-        .then((res) => {
+      caches.open(SHELL).then(async (cache) => {
+        const hit = await cache.match(SHELL_KEY);
+        const fresh = fetch(req).then((res) => {
           if (res.ok) {
             const copy = res.clone();
             copy.text().then((html) => {
-              if (html.includes('name="prefill-app"')) caches.open(SHELL).then((c) => c.put(SHELL_KEY, new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } })));
+              if (html.includes('name="prefill-app"')) cache.put(SHELL_KEY, new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
             });
           }
           return res;
-        })
-        .catch(() => caches.open(SHELL).then((c) => c.match(SHELL_KEY)).then((r) => r || Response.error())),
+        });
+        if (hit) {
+          e.waitUntil(fresh.catch(() => {}));
+          return hit;
+        }
+        return fresh.catch(() => Response.error());
+      }),
     );
     return;
   }
 
   // Hashed build files never change: cache first. Icons and the manifest: cache, refresh behind.
-  const hashed = url.pathname.startsWith(BASE + "assets/");
+  const hashed = sharedAsset || url.pathname.startsWith(BASE + "assets/");
   if (!hashed && !STATIC.includes(url.pathname)) return;
   e.respondWith(
     caches.open(ASSETS).then(async (c) => {

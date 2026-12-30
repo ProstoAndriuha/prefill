@@ -44,6 +44,10 @@ function offlineFiles(product) {
     if (!shell) throw Error("Missing Notes shell");
     visit(shell);
   }
+  if (product === "drive" || product === "docs" || product === "sheets") {
+    const suite = Object.keys(manifest).find((key) => key.endsWith("/notes-web/src/suite/Suite.tsx"));
+    if (suite) visit(suite);
+  }
   for (const item of Object.values(manifest)) {
     if (/assets\/(geist|geist-mono|newsreader)-.*\.woff2$/.test(item.file) &&
         (product === "journal" || !item.file.includes("newsreader"))) files.add("/notes/" + item.file);
@@ -62,11 +66,11 @@ for (const product of products) {
   if (source !== product) {
     copyFileSync(`dist/app/${product}/manifest-${product}.webmanifest`, `dist/app/${product}/manifest.webmanifest`);
   }
-  if (["notes", "journal", "tasks","books"].includes(product)) {
+  if (products.includes(product)) {
     const file = `dist/app/${product}/sw.js`;
     const files = offlineFiles(product);
     const version = createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 16);
-    const worker = readFileSync(product==="books" ? "dist/app/books/books-sw.js" : file, "utf8").replace('const VERSION = "v1";', `const VERSION = "${version}";`);
+    const worker = readFileSync(product==="books" ? "dist/app/books/books-sw.js" : file, "utf8").replace(/const VERSION = "v\d+";/, `const VERSION = "${version}";`);
     writeFileSync(file, worker + `
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {

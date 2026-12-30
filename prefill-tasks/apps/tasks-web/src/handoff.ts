@@ -33,8 +33,8 @@ export async function switchApp(e: MouseEvent<HTMLAnchorElement>, target: "drive
     alert("Save or export your changes before switching apps.");
     return;
   }
+  if (spaNavigate(href, target)) return;
   const key = await vault.handOver().catch(() => null);
-  if (spaNavigate(href, target, key)) return;
   window.name = key ? `${PREFIX}${target}:${key}` : "";
   location.assign(href);
 }

@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { getAppId } from "./base";
 import { vault } from "./crypto/client";
-import { consumeInMemoryHandoff, isSpaEnabled, spaNavigate } from "../../../../prefill-web/src/spa";
+import { consumeInMemoryHandoff, spaNavigate } from "../../../../prefill-web/src/spa";
 const PREFIX = "prefill-handoff:";
 
 /** Another app in this tab may have left the unlocked account key in window.name. Read it once and clear it. */
@@ -29,9 +29,8 @@ export async function switchApp(e: MouseEvent<HTMLAnchorElement>, target: "drive
   const dest = new URL(href,location.href);
   if(dest.origin!==location.origin || !dest.pathname.startsWith("/"+target+"/")) return;
   try{await beforeSwitch?.()}catch{alert("Save or export your changes before switching apps.");return}
-  const needsCrossWorkerKey = target === "tasks" || target === "journal" || !isSpaEnabled();
-  const key = needsCrossWorkerKey ? await vault.handOver().catch(() => null) : null;
-  if (spaNavigate(href, target, key)) return;
+  if (spaNavigate(href, target)) return;
+  const key = await vault.handOver().catch(() => null);
   window.name = key ? `${PREFIX}${target}:${key}` : "";
   location.assign(href);
 }

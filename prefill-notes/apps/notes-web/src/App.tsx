@@ -3,7 +3,7 @@ import { api, SESSION_ENDED, type Me } from "./api";
 import { appPath, getAppId, getSuiteAuth, routePath } from "./base";
 import { vault } from "./crypto/client";
 import { handedKey } from "./handoff";
-import { clearAllCaches, getSharedMe, setSharedMe } from "../../../../prefill-web/src/spa";
+import { clearAllCaches, consumePrefetchedMe, getSharedMe, setSharedMe } from "../../../../prefill-web/src/spa";
 import { Legal } from "./screens/legal-routes";
 import { Login } from "./screens/Login";
 import { Loading } from "./ui";
@@ -117,7 +117,8 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
         return;
       }
       try {
-        const me = await api.me().catch(async (error) => {
+        const prefetched = consumePrefetchedMe();
+        const me = (prefetched ? await prefetched : null) ?? await api.me().catch(async (error) => {
           if (appId !== "books" || error.status !== 0) throw error;
           const cached = await (await import("./suite/books/offline")).offlineProfile();
           if (!cached) throw error;

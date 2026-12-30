@@ -3,7 +3,7 @@ import { api, SESSION_ENDED, type Me } from "./api";
 import { appPath, routePath } from "./base";
 import { vault } from "./crypto/client";
 import { handedKey } from "./handoff";
-import { clearAllCaches, getSharedMe, setSharedMe } from "../../../../prefill-web/src/spa";
+import { clearAllCaches, consumePrefetchedMe, getSharedMe, setSharedMe } from "../../../../prefill-web/src/spa";
 import { Legal } from "./screens/legal-routes";
 import { Login } from "./screens/Login";
 import { Loading } from "./ui";
@@ -97,7 +97,8 @@ function Main() {
         }
       }
       try {
-        const me = await api.me();
+        const prefetched = consumePrefetchedMe();
+        const me = (prefetched ? await prefetched : null) ?? await api.me();
         if (!me) { clearAllCaches(); return setState({ kind: "anon" }); }
         setSharedMe(me);
         if (await vault.isUnlocked()) return setState({ kind: "ready", me });

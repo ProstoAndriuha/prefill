@@ -9,10 +9,11 @@
 
 	@assets path /notes/assets/*
 	header @assets Cache-Control "public, max-age=31536000, immutable"
-	# The shell must always be fresh so a new deploy is picked up on reload. `no-transform` also
-	# stops Cloudflare from injecting its Web Analytics beacon into the HTML, which the CSP blocks.
+	# The HTML shell is static and identical for all users (no session/user data).
+	# Browsers revalidate while Cloudflare Edge caches it at the nearest PoP for fast TTFB.
+	# `no-transform` stops Cloudflare from injecting its Web Analytics beacon into the HTML, which the CSP blocks.
 	@shell not path /notes/assets/*
-	header @shell Cache-Control "no-cache, no-transform"
+	header @shell Cache-Control "public, max-age=0, s-maxage=60, stale-while-revalidate=86400, no-transform"
 
 	# 'wasm-unsafe-eval' is for libsodium (WebAssembly); the crypto runs in a
 	# same-origin Web Worker. Large files go straight to the R2 bucket (encrypted, over a signed

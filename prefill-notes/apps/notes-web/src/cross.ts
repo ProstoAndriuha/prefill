@@ -1,5 +1,5 @@
 import { vault } from "./crypto/client";
-import { isSpaEnabled, spaNavigate } from "../../../../prefill-web/src/spa";
+import { spaNavigate } from "../../../../prefill-web/src/spa";
 
 /** Another prefill app that made this one: names for the hand-off key and links. */
 export type OtherApp = "notes" | "journal" | "tasks" | "drive" | "docs" | "sheets" | "books";
@@ -10,9 +10,8 @@ const PREFIX = "prefill-handoff:";
  * Uses SPA navigation when running in the unified shell, otherwise `window.name` + `location.assign`.
  */
 export async function handOffTo(target: OtherApp, href = "/" + target + "/") {
-  const needsCrossWorkerKey = target === "tasks" || target === "journal" || !isSpaEnabled();
-  const key = needsCrossWorkerKey ? await vault.handOver().catch(() => null) : null;
-  if (spaNavigate(href, target, key)) return;
+  if (spaNavigate(href, target)) return;
+  const key = await vault.handOver().catch(() => null);
   window.name = key ? `${PREFIX}${target}:${key}` : "";
   location.assign(href);
 }

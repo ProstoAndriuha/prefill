@@ -1,5 +1,6 @@
 import { AppSwitcher } from "./AppSwitcher";
 import { PRODUCT_ART } from "./product-art.mjs";
+import { prefetchProduct } from "./spa";
 import type { CSSProperties, MouseEvent } from "react";
 const modKey = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl";
 
@@ -51,6 +52,8 @@ export function AppRail({
           aria-label="Prefill Home"
           aria-current={current === "home" ? "page" : undefined}
           data-tip="Home"
+          onMouseEnter={() => prefetchProduct("drive")}
+          onFocus={() => prefetchProduct("drive")}
           onClick={(e) => (current === "home" ? e.preventDefault() : go(e, "drive"))}
           className={`app-rail-item app-rail-home${current === "home" ? " is-active" : ""}`}
         >
@@ -68,6 +71,8 @@ export function AppRail({
               aria-current={active ? "page" : undefined}
               data-tip={a.name}
               style={{ "--rail-accent": a.accent } as CSSProperties}
+              onMouseEnter={() => { if (!active) prefetchProduct(a.id); }}
+              onFocus={() => { if (!active) prefetchProduct(a.id); }}
               onClick={(e) => (active ? e.preventDefault() : go(e, a.id))}
               className={`app-rail-item${active ? " is-active" : ""}`}
             >
