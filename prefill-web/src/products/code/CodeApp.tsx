@@ -14,7 +14,8 @@ import {
   type ThreadRow,
   type UsageSummary,
 } from "./api";
-import { ResponseCard, ToolCard, StatusCard } from "./ResponseView";
+import { ResponseCard, ToolActivity, Thinking, StatusCard } from "./ResponseView";
+import { workedFor } from "./toolActivity";
 import { defaultModelForProvider, OnboardingFlow } from "./OnboardingFlow";
 import { PortalPanel } from "./PortalPanel";
 import { useFindings } from "./ReviewFindings";
@@ -89,6 +90,9 @@ interface TimelineItem {
   status?: "running" | "ok" | "error";
   changes?: TurnChange[];
   patches?: string[];
+  stats?: string;
+  elapsed?: string;
+  progress?: string;
 }
 
 interface SessionPrompt {
@@ -121,7 +125,7 @@ function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): Timelin
     } else if (ev.kind === "tool_start") {
       const id = String(p.id ?? i);
       toolIndex.set(id, items.length);
-      items.push({ id: `tool-${id}`, kind: "tool", title: String(p.name ?? "tool"), body: "", status: "running" });
+      items.push({ id: `tool-${id}`, kind: "tool", title: String(p.name ?? "tool"), progress: typeof p.progress === "string" ? p.progress : undefined, body: "", status: "running" });
     } else if (ev.kind === "tool_output_delta") {
       const idx = toolIndex.get(String(p.id ?? ""));
       if (idx !== undefined) items[idx].body += String(p.chunk ?? "");
@@ -137,8 +141,18 @@ function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): Timelin
         items.push({ id: `tool-fin-${i}`, kind: "tool", title: id || "tool", body: content, status: isErr ? "error" : "ok" });
       }
     } else if (ev.kind === "done") {
-      const summary = p.summary as { final_text?: string } | undefined;
-      if (summary?.final_text) items.push({ id: `done-${i}`, kind: "assistant", body: summary.final_text });
+      const summary = p.summary as { final_text?: string; metrics?: {
+        total_usage?: { input: number; output: number; cache_read?: number; cache_write?: number };
+        duration_ms?: number;
+      } } | undefined;
+      const usage = summary?.metrics?.total_usage;
+      const stats = usage && Number.isFinite(usage.input) && Number.isFinite(usage.output)
+        ? [usage.input.toLocaleString() + " tokens in", usage.output.toLocaleString() + " out",
+          usage.cache_read && usage.cache_read.toLocaleString() + " cache read",
+          usage.cache_write && usage.cache_write.toLocaleString() + " cache write"].filter(Boolean).join(" · ")
+        : undefined;
+      if (summary?.final_text) items.push({ id: `done-${i}`, kind: "assistant", body: summary.final_text,
+        stats, elapsed: workedFor(summary.metrics?.duration_ms) });
     } else if (ev.kind === "error") {
       items.push({ id: `err-${i}`, kind: "status", title: "Error", body: String(p.message ?? "Unknown error") });
     } else if (ev.kind === "rewound") {
@@ -165,31 +179,6 @@ function buildTimeline(events: StreamEvent[], prompts: SessionPrompt[]): Timelin
     }
   }
   return items;
-}
-
-function activity(item: TimelineItem) {
-  const name = item.title ?? "";
-  if (/read|search|list|glob|grep/i.test(name)) return "reads and searches";
-  if (/edit|write|patch/i.test(name)) return "edits";
-  if (/shell|bash|exec/i.test(name)) return "commands";
-  return "tool actions";
-}
-
-function ToolGroup({ items }: { items: TimelineItem[] }) {
-  const failed = items.filter((item) => item.status === "error").length;
-  const running = items.find((item) => item.status === "running");
-  return (
-    <details className="code-tool-group" open={failed > 0}>
-      <summary>
-        <CodeIcon name="terminal" size={14} />
-        <span>{items.length} {activity(items[0])}{failed > 0 ? ` · ${failed} failed` : ""}</span>
-        {running && <span className="code-command-activity">Running command</span>}
-      </summary>
-      <div className="code-tool-group-items">
-        {items.map((item) => <ToolCard key={item.id} title={item.title} body={item.body} status={item.status} />)}
-      </div>
-    </details>
-  );
 }
 
 export function CodeApp({ me, onOpenSecurity }: ShellProps) {
@@ -1034,7 +1023,7 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
   const groups: TimelineItem[][] = [];
   for (const item of timeline) {
     const last = groups[groups.length - 1];
-    if (item.kind === "tool" && last?.[0].kind === "tool" && activity(item) === activity(last[0])) last.push(item);
+    if (item.kind === "tool" && last?.[0].kind === "tool") last.push(item);
     else groups.push([item]);
   }
   const isWide = view === "settings" || view === "onboarding";
@@ -1410,18 +1399,19 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                   </div>
                 )}
                 {error && <div className="code-card approval" role="alert">{error}</div>}
-                {groups.map((group) => {
+                {groups.map((group, index) => {
                   const item = group[0];
-                  if (group.length > 1) return <ToolGroup key={item.id} items={group} />;
+
                   return item.kind === "user" ? (
                     <div key={item.id} className="code-card user">
                       {item.body}
                     </div>
                   ) : item.kind === "tool" ? (
-                    <ToolCard key={item.id} title={item.title} body={item.body} status={item.status} />
+                    <ToolActivity key={item.id} items={group} elapsed={groups[index + 1]?.[0].elapsed} live={index === groups.length - 1 && isRunning} />
                   ) : item.kind === "assistant" ? (
                     <div key={item.id} className="code-response-turn">
-                      <ResponseCard text={item.body} />
+                      {item.elapsed && groups[index - 1]?.[0].kind !== "tool" && <div className="response-duration">{item.elapsed}</div>}
+                      <ResponseCard text={item.body} stats={item.stats} />
                       {!!item.changes?.length && <TurnChanges changes={item.changes} patches={item.patches} />}
                       {item.id === lastResponse && !isRunning && rewindPending !== item.id && (
                         <button type="button" className="code-turn-action" disabled={!!sendPhase} onClick={() => void rewindTurn(item.id)}>Undo turn</button>
@@ -1431,6 +1421,8 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
                     <StatusCard key={item.id} title={item.title} body={item.body} />
                   );
                 })}
+                {!error && !approval && !liveText && isRunning && timeline.at(-1)?.status !== "running" &&
+                  activeThread?.agent_state !== "awaiting_approval" && <Thinking key={activeThread?.id} />}
                 {liveText && (
                   <ResponseCard text={liveText} streaming />
                 )}

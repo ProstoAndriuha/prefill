@@ -1,6 +1,9 @@
-type IconName = "chevron" | "more" | "sidebar" | "plus" | "threads" | "panel" | "terminal" | "spark" | "bug" | "test" | "arrow" | "settings" | "book" | "cloud" | "close";
+type IconName = "copy" | "search" | "edit" | "chevron" | "more" | "sidebar" | "plus" | "threads" | "panel" | "terminal" | "spark" | "bug" | "test" | "arrow" | "settings" | "book" | "cloud" | "close";
 
 const paths: Record<IconName, React.ReactNode> = {
+  copy: <><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1" /></>,
+  search: <><circle cx="10" cy="10" r="6.5" /><path d="m15 15 5 5" /></>,
+  edit: <path d="m15 5 4 4M4 20l5-1L21 7l-4-4L5 15z" />,
   chevron: <path d="m9 5 7 7-7 7" strokeWidth="2" />,
   more: <g fill="currentColor" stroke="none">{[5,12,19].map(x => <circle key={x} cx={x} cy="12" r="1.7" />)}</g>,
   sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
