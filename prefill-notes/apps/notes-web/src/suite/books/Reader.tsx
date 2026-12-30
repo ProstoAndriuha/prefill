@@ -105,16 +105,34 @@ export default function Reader({
   const [preview, scrub] = useState<number>();
   const [turnHint, hint] = useState<"left" | "right" | "">("");
   const hintTimer = useRef(0);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    target: "selection" | "citation" | "link";
+    status: "copied" | "error";
+    message: string;
+  } | null>(null);
+  const copyTimer = useRef(0);
   const turnAnimation = useRef<Animation | null>(null);
   const turnFrame = useRef(0);
   useEffect(
     () => () => {
       clearTimeout(hintTimer.current);
+      clearTimeout(copyTimer.current);
       cancelAnimationFrame(turnFrame.current);
       turnAnimation.current?.cancel();
     },
     [],
   );
+  async function copyToClipboard(text: string, target: "selection" | "citation" | "link") {
+    clearTimeout(copyTimer.current);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+      setCopyFeedback({ target, status: "copied", message: "Copied" });
+    } catch {
+      setCopyFeedback({ target, status: "error", message: "Could not copy to clipboard" });
+    }
+    copyTimer.current = window.setTimeout(() => setCopyFeedback(null), 2000);
+  }
   const [undo, stack] = useState<Mark[][]>([]),
     [redo, restack] = useState<Mark[][]>([]);
   const character = useRef(book.character);
@@ -1259,12 +1277,15 @@ export default function Reader({
                     {active.quote && (
                       <button
                         onClick={() =>
-                          void navigator.clipboard.writeText(
+                          void copyToClipboard(
                             active.quote + " — " + title(item, book) + ", " + source.labels[active.page],
+                            "citation",
                           )
                         }
                       >
-                        Copy with citation
+                        {copyFeedback?.target === "citation" && copyFeedback.status === "copied"
+                          ? "Copied"
+                          : "Copy with citation"}
                       </button>
                     )}
                     {active.segments?.length && active.kind !== "Note" ? (
@@ -1338,10 +1359,12 @@ export default function Reader({
                     )}
                     <button
                       onClick={() =>
-                        void navigator.clipboard.writeText(location.origin + "/books/read/" + file + "#" + active.id)
+                        void copyToClipboard(location.origin + "/books/read/" + file + "#" + active.id, "link")
                       }
                     >
-                      Copy passage link
+                      {copyFeedback?.target === "link" && copyFeedback.status === "copied"
+                        ? "Copied"
+                        : "Copy passage link"}
                     </button>
                     <button
                       onClick={() => {
@@ -1356,6 +1379,11 @@ export default function Reader({
               </aside>
             )}
           </div>
+          {copyFeedback && (
+            <div className="bk-line" role="status" aria-live="polite">
+              {copyFeedback.message}
+            </div>
+          )}
           {!!accumulated.length && !selected.length && (
             <div className="bk-line" role="status">
               Select more text on any page or chapter.<button onClick={() => add("Highlight")}>Highlight saved range</button>
@@ -1387,7 +1415,11 @@ export default function Reader({
               >
                 Extend selection
               </button>
-              <button onClick={() => void navigator.clipboard.writeText(selected.map((s) => s.quote).join(" "))}>Copy</button>
+              <button
+                onClick={() => void copyToClipboard(selected.map((s) => s.quote).join(" "), "selection")}
+              >
+                {copyFeedback?.target === "selection" && copyFeedback.status === "copied" ? "Copied" : "Copy"}
+              </button>
               {swatches}
               <button onClick={clear}>Cancel</button>
             </div>
