@@ -116,6 +116,6 @@ async function checkLinks(container) {
     name: el.getAttribute("aria-label"), href: el.getAttribute("href")
   })));
   assert.deepEqual(actual, [{ name: "Prefill Home", href: "/drive/?home=1" },
-    ...apps.map(name => ({ name, href: "/" + name.toLowerCase() + "/" }))]);
+    ...[...apps, "Code"].map(name => ({ name, href: "/" + name.toLowerCase() + "/" }))]);
   assert.equal(await container.locator('[aria-current="page"]').count(), 1);
 }

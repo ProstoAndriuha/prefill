@@ -2964,7 +2964,9 @@ export default function Suite(props: Props) {
                           <p id="file-size-hint" role="status">
                             {!largeEnough
                               ? "Enter a size of at least 1 MB."
-                              : `No files over ${sizeMB} MB match. Try a smaller size or change your filters.`}
+                              : Number(sizeMB) === 1
+                                ? "No files over 1 MB match your current filters."
+                                : `No files over ${sizeMB} MB match. Try a smaller size or change your filters.`}
                           </p>
                         )}
                         {view === "My files" && !search && app === "drive" && (
