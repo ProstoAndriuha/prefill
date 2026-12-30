@@ -17,6 +17,7 @@ export function TagScreen({
   allTags,
   lists,
   ctx,
+  onAdd,
   onRename,
   onDelete,
 }: {
@@ -25,6 +26,7 @@ export function TagScreen({
   allTags: string[];
   lists: Entry<List>[];
   ctx: RowContext;
+  onAdd: () => void;
   onRename: (to: string) => void;
   onDelete: () => void;
 }) {
@@ -67,6 +69,9 @@ export function TagScreen({
     </div>
   ) : (
     <div className="flex gap-2">
+      <button type="button" className="nbtn solid" onClick={onAdd}>
+        Add a task
+      </button>
       <button type="button" className="nbtn" onClick={() => (setDraft(name), setRenaming(true))}>
         Rename
       </button>

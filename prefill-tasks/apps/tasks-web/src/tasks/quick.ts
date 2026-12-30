@@ -29,3 +29,21 @@ export function cleanTag(raw: string): string {
     .replace(/\s+/g, "-")
     .replace(/[^\p{L}\p{N}_-]/gu, "");
 }
+
+/** Default tag text for quick add, e.g. when adding from a tag view. */
+export function quickTagText(tags?: string[]): string {
+  return [...new Set((tags ?? []).map(cleanTag).filter(Boolean))].join(" ");
+}
+
+/** Tags from the typed title and the tags field, merged and deduplicated. */
+export function collectTags(parsed: string[], typed: string): string[] {
+  return [
+    ...new Set([
+      ...parsed.map(cleanTag).filter(Boolean),
+      ...typed
+        .split(/[,\s]+/)
+        .map(cleanTag)
+        .filter(Boolean),
+    ]),
+  ];
+}

@@ -270,6 +270,7 @@ export function TasksApp({
     if (view.kind === "today") return { list: home, due: day };
     if (view.kind === "list") return { list: view.id, due: null };
     if (view.kind === "inbox") return { list: "", due: null };
+    if (view.kind === "tag") return { list: home, due: null, tags: [view.name] };
     return { list: home, due: null };
   };
 
@@ -514,6 +515,7 @@ export function TasksApp({
           allTags={tags}
           lists={lists}
           ctx={ctx}
+          onAdd={() => setQuick({ ...defaults(), tags: [view.name] })}
           onRename={(to) => {
             for (const [id, next] of retag(store.tasks, view.name, to)) store.editTask(id, { tags: next });
             go({ kind: "tag", name: to });

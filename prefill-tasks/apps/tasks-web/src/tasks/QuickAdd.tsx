@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { durationLabel, shortDate, timeLabel } from "./dates";
-import { cleanTag, parseQuick } from "./quick";
+import { collectTags, parseQuick, quickTagText } from "./quick";
 import { parseEstimate, parseSentence, tokenKey, type Token } from "./sentence";
 import { firstDue, remindLabel, repeatLabel } from "./when";
 import { DatePicker, type PickerFocus, type Schedule } from "./DatePicker";
 import { TaskDialog } from "./TaskDialog";
 import type { Entry, List, Priority, Task } from "./types";
 
-export type QuickDefaults = { list: string; due: string | null; section?: string | null };
+export type QuickDefaults = { list: string; due: string | null; section?: string | null; tags?: string[] };
 const examples = [
   "Buy groceries tomorrow",
   "Call Alex Friday at 3pm",
@@ -50,7 +50,7 @@ export function QuickAdd({
   const [section, setSection] = useState(defaults.section);
   const [schedule, setSchedule] = useState<Schedule>({ due: defaults.due, time: null, repeat: null, remind: null });
   const [estimate, setEstimate] = useState("");
-  const [tags, setTags] = useState("");
+  const [tags, setTags] = useState(() => quickTagText(defaults.tags));
   const [picking, setPicking] = useState<PickerFocus | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [added, setAdded] = useState(0);
@@ -87,15 +87,7 @@ export function QuickAdd({
     remind: s?.time && !schedule.time ? (schedule.remind ?? remindDefault) : schedule.remind,
   };
   const minutes = s?.estimate ?? parseEstimate(estimate.trim());
-  const allTags = [
-    ...new Set([
-      ...parsed.tags,
-      ...tags
-        .split(/[,\s]+/)
-        .map(cleanTag)
-        .filter(Boolean),
-    ]),
-  ];
+  const allTags = collectTags(parsed.tags, tags);
   const suggest = s && /(?:^|\s)every\s*$/i.test(text);
   const uncertain = s && !suggest && /\b(every|starting|until|biweekly|fortnightly|except)\b/i.test(s.title);
   const invalid = !parsed.title || (!!estimate.trim() && !minutes) || !!(current.due && repeat?.until && repeat.until < current.due);
@@ -145,7 +137,7 @@ export function QuickAdd({
     setText("");
     setNotes("");
     setEstimate("");
-    setTags("");
+    setTags(quickTagText(defaults.tags));
     setPanel(null);
     setLiteral(false);
     setSchedule({ ...schedule, repeat: null, time: null, remind: null });
