@@ -146,3 +146,30 @@ test("describeBookStatus reflects downloaded state while keeping progress and Fi
     downloaded: false,
   });
 });
+
+test("sorts books without an author last and breaks ties by title when sorting by Author", () => {
+  const members = [
+    makeBookItem("1", "zebra.pdf", "application/pdf"),
+    makeBookItem("2", "beta.pdf", "application/pdf"),
+    makeBookItem("3", "alpha.pdf", "application/pdf"),
+    makeBookItem("4", "whitespace.pdf", "application/pdf"),
+    makeBookItem("5", "missing.pdf", "application/pdf"),
+    makeBookItem("6", "empty.pdf", "application/pdf"),
+  ];
+  const readings = new Map<string, Reading>([
+    ["1", { ...initial("drive/1"), title: "Zebra Notes", author: "  Zoe  " }],
+    ["2", { ...initial("drive/2"), title: "Beta Notes", author: "Ada" }],
+    ["3", { ...initial("drive/3"), title: "Alpha Notes", author: "Ada" }],
+    ["4", { ...initial("drive/4"), title: "Gamma", author: "   " }],
+    ["5", { ...initial("drive/5"), title: "Alpha" }],
+    ["6", { ...initial("drive/6"), title: "Beta", author: "" }],
+  ]);
+
+  const sorted = filterLibraryBooks(members, (i) => readings.get(i.id)!, {
+    query: "",
+    view: { kind: "builtin", name: "Library" },
+    bookFormat: "",
+    sort: "Author",
+  });
+  assert.deepEqual(sorted.map((i) => i.id), ["3", "2", "1", "5", "6", "4"]);
+});

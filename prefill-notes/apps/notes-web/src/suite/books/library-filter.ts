@@ -25,18 +25,21 @@ export function filterLibraryBooks(
         matchesView(options.view, b)
       );
     })
-    .sort((a, b) =>
-      options.sort === "Title"
-        ? title(a, getReading(a)).localeCompare(title(b, getReading(b)))
-        : options.sort === "Author"
-          ? (getReading(a).author || "").localeCompare(getReading(b).author || "")
-          : options.sort === "Reading progress"
-            ? progressOrder(
-                { title: title(a, getReading(a)), reading: getReading(a) },
-                { title: title(b, getReading(b)), reading: getReading(b) },
-              )
-            : getReading(b).opened - getReading(a).opened,
-    );
+    .sort((a, b) => {
+      const readingA = getReading(a);
+      const readingB = getReading(b);
+      if (options.sort === "Title") return title(a, readingA).localeCompare(title(b, readingB));
+      if (options.sort === "Author") {
+        const authorA = (readingA.author || "").trim();
+        const authorB = (readingB.author || "").trim();
+        if (!authorA !== !authorB) return authorA ? -1 : 1;
+        return authorA.localeCompare(authorB) || title(a, readingA).localeCompare(title(b, readingB));
+      }
+      if (options.sort === "Reading progress") {
+        return progressOrder({ title: title(a, readingA), reading: readingA }, { title: title(b, readingB), reading: readingB });
+      }
+      return readingB.opened - readingA.opened;
+    });
 }
 
 export function pickContinueReading(
