@@ -1,5 +1,7 @@
 import { watchVisibleSync } from "../../../../../prefill-web/src/visible-sync";
 import { isRateLimitError, WriteRetryCoordinator } from "../../../../../prefill-web/src/write-retry";
+import { readCiphertextCache, writeCiphertextCache } from "../../../../../prefill-web/src/record-cache";
+import { getSharedMe, onClearCaches } from "../../../../../prefill-web/src/spa";
 import {reference} from "../DrivePicker";
 import { retention, trashGroups } from "./tree";
 import { emptyDoc, serialize } from "./draw";
@@ -43,14 +45,21 @@ const pendingBlobs = (): string[] => {
 const remember = (id: string) => localStorage.setItem(PENDING_BLOBS, JSON.stringify([...new Set([...pendingBlobs(), id])]));
 const forget = (id: string) => localStorage.setItem(PENDING_BLOBS, JSON.stringify(pendingBlobs().filter((x) => x !== id)));
 
+let warmNotes: { userId: string; entries: Map<string, Entry>; cursor: number } | null = null;
+onClearCaches(() => {
+  warmNotes = null;
+});
+
 export function useNotes(onUsage: (bytes: number) => void) {
+  const userId = getSharedMe()?.user.id ?? "";
+  const warm = warmNotes && warmNotes.userId === userId ? warmNotes : null;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [state, setState] = useReducer(
     (s: { status: Status; save: SaveState; error: string | null }, patch: Partial<{ status: Status; save: SaveState; error: string | null }>) => ({ ...s, ...patch }),
-    { status: "loading" as Status, save: { kind: "saved" } as SaveState, error: null },
+    { status: (warm ? "ready" : "loading") as Status, save: { kind: "saved" } as SaveState, error: null },
   );
 
-  const entries = useRef(new Map<string, Entry>());
+  const entries = useRef(warm ? warm.entries : new Map<string, Entry>());
   /** Edits not yet confirmed by the server, newest content per record. */
   const dirty = useRef(new Map<string, Content>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -73,45 +82,54 @@ export function useNotes(onUsage: (bytes: number) => void) {
   const pixels = useRef(new Map<string, string>());
   const fetching = useRef(new Map<string, Promise<void>>());
   const unfetched = useRef(new Set<string>());
-  const cursor = useRef(0);
+  const cursor = useRef(warm ? warm.cursor : 0);
   const usage = useRef(onUsage);
   usage.current = onUsage;
 
   const touch = () => bump();
   const reportedOpen = useRef(false);
 
+  const applyRecords = useCallback(async (records: { id: string; version: number; deleted: boolean; ciphertext: string }[], force?: string) => {
+    const live = records.filter((r) => !r.deleted);
+    const opened = live.length ? await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext }))) : [];
+    const unreadable = opened.filter((d) => !isContent(d)).length;
+    if (unreadable && !reportedOpen.current) {
+      // Records that won't decrypt or parse: only the count is sent, never anything about them.
+      reportedOpen.current = true;
+      void report("sync", new Error("records did not open"), { count: String(unreadable) });
+    }
+    const byId = new Map(live.map((r, i) => [r.id, opened[i]]));
+    for (const r of records) {
+      const keepLocal = dirty.current.has(r.id) && r.id !== force;
+      if (r.deleted) {
+        if (keepLocal) continue;
+        entries.current.delete(r.id);
+        dirty.current.delete(r.id);
+        continue;
+      }
+      const data = byId.get(r.id);
+      if ((data as {driveTrash?:number} | undefined)?.driveTrash) { entries.current.delete(r.id); continue; }
+      if (!isContent(data) || keepLocal) continue;
+      entries.current.set(r.id, { id: r.id, version: r.version, data });
+      if (r.id === force) dirty.current.delete(r.id);
+    }
+  }, []);
+
   /** Pull everything after the cursor. `force` applies the server's copy even over unsaved edits. */
   const pull = useCallback(async (force?: string) => {
+    const uid = getSharedMe()?.user.id ?? "";
     for (;;) {
       const page = await api.listRecords(cursor.current);
-      const live = page.records.filter((r) => !r.deleted);
-      const opened = await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext })));
-      const unreadable = opened.filter((d) => !isContent(d)).length;
-      if (unreadable && !reportedOpen.current) {
-        // Records that won't decrypt or parse: only the count is sent, never anything about them.
-        reportedOpen.current = true;
-        void report("sync", new Error("records did not open"), { count: String(unreadable) });
-      }
-      const byId = new Map(live.map((r, i) => [r.id, opened[i]]));
-      for (const r of page.records) {
-        const keepLocal = dirty.current.has(r.id) && r.id !== force;
-        if (r.deleted) {
-          if (keepLocal) continue;
-          entries.current.delete(r.id);
-          dirty.current.delete(r.id);
-          continue;
-        }
-        const data = byId.get(r.id);
-        if ((data as {driveTrash?:number} | undefined)?.driveTrash) { entries.current.delete(r.id); continue; }
-        if (!isContent(data) || keepLocal) continue;
-        entries.current.set(r.id, { id: r.id, version: r.version, data });
-        if (r.id === force) dirty.current.delete(r.id);
-      }
+      await applyRecords(page.records, force);
       cursor.current = page.next;
+      if (uid && (page.records.length > 0 || page.next > 0)) {
+        void writeCiphertextCache(uid, "notes", page.next, page.records);
+      }
       if (!page.more) break;
     }
+    if (uid) warmNotes = { userId: uid, entries: entries.current, cursor: cursor.current };
     touch();
-  }, []);
+  }, [applyRecords]);
 
   // ── load, then keep in step with other devices
   useEffect(() => {
@@ -120,14 +138,29 @@ export function useNotes(onUsage: (bytes: number) => void) {
       unfetched.current.clear(); // try the pictures that didn't download again
       return pull().catch(() => {});
     };
-    pull().then(
-      () => {
+    (async () => {
+      const uid = getSharedMe()?.user.id ?? "";
+      let hydrated = !!warm;
+      if (!hydrated && uid) {
+        const cached = await readCiphertextCache(uid, "notes");
+        if (!stopped && cached && (cached.records.length > 0 || cached.cursor > 0)) {
+          await applyRecords(cached.records);
+          cursor.current = cached.cursor;
+          warmNotes = { userId: uid, entries: entries.current, cursor: cursor.current };
+          touch();
+          setState({ status: "ready" });
+          hydrated = true;
+        }
+      }
+      try {
+        await pull();
         if (stopped) return;
         setState({ status: "ready" });
         for (const id of pendingBlobs()) void freeBlob(id); // files whose room was not given back last time
-      },
-      (e) => !stopped && setState({ status: "error", error: errorMessage(e) }),
-    );
+      } catch (e) {
+        if (!stopped && !hydrated) setState({ status: "error", error: errorMessage(e) });
+      }
+    })();
     const stopSync = watchVisibleSync(sync);
     return () => {
       stopped = true;
@@ -135,7 +168,7 @@ export function useNotes(onUsage: (bytes: number) => void) {
       retry.current?.clear();
       timers.current.forEach(clearTimeout);
     };
-  }, [pull]);
+  }, [applyRecords, pull, warm]);
 
   // ── saving
   const conflict = useCallback(

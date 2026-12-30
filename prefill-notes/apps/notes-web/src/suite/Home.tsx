@@ -6,7 +6,7 @@ import type { Me } from "../api";
 import { docText, excerpt, fmtWhen, kindOf, SheetThumb, ImageThumb, FileGlyph } from "./bits";
 import { persistTaskToggle, planTaskToggle, type HomeTaskRec as TaskRec } from "./home-tasks";
 import { loadPrivacy, savePrivacy, type HomePrivacy } from "./privacy";
-import { readAll, write, isFile, type Item } from "./storage";
+import { peekReadAll, readAll, write, isFile, type Item } from "./storage";
 
 type AppId = "notes" | "journal" | "tasks" | "drive" | "docs" | "sheets" | "books";
 type NoteRec = { id: string; version: number; data: { title?: string; body?: string; updated?: number; created?: number; icon?: string; starred?: boolean } };
@@ -87,9 +87,9 @@ export function HomeDashboard({ me, items, onOpenItem, search = "" }: { me: Me; 
   const [widgets, setWidgets] = useState<Widgets>(loadWidgets);
   const [privacy, setPrivacy] = useState<HomePrivacy>(loadPrivacy);
   const [revealed, setRevealed] = useState(false);
-  const [notes, setNotes] = useState<NoteRec[]>([]);
-  const [journals, setJournals] = useState<JournalRec[]>([]);
-  const [tasks, setTasks] = useState<TaskRec[]>([]);
+  const [notes, setNotes] = useState<NoteRec[]>(() => (peekReadAll("notes") ?? []).filter((r) => r.data.type === "page" && !r.data.trash) as unknown as NoteRec[]);
+  const [journals, setJournals] = useState<JournalRec[]>(() => (peekReadAll("journal") ?? []).filter((r) => r.data.type === "page" && typeof r.data.day === "string") as unknown as JournalRec[]);
+  const [tasks, setTasks] = useState<TaskRec[]>(() => (peekReadAll("tasks") ?? []).filter((r) => r.data.type === "task") as unknown as TaskRec[]);
   const [capture, setCapture] = useState("");
   const [captureKind, setCaptureKind] = useState<"note" | "task">("note");
   const [saved, setSaved] = useState<{ id: string; text: string; kind: "note" | "task" } | null>(null);
@@ -328,50 +328,67 @@ export function HomeDashboard({ me, items, onOpenItem, search = "" }: { me: Me; 
   async function saveCapture() {
     const text = capture.trim();
     if (!text || busy) return;
-    setBusy(true);
     setError("");
     const id = crypto.randomUUID();
     const nowMs = Date.now();
     const lines = text.split("\n");
     const firstLine = lines[0].replace(/^#+\s*/, "").trim();
-    try {
-      if (captureKind === "task") {
-        const data = {
-          type: "task",
-          title: firstLine.slice(0, 200) || "Untitled",
-          notes: lines.slice(1).join("\n").trim(),
-          list: "",
-          due: null,
-          time: null,
-          priority: 0,
-          repeat: null,
-          remind: null,
-          tags: [],
-          subtasks: [],
-          estimate: null,
-          section: null,
-          files: [],
-          place: null,
-          done: null,
-          order: nowMs,
-          created: nowMs,
-          updated: nowMs,
-        };
-        await write({ id, source: "tasks", version: 0, data: data as unknown as Item["data"] });
-        setTasks((all) => [{ id, version: 1, data: data as unknown as TaskRec["data"] }, ...all]);
-        setCapture("");
-        setSaved({ id, text: firstLine, kind: "task" });
-      } else {
-        const data = { type: "page", notebook: "", title: firstLine.slice(0, 120) || "Untitled", body: text, created: nowMs, updated: nowMs };
-        await write({ id, source: "notes", version: 0, data: data as unknown as Item["data"] });
-        setNotes((all) => [{ id, version: 1, data }, ...all]);
-        setCapture("");
-        setSaved({ id, text: firstLine, kind: "note" });
+    const kind = captureKind;
+    if (kind === "task") {
+      const data = {
+        type: "task",
+        title: firstLine.slice(0, 200) || "Untitled",
+        notes: lines.slice(1).join("\n").trim(),
+        list: "",
+        due: null,
+        time: null,
+        priority: 0,
+        repeat: null,
+        remind: null,
+        tags: [],
+        subtasks: [],
+        estimate: null,
+        section: null,
+        files: [],
+        place: null,
+        done: null,
+        order: nowMs,
+        created: nowMs,
+        updated: nowMs,
+      };
+      // Optimistically show immediately, then persist in background.
+      setTasks((all) => [{ id, version: 1, data: data as unknown as TaskRec["data"] }, ...all]);
+      setCapture("");
+      setSaved({ id, text: firstLine, kind: "task" });
+      setBusy(true);
+      try {
+        const res = await write({ id, source: "tasks", version: 0, data: data as unknown as Item["data"] });
+        setTasks((all) => all.map((t) => (t.id === id ? { ...t, version: res.version } : t)));
+      } catch {
+        setTasks((all) => all.filter((t) => t.id !== id));
+        setCapture(text);
+        setSaved(null);
+        setError("Could not add the task. Check your connection and try again.");
+      } finally {
+        setBusy(false);
       }
-    } catch {
-      setError(captureKind === "task" ? "Could not add the task. Check your connection and try again." : "Could not save the note. Check your connection and try again.");
-    } finally {
-      setBusy(false);
+    } else {
+      const data = { type: "page", notebook: "", title: firstLine.slice(0, 120) || "Untitled", body: text, created: nowMs, updated: nowMs };
+      setNotes((all) => [{ id, version: 1, data }, ...all]);
+      setCapture("");
+      setSaved({ id, text: firstLine, kind: "note" });
+      setBusy(true);
+      try {
+        const res = await write({ id, source: "notes", version: 0, data: data as unknown as Item["data"] });
+        setNotes((all) => all.map((n) => (n.id === id ? { ...n, version: res.version } : n)));
+      } catch {
+        setNotes((all) => all.filter((n) => n.id !== id));
+        setCapture(text);
+        setSaved(null);
+        setError("Could not save the note. Check your connection and try again.");
+      } finally {
+        setBusy(false);
+      }
     }
   }
 

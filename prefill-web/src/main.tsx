@@ -1,6 +1,7 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import { mount } from "./mount";
 import { canonicalPath, configureDocument, productFromPath } from "./product";
+import { enableSpaRouter, getActiveProduct, getRouteSnapshot, subscribeRoute } from "./spa";
 import { isTasksLoadFailure, TasksLoadFailure } from "./tasks-load-failure";
 
 const products = {
@@ -20,9 +21,9 @@ const products = {
 
 const path = canonicalPath(location.pathname);
 if (path !== location.pathname) history.replaceState(history.state, "", path + location.search + location.hash);
-const product = productFromPath(path);
-configureDocument(product);
-const Product = products[product];
+configureDocument(productFromPath(path));
+enableSpaRouter();
+
 const reporters = {
   notes: () => import("../../prefill-notes/apps/notes-web/src/report"),
   drive: () => import("../../prefill-notes/apps/notes-web/src/report"),
@@ -35,7 +36,21 @@ const reporters = {
 };
 function reportRenderError(error: unknown) {
   console.error(error);
-  void reporters[product]().then(({ report }) => report("render", error));
+  const current = getActiveProduct();
+  void reporters[current]().then(({ report }) => report("render", error));
 }
 
-mount(<Suspense fallback={null}><Product /></Suspense>, reportRenderError);
+function SuiteRoot() {
+  const route = useSyncExternalStore(subscribeRoute, getRouteSnapshot, getRouteSnapshot);
+  const product = getActiveProduct();
+  const Product = products[product];
+  const isHome = product === "drive" && route.includes("home=1");
+  const routeKey = product === "drive" ? (isHome ? "home" : "drive") : product;
+  return (
+    <Suspense fallback={null}>
+      <Product key={routeKey} />
+    </Suspense>
+  );
+}
+
+mount(<SuiteRoot />, reportRenderError);

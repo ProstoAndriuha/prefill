@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, SESSION_ENDED, type Me } from "./api";
-import { APP_ID, appPath, routePath, suiteAuth } from "./base";
+import { appPath, getAppId, getSuiteAuth, routePath } from "./base";
 import { vault } from "./crypto/client";
 import { handedKey } from "./handoff";
+import { clearAllCaches, getSharedMe, setSharedMe } from "../../../../prefill-web/src/spa";
 import { Legal } from "./screens/legal-routes";
 import { Login } from "./screens/Login";
 import { Loading } from "./ui";
@@ -52,17 +53,20 @@ export function App({ Shell }: { Shell: ComponentType<ShellProps> }) {
 }
 
 function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const [state, setState] = useState<State>(() => {
+    const cached = getSharedMe();
+    return cached ? { kind: "ready", me: cached } : { kind: "loading" };
+  });
   const [page, setPage] = useState<Page>(pageFromPath);
   // Coming back from the payment page: show the account, and wait a moment for the plan to change.
   const returned = new URLSearchParams(location.search).get("billing");
   const [planIntent] = useState(() => {
-    if (APP_ID !== "drive") return false;
+    if (getAppId() !== "drive") return false;
     const params = new URLSearchParams(location.search);
     const plan = params.get("plan");
     const period = params.get("period");
     try {
-      if (suiteAuth && (plan === "personal" || plan === "pro") && (period === "year" || period === "month")) {
+      if (getSuiteAuth() && (plan === "personal" || plan === "pro") && (period === "year" || period === "month")) {
         sessionStorage.setItem("prefill-plan-intent", JSON.stringify({ plan, period }));
       }
       return !!sessionStorage.getItem("prefill-plan-intent");
@@ -80,6 +84,7 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
   // Signed out from another device: keys out of memory, back to the login screen.
   useEffect(() => {
     const ended = () => {
+      clearAllCaches();
       void vault.lock();
       void import("./suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
       localStorage.removeItem("prefill-notes-layout");
@@ -93,26 +98,46 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
   }, []);
 
   const load = useCallback(() => {
-    setState({ kind: "loading" });
-    api.me().catch(async error=>{
-      if(APP_ID!=="books" || error.status!==0)throw error;
-      const cached=await (await import("./suite/books/offline")).offlineProfile();
-      if(!cached)throw error;
-      return cached;
-    }).then(
-      async (me) => {
+    const existingMe = getSharedMe();
+    if (!existingMe) setState({ kind: "loading" });
+    const appId = getAppId();
+    (async () => {
+      if (existingMe && (await vault.isUnlocked())) {
+        setState({ kind: "ready", me: existingMe });
+        // Refresh profile quietly in background so plan/storage stay up to date.
+        api.me().then((fresh) => {
+          if (!fresh) {
+            clearAllCaches();
+            setState({ kind: "anon" });
+          } else {
+            setSharedMe(fresh);
+            setState((s) => (s.kind === "ready" ? { kind: "ready", me: fresh } : s));
+          }
+        }).catch(() => {});
+        return;
+      }
+      try {
+        const me = await api.me().catch(async (error) => {
+          if (appId !== "books" || error.status !== 0) throw error;
+          const cached = await (await import("./suite/books/offline")).offlineProfile();
+          if (!cached) throw error;
+          return cached;
+        });
         if (!me) {
-          if(APP_ID==="books")await import("./suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
-          return setState({kind:"anon"});
+          clearAllCaches();
+          if (appId === "books") await import("./suite/books/offline").then((m) => m.forgetDownloads()).catch(() => {});
+          return setState({ kind: "anon" });
         }
+        setSharedMe(me);
         if (await vault.isUnlocked()) return setState({ kind: "ready", me });
         // Coming from another prefill app in this tab: it handed its unlocked account key over.
         const key = handedKey();
         if (key && (await vault.adoptAccountKey(key, me.keys.wrapped_private_key))) return setState({ kind: "ready", me });
         setState({ kind: "locked", me });
-      },
-      () => setState({ kind: "error" }),
-    );
+      } catch {
+        setState({ kind: "error" });
+      }
+    })();
   }, []);
 
   useEffect(load, [load]);
@@ -132,12 +157,13 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
   }, [returned]);
 
   const go = (to: Page) => {
-    history.pushState(null, "", appPath("/" + to) + (suiteAuth && planIntent ? location.search : ""));
+    history.pushState(null, "", appPath("/" + to) + (getSuiteAuth() && planIntent ? location.search : ""));
     setPage(to);
   };
 
   const logout = async () => {
     try { sessionStorage.removeItem("prefill-plan-intent"); } catch { /* optional storage */ }
+    clearAllCaches();
     await import("./suite/books/offline").then(m=>m.forgetDownloads()).catch(()=>{});
     await vault.lock();
     await api.logout().catch(() => {});
@@ -163,7 +189,8 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
       );
     case "anon": {
       const done = (me: Me) => {
-        if (!suiteAuth && !location.pathname.startsWith("/books/read/")) history.replaceState(null, "", appPath("/"));
+        setSharedMe(me);
+        if (!getSuiteAuth() && !location.pathname.startsWith("/books/read/")) history.replaceState(null, "", appPath("/"));
         setState({ kind: "ready", me });
       };
       if (page === "signup") return <Signup onDone={done} goLogin={() => go("login")} />;
@@ -173,25 +200,42 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
     case "locked":
       return <Unlock me={state.me} onDone={() => setState({ kind: "ready", me: state.me })} onLogout={logout} />;
     case "ready": {
-      if (suiteAuth && !location.pathname.startsWith("/drive/")) {
+      if (getSuiteAuth() && !location.pathname.startsWith("/drive/")) {
         history.replaceState(null, "", "/drive/?home=1");
         document.title = "prefill Home";
       }
       const { me } = state;
-      if (me.user.email_verified && view === "security") {
-        return <Security me={me} section={section} onBack={() => setView("home")} onChanged={(latest) => setState({ kind: "ready", me: latest })} onSignedOut={logout} />;
+      if (!me.user.email_verified) {
+        return <VerifyEmail me={me} onVerified={(latest) => { setSharedMe(latest); setState({ kind: "ready", me: latest }); }} onLogout={logout} />;
       }
-      return me.user.email_verified ? (
-        <Suspense fallback={<Loading label="Opening" />}><Shell
-          me={me}
-          onLogout={logout}
-          onOpenSecurity={(to) => (setSection(to), setView("security"))}
-          onUsage={(bytes) =>
-            setState((s) => (s.kind === "ready" ? { kind: "ready", me: { ...s.me, plan: { ...s.me.plan, storage_used_bytes: bytes } } } : s))
-          }
-        /></Suspense>
-      ) : (
-        <VerifyEmail me={me} onVerified={(latest) => setState({ kind: "ready", me: latest })} onLogout={logout} />
+      const inSecurity = view === "security";
+      return (
+        <>
+          <div style={inSecurity ? { display: "none" } : undefined} aria-hidden={inSecurity || undefined}>
+            <Suspense fallback={<Loading label="Opening" />}><Shell
+              me={me}
+              onLogout={logout}
+              onOpenSecurity={(to) => (setSection(to), setView("security"))}
+              onUsage={(bytes) =>
+                setState((s) => {
+                  if (s.kind !== "ready") return s;
+                  const next = { ...s.me, plan: { ...s.me.plan, storage_used_bytes: bytes } };
+                  setSharedMe(next);
+                  return { kind: "ready", me: next };
+                })
+              }
+            /></Suspense>
+          </div>
+          {inSecurity && (
+            <Security
+              me={me}
+              section={section}
+              onBack={() => setView("home")}
+              onChanged={(latest) => { setSharedMe(latest); setState({ kind: "ready", me: latest }); }}
+              onSignedOut={logout}
+            />
+          )}
+        </>
       );
     }
   }

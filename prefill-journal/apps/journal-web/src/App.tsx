@@ -3,6 +3,7 @@ import { api, SESSION_ENDED, type Me } from "./api";
 import { appPath, routePath } from "./base";
 import { vault } from "./crypto/client";
 import { handedKey } from "./handoff";
+import { clearAllCaches, getSharedMe, setSharedMe } from "../../../../prefill-web/src/spa";
 import { Legal } from "./screens/legal-routes";
 import { Login } from "./screens/Login";
 import { Loading } from "./ui";
@@ -36,7 +37,10 @@ export function App() {
 }
 
 function Main() {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const [state, setState] = useState<State>(() => {
+    const cached = getSharedMe();
+    return cached ? { kind: "ready", me: cached } : { kind: "loading" };
+  });
   const [page, setPage] = useState<Page>(pageFromPath);
   // Coming back from the payment page: show the account, and wait a moment for the plan to change.
   const returned = new URLSearchParams(location.search).get("billing");
@@ -58,6 +62,7 @@ function Main() {
   // Signed out from another device: keys out of memory, back to the login screen.
   useEffect(() => {
     const ended = () => {
+      clearAllCaches();
       void vault.lock();
       history.replaceState(null, "", appPath("/login"));
       setPage("login");
@@ -69,18 +74,41 @@ function Main() {
   }, []);
 
   const load = useCallback(() => {
-    setState({ kind: "loading" });
-    api.me().then(
-      async (me) => {
-        if (!me) return setState({ kind: "anon" });
+    const existingMe = getSharedMe();
+    if (!existingMe) setState({ kind: "loading" });
+    (async () => {
+      if (existingMe) {
+        if (await vault.isUnlocked()) {
+          setState({ kind: "ready", me: existingMe });
+          api.me().then((fresh) => {
+            if (!fresh) { clearAllCaches(); setState({ kind: "anon" }); }
+            else { setSharedMe(fresh); setState((s) => (s.kind === "ready" ? { kind: "ready", me: fresh } : s)); }
+          }).catch(() => {});
+          return;
+        }
+        const key = handedKey();
+        if (key && (await vault.adoptAccountKey(key, existingMe.keys.wrapped_private_key))) {
+          setState({ kind: "ready", me: existingMe });
+          api.me().then((fresh) => {
+            if (!fresh) { clearAllCaches(); setState({ kind: "anon" }); }
+            else { setSharedMe(fresh); setState((s) => (s.kind === "ready" ? { kind: "ready", me: fresh } : s)); }
+          }).catch(() => {});
+          return;
+        }
+      }
+      try {
+        const me = await api.me();
+        if (!me) { clearAllCaches(); return setState({ kind: "anon" }); }
+        setSharedMe(me);
         if (await vault.isUnlocked()) return setState({ kind: "ready", me });
         // Coming from another prefill app in this tab: it handed its unlocked account key over.
         const key = handedKey();
         if (key && (await vault.adoptAccountKey(key, me.keys.wrapped_private_key))) return setState({ kind: "ready", me });
         setState({ kind: "locked", me });
-      },
-      () => setState({ kind: "error" }),
-    );
+      } catch {
+        setState({ kind: "error" });
+      }
+    })();
   }, []);
 
   useEffect(load, [load]);
@@ -105,6 +133,7 @@ function Main() {
   };
 
   const logout = async () => {
+    clearAllCaches();
     await vault.lock();
     await api.logout().catch(() => {});
     history.replaceState(null, "", appPath("/login"));
@@ -129,6 +158,7 @@ function Main() {
       );
     case "anon": {
       const done = (me: Me) => {
+        setSharedMe(me);
         history.replaceState(null, "", appPath("/"));
         setState({ kind: "ready", me });
       };
@@ -140,19 +170,34 @@ function Main() {
       return <Unlock me={state.me} onDone={() => setState({ kind: "ready", me: state.me })} onLogout={logout} />;
     case "ready": {
       const { me } = state;
-      if (me.user.email_verified && view === "security") {
-        return <Security me={me} section={section} onBack={() => setView("home")} onChanged={(latest) => setState({ kind: "ready", me: latest })} onSignedOut={logout} />;
+      if (!me.user.email_verified) {
+        return <VerifyEmail me={me} onVerified={(latest) => { setSharedMe(latest); setState({ kind: "ready", me: latest }); }} onLogout={logout} />;
       }
-      return me.user.email_verified ? (
-        <Desk
-          me={me}
-          onLogout={logout}
-          onLock={() => void vault.lock().then(() => setState({ kind: "locked", me }))}
-          startIn={backTo}
-          onOpenSecurity={(to, from = "desk") => (setSection(to), setBackTo(from), setView("security"))}
-        />
-      ) : (
-        <VerifyEmail me={me} onVerified={(latest) => setState({ kind: "ready", me: latest })} onLogout={logout} />
+      const inSecurity = view === "security";
+      return (
+        <>
+          <div style={inSecurity ? { display: "none" } : undefined} aria-hidden={inSecurity || undefined}>
+            <Desk
+              me={me}
+              onLogout={logout}
+              onLock={() => {
+                clearAllCaches(false);
+                void vault.lock().then(() => setState({ kind: "locked", me }));
+              }}
+              startIn={backTo}
+              onOpenSecurity={(to, from = "desk") => (setSection(to), setBackTo(from), setView("security"))}
+            />
+          </div>
+          {inSecurity && (
+            <Security
+              me={me}
+              section={section}
+              onBack={() => setView("home")}
+              onChanged={(latest) => { setSharedMe(latest); setState({ kind: "ready", me: latest }); }}
+              onSignedOut={logout}
+            />
+          )}
+        </>
       );
     }
   }

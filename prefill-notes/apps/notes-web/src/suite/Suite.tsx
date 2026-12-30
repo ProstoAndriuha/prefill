@@ -7,7 +7,7 @@ import { AppGlyph } from "../AppMenu";
 import { AppRail } from "../AppRail";
 import { Icon, type IconName } from "../icons";
 import { ACCENTS, setAccent, THEMES, setTheme, useAccent, useTheme, type AccentMode, type ThemeId } from "../theme";
-import { APP_ID } from "../base";
+import { getAppId } from "../base";
 import { switchApp } from "../handoff";
 import { handOffTo } from "../cross";
 import { api, ApiError, errorMessage, type Me } from "../api";
@@ -31,6 +31,8 @@ import {
   checkUpdates,
   sources,
   catalog,
+  peekCatalog,
+  hydrateSourceFromCache,
   write,
   bytes,
   upload,
@@ -122,7 +124,6 @@ function BrowserFileIcon({ kind }: { kind: ReturnType<typeof kindOf> }) {
       <path d="M9 15h13M9 19h13M9 23h9" fill="none" stroke="white" strokeWidth="1.7" strokeLinecap="round" />}
   </svg>;
 }
-const app = APP_ID === "notes" || APP_ID === "books" || APP_ID === "code" ? "drive" : APP_ID;
 type Props = {
   me: Me;
   onOpenSecurity: (section?: string) => void;
@@ -186,7 +187,6 @@ async function extractDroppedFiles(dt: DataTransfer): Promise<{ file: File; path
 }
 const fmtExactDate = (ms: number) => new Date(ms).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 const folderInputAttrs = { webkitdirectory: "", directory: "" } as InputHTMLAttributes<HTMLInputElement>;
-const labelFor = (v: string) => (v === "My files" ? (app === "docs" ? "Documents" : app === "sheets" ? "Spreadsheets" : "My files") : v);
 const SMART_FOLDERS: [string, IconName][] = [
   ["Images", "image"],
   ["PDFs", "file"],
@@ -710,6 +710,9 @@ function SheetsHome({ sheets, onOpen, onCreate, onTemplate }: { sheets: Item[]; 
 
 export default function Suite(props: Props) {
   const { me, onUsage, onOpenSecurity, onLogout } = props;
+  const currentAppId = getAppId();
+  const app = currentAppId === "notes" || currentAppId === "books" || currentAppId === "code" ? "drive" : currentAppId;
+  const labelFor = (v: string) => (v === "My files" ? (app === "docs" ? "Documents" : app === "sheets" ? "Spreadsheets" : "My files") : v);
   const phone = usePhone();
   const privateMode = usePrivateMode();
   const generation = useRef(0);
@@ -717,8 +720,24 @@ export default function Suite(props: Props) {
   const cursors = useRef(new Map<(typeof sources)[number], number>());
   const [review, reviewing] = useState(false);
   const names = useRef(new Map<string, string>());
-  const [items, list] = useState<Item[]>([]);
-  const [refs, links] = useState(new Map<string, Link[]>());
+  const initialWarm = useMemo(() => {
+    const warm = sources.map(peekCatalog);
+    if (!warm.some(Boolean)) return null;
+    const all: Item[] = [];
+    const map = new Map<string, Link[]>();
+    let warmReadings: RecordRow[] = [];
+    warm.forEach((val, i) => {
+      if (!val) return;
+      cursors.current.set(sources[i], val.since);
+      if (sources[i] === "drive") warmReadings = val.readings;
+      all.push(...val.items);
+      for (const [k, value] of val.names) names.current.set(k, value);
+      for (const [id, ns] of val.refs) map.set(id, [...(map.get(id) ?? []), ...ns]);
+    });
+    return { all, map, warmReadings };
+  }, []);
+  const [items, list] = useState<Item[]>(() => initialWarm?.all ?? []);
+  const [refs, links] = useState(() => initialWarm?.map ?? new Map<string, Link[]>());
   const [view, show] = useState(() => (new URLSearchParams(location.search).get("home") ? "Home" : "My files"));
   const [folder, enter] = useState("");
   const [search, find] = useState("");
@@ -749,9 +768,9 @@ export default function Suite(props: Props) {
   };
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [bulkMove, setBulkMove] = useState(false);
-  const [status, say] = useState("Opening…");
+  const [status, say] = useState(() => (initialWarm ? "" : "Opening…"));
   const [error, fail] = useState("");
-  const [readings, setReadings] = useState<RecordRow[]>([]);
+  const [readings, setReadings] = useState<RecordRow[]>(() => initialWarm?.warmReadings ?? []);
   const [selected, pick] = useState("");
   const [moreMenu, setMoreMenu] = useState(false);
   const [move, moving] = useState(false);
@@ -900,6 +919,30 @@ export default function Suite(props: Props) {
     let alive = true;
     async function load() {
       const initial = generation.current;
+      // On cold start, hydrate from the encrypted IndexedDB cache first for instant paint.
+      if (!refresh && !initialWarm) {
+        const cached = await Promise.all(sources.map((s) => hydrateSourceFromCache(s).catch(() => null)));
+        if (alive && initial === generation.current && !pending.current && cached.some(Boolean)) {
+          const all: Item[] = [];
+          const map = new Map<string, Link[]>();
+          cached.forEach((val, i) => {
+            if (!val) return;
+            cursors.current.set(sources[i], val.since);
+            if (sources[i] === "drive") setReadings(val.readings);
+            all.push(...val.items);
+            for (const [k, value] of val.names) names.current.set(k, value);
+            for (const [id, ns] of val.refs) map.set(id, [...(map.get(id) ?? []), ...ns]);
+          });
+          list(all);
+          links(map);
+          say("");
+          const target = all.find((i) => i.id === location.hash.slice(1));
+          if (target && !target.data.driveTrash) {
+            if (target.data.type === app) act(() => edit(target));
+            else pick(target.id);
+          }
+        }
+      }
       const results = await Promise.allSettled(sources.map(catalog));
       if (!alive || initial !== generation.current || pending.current) return;
       const all: Item[] = [];
@@ -1038,12 +1081,78 @@ export default function Suite(props: Props) {
     }
   }
   async function save(item: Item) {
-    const result = await write(item);
-    if (result.storage_used_bytes != null) onUsage(result.storage_used_bytes);
-    else void usage();
-    const next = { ...item, version: result.version };
-    replace(next);
-    return next;
+    const prev = itemsRef.current.find((x) => x.id === item.id);
+    // Apply optimistically so the UI responds immediately without waiting on the network.
+    replace(item);
+    try {
+      const result = await write(item);
+      if (result.storage_used_bytes != null) onUsage(result.storage_used_bytes);
+      else void usage();
+      const next = { ...item, version: result.version };
+      if (pending.current?.id === item.id) {
+        pending.current = { ...pending.current, version: result.version };
+        replace(pending.current);
+      } else {
+        replace(next);
+      }
+      return next;
+    } catch (e) {
+      // Roll back optimistic state if the write failed.
+      generation.current++;
+      if (prev) list((old) => old.map((x) => (x.id === item.id ? prev : x)));
+      else list((old) => old.filter((x) => x.id !== item.id));
+      throw e;
+    }
+  }
+  async function saveMany(targets: Item[]) {
+    if (!targets.length) return;
+    const prevById = new Map<string, Item | undefined>();
+    const nextById = new Map<string, Item>();
+    for (const item of targets) {
+      prevById.set(item.id, itemsRef.current.find((x) => x.id === item.id));
+      nextById.set(item.id, item);
+    }
+    // Single optimistic state update for the entire batch.
+    generation.current++;
+    list((old) => {
+      const updated = old.map((x) => nextById.get(x.id) ?? x);
+      const existingIds = new Set(old.map((x) => x.id));
+      const added = targets.filter((t) => !existingIds.has(t.id));
+      return added.length ? [...added, ...updated] : updated;
+    });
+    const CONCURRENCY = 6;
+    let firstError: unknown = null;
+    let lastUsage: number | null = null;
+    const versions = new Map<string, number>();
+    const failedIds = new Set<string>();
+    let idx = 0;
+    const worker = async () => {
+      while (idx < targets.length) {
+        const item = targets[idx++];
+        try {
+          const result = await write(item);
+          versions.set(item.id, result.version);
+          if (result.storage_used_bytes != null) lastUsage = result.storage_used_bytes;
+        } catch (e) {
+          failedIds.add(item.id);
+          if (!firstError) firstError = e;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, worker));
+    if (lastUsage != null) onUsage(lastUsage);
+    else if (versions.size) void usage();
+    generation.current++;
+    list((old) =>
+      old
+        .map((x) => {
+          if (failedIds.has(x.id)) return prevById.get(x.id) ?? null;
+          const v = versions.get(x.id);
+          return v != null ? { ...x, version: v } : x;
+        })
+        .filter((x): x is Item => x !== null),
+    );
+    if (firstError) throw firstError;
   }
   async function create(type: Data["type"], f?: File, template?: DocTemplate | SheetTemplate) {
     if (f && (type === "docs" || type === "sheets")) {
@@ -1083,13 +1192,39 @@ export default function Suite(props: Props) {
         data.ironcalc = await wb.importWorkbook(csvFile);
       } else data.ironcalc = await wb.importWorkbook(f);
     }
-    const item = await save({ id: crypto.randomUUID(), source: "drive", version: 0, data });
-    if (type === app) await edit(item);
-    else if (type === "docs" || type === "sheets") {
-      const key = await vault.handOver();
-      if (key) window.name = "prefill-handoff:" + type + ":" + key;
-      location.assign("/" + type + "/#" + item.id);
-    } else home(folder);
+    const draftItem: Item = { id: crypto.randomUUID(), source: "drive", version: 0, data };
+    if (type === app) {
+      // Open the editor immediately while the initial record write completes in the background.
+      replace(draftItem);
+      let initialWrite: Promise<void> | null = null;
+      initialWrite = (async () => {
+        try {
+          const result = await write(draftItem);
+          if (result.storage_used_bytes != null) onUsage(result.storage_used_bytes);
+          else void usage();
+          if (pending.current?.id === draftItem.id) {
+            pending.current = { ...pending.current, version: result.version };
+            replace(pending.current);
+          } else {
+            replace({ ...draftItem, version: result.version });
+          }
+        } catch (e) {
+          fail(message(e));
+          throw e;
+        } finally {
+          if (saving.current === initialWrite) saving.current = null;
+        }
+      })();
+      saving.current = initialWrite;
+      await edit(draftItem);
+      void initialWrite.catch(() => {});
+    } else if (type === "docs" || type === "sheets") {
+      const item = await save(draftItem);
+      await handOffTo(type, "/" + type + "/#" + item.id);
+    } else {
+      home(folder);
+      await save(draftItem);
+    }
   }
   function home(id = "", v = "My files") {
     show(v);
@@ -1305,11 +1440,9 @@ export default function Suite(props: Props) {
   async function trash(i: Item, confirm = true) {
     if (i.data.driveTrash) {
       const toRestore = planRecursiveRestore(items, [i]);
-      for (const entry of toRestore) {
-        await save({ ...entry, data: { ...entry.data, driveTrash: undefined } });
-      }
       pick("");
       say(toRestore.length > 1 ? `Restored ${toRestore.length} items` : "Restored");
+      await saveMany(toRestore.map((entry) => ({ ...entry, data: { ...entry.data, driveTrash: undefined } })));
       return;
     }
     const plan = planRecursiveTrash(items, [i]);
@@ -1323,16 +1456,12 @@ export default function Suite(props: Props) {
           (msg) => askConfirm(msg, "Move to Trash"),
           async (targets) => {
             const stamp = Date.now();
-            for (const entry of targets) {
-              await save({ ...entry, data: { ...entry.data, driveTrash: stamp } });
-            }
+            await saveMany(targets.map((entry) => ({ ...entry, data: { ...entry.data, driveTrash: stamp } })));
           },
         );
     if (!confirm && ok) {
       const stamp = Date.now();
-      for (const entry of plan.items) {
-        await save({ ...entry, data: { ...entry.data, driveTrash: stamp } });
-      }
+      await saveMany(plan.items.map((entry) => ({ ...entry, data: { ...entry.data, driveTrash: stamp } })));
     }
     if (ok) {
       pick("");
@@ -1538,7 +1667,7 @@ export default function Suite(props: Props) {
   const checkedItems = items.filter((i) => checked.has(i.id) && !i.data.driveTrash);
   const checkedTrash = items.filter((i) => checked.has(i.id) && !!i.data.driveTrash);
   const checkedFiles = checkedItems.filter(isFile);
-  const fileBytes = APP_ID === "drive" ? selectedFileBytes(checkedFiles.map((i) => i.data.size)) : null;
+  const fileBytes = currentAppId === "drive" ? selectedFileBytes(checkedFiles.map((i) => i.data.size)) : null;
   const allStarred = checkedItems.length > 0 && checkedItems.every((i) => i.data.star);
   const moveNodes = items.map((i) => ({ id: i.id, parent: i.data.parent ?? "" }));
   const checkedIds = new Set(checkedItems.map((i) => i.id));
@@ -1556,34 +1685,28 @@ export default function Suite(props: Props) {
       (msg) => askConfirm(msg, "Move to Trash"),
       async (targets) => {
         const stamp = Date.now();
-        for (const i of targets) {
-          await save({ ...i, data: { ...i.data, driveTrash: stamp } });
-        }
         setChecked((prev) => {
           const remaining = new Set(prev);
           for (const i of targets) remaining.delete(i.id);
           return remaining;
         });
         say(targets.length === 1 ? "Moved 1 item to Trash" : `Moved ${targets.length} items to Trash`);
+        await saveMany(targets.map((i) => ({ ...i, data: { ...i.data, driveTrash: stamp } })));
       },
     );
   }
   async function bulkRestore() {
     if (!checkedTrash.length) return;
     const toRestore = planRecursiveRestore(items, checkedTrash);
-    for (const i of toRestore) {
-      await save({ ...i, data: { ...i.data, driveTrash: undefined } });
-    }
     setChecked(new Set());
     say(toRestore.length === 1 ? "Restored 1 item" : `Restored ${toRestore.length} items`);
+    await saveMany(toRestore.map((i) => ({ ...i, data: { ...i.data, driveTrash: undefined } })));
   }
   async function bulkStar() {
     const star = !allStarred;
-    for (const i of checkedItems) {
-      if (i.data.star === star) continue;
-      await save({ ...i, data: { ...i.data, star } });
-    }
+    const toUpdate = checkedItems.filter((i) => i.data.star !== star).map((i) => ({ ...i, data: { ...i.data, star } }));
     setChecked(new Set());
+    await saveMany(toUpdate);
   }
   async function bulkDownload() {
     for (const i of checkedFiles) await download(i.data.name, new Blob([(await bytes(i)) as BlobPart]));
@@ -1599,13 +1722,11 @@ export default function Suite(props: Props) {
     }
     const actuallyMoving = toMove.filter((i) => (i.data.parent ?? "") !== target);
     if (!actuallyMoving.length) return;
-    for (const i of actuallyMoving) {
-      await save({ ...i, data: { ...i.data, parent: target } });
-    }
     setChecked(new Set());
     setBulkMove(false);
     const destName = target ? (itemsRef.current.find((f) => f.id === target)?.data.name ?? "folder") : "My files";
     say(actuallyMoving.length === 1 ? `Moved “${actuallyMoving[0].data.name}” to ${destName}` : `Moved ${actuallyMoving.length} items to ${destName}`);
+    await saveMany(actuallyMoving.map((i) => ({ ...i, data: { ...i.data, parent: target } })));
   }
   async function bulkMoveTo(target: string) {
     await moveItemsTo(checkedItems.map((i) => i.id), target);
@@ -2392,7 +2513,7 @@ export default function Suite(props: Props) {
                   <>
           {checked.size > 0 && (
             <div className="bulk-bar" role="region" aria-label="Bulk actions">
-              {APP_ID === "drive" ? <BulkSelectionSummary count={checked.size} fileBytes={fileBytes} /> : <b>{checked.size} selected</b>}
+              {currentAppId === "drive" ? <BulkSelectionSummary count={checked.size} fileBytes={fileBytes} /> : <b>{checked.size} selected</b>}
               {view === "Trash" ? (
                 <>
                   <button type="button" onClick={() => act(bulkRestore)}>Restore</button>

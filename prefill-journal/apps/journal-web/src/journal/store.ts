@@ -1,5 +1,7 @@
 import { watchVisibleSync } from "../../../../../prefill-web/src/visible-sync";
 import { isRateLimitError, WriteRetryCoordinator } from "../../../../../prefill-web/src/write-retry";
+import { readCiphertextCache, writeCiphertextCache } from "../../../../../prefill-web/src/record-cache";
+import { getSharedMe, onClearCaches } from "../../../../../prefill-web/src/spa";
 import {reference} from "../DrivePicker";
 import { matchesSave } from "./copies";
 import {destinationError} from "./entries";
@@ -83,14 +85,21 @@ export const NEW_JOURNAL: Omit<Journal, "created"> = {
  *   theirs stays and ours is saved as a second page for the same day, so nothing written is lost.
  * - A poll and focus/online events pull changes made on other devices.
  */
+let warmJournals: { userId: string; entries: Map<string, Entry>; cursor: number } | null = null;
+onClearCaches(() => {
+  warmJournals = null;
+});
+
 export function useJournals() {
+  const userId = getSharedMe()?.user.id ?? "";
+  const warm = warmJournals && warmJournals.userId === userId ? warmJournals : null;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [state, setState] = useReducer(
     (s: { status: Status; save: SaveState; error: string | null }, patch: Partial<{ status: Status; save: SaveState; error: string | null }>) => ({ ...s, ...patch }),
-    { status: "loading" as Status, save: { kind: "saved" } as SaveState, error: null },
+    { status: (warm ? "ready" : "loading") as Status, save: { kind: "saved" } as SaveState, error: null },
   );
 
-  const entries = useRef(new Map<string, Entry>());
+  const entries = useRef(warm ? warm.entries : new Map<string, Entry>());
   /** Edits not yet confirmed by the server, newest content per record. */
   const dirty = useRef(new Map<string, Content>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -109,7 +118,7 @@ export function useJournals() {
     });
   }
   const writeOnceRef = useRef<(id: string) => Promise<void>>(async () => {});
-  const cursor = useRef(0);
+  const cursor = useRef(warm ? warm.cursor : 0);
   const reportedOpen = useRef(false);
   const developing = useRef(new Map<string, Developing>());
   /** The last refusal for a record that the server won't take as it is (out of storage…). */
@@ -119,55 +128,80 @@ export function useJournals() {
   // Polling can advance past a dirty record before its write reports a conflict.
   const pendingRemote = useRef(new Map<string, Entry>());
   const uncertain = useRef(new Map<string, Set<string>>());
+
+  const applyRecords = useCallback(async (records: { id: string; version: number; deleted: boolean; ciphertext: string }[]) => {
+    const live = records.filter((r) => !r.deleted);
+    const opened = live.length ? await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext }))) : [];
+    const unreadable = opened.filter((d) => !isContent(d)).length;
+    if (unreadable && !reportedOpen.current) {
+      // Records that won't decrypt or parse: only the count is sent, never anything about them.
+      reportedOpen.current = true;
+      void report("sync", new Error("records did not open"), { count: String(unreadable) });
+    }
+    const byId = new Map(live.map((r, i) => [r.id, opened[i]]));
+    for (const r of records) {
+      const keepLocal = dirty.current.has(r.id);
+      if (r.version <= (entries.current.get(r.id)?.version ?? 0)) continue;
+      if (r.deleted) {
+        if (keepLocal) continue;
+        entries.current.delete(r.id);
+        dirty.current.delete(r.id);
+        continue;
+      }
+      const data = byId.get(r.id);
+      if ((data as {driveTrash?:number} | undefined)?.driveTrash) { entries.current.delete(r.id); continue; }
+      if (!isContent(data)) continue;
+      if (keepLocal) {
+        if (r.version > (pendingRemote.current.get(r.id)?.version ?? 0))
+          pendingRemote.current.set(r.id, { id: r.id, version: r.version, data });
+        continue;
+      }
+      entries.current.set(r.id, { id: r.id, version: r.version, data });
+    }
+  }, []);
+
   const pull = useCallback(async () => {
+    const uid = getSharedMe()?.user.id ?? "";
     for (;;) {
       const page = await api.listRecords(cursor.current);
-      const live = page.records.filter((r) => !r.deleted);
-      const opened = await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext })));
-      const unreadable = opened.filter((d) => !isContent(d)).length;
-      if (unreadable && !reportedOpen.current) {
-        // Records that won't decrypt or parse: only the count is sent, never anything about them.
-        reportedOpen.current = true;
-        void report("sync", new Error("records did not open"), { count: String(unreadable) });
-      }
-      const byId = new Map(live.map((r, i) => [r.id, opened[i]]));
-      for (const r of page.records) {
-        const keepLocal = dirty.current.has(r.id);
-        if (r.version <= (entries.current.get(r.id)?.version ?? 0)) continue;
-        if (r.deleted) {
-          if (keepLocal) continue;
-          entries.current.delete(r.id);
-          dirty.current.delete(r.id);
-          continue;
-        }
-        const data = byId.get(r.id);
-        if ((data as {driveTrash?:number} | undefined)?.driveTrash) { entries.current.delete(r.id); continue; }
-        if (!isContent(data)) continue;
-        if (keepLocal) {
-          if (r.version > (pendingRemote.current.get(r.id)?.version ?? 0))
-            pendingRemote.current.set(r.id, { id: r.id, version: r.version, data });
-          continue;
-        }
-        entries.current.set(r.id, { id: r.id, version: r.version, data });
-      }
+      await applyRecords(page.records);
       cursor.current = Math.max(cursor.current, page.next);
+      if (uid && (page.records.length > 0 || page.next > 0)) {
+        void writeCiphertextCache(uid, "journal", page.next, page.records);
+      }
       if (!page.more) break;
     }
+    if (uid) warmJournals = { userId: uid, entries: entries.current, cursor: cursor.current };
     touch();
-  }, []);
+  }, [applyRecords]);
 
   // ── load, then keep in step with other devices
   useEffect(() => {
     let stopped = false;
     const sync = () => pull().catch(() => {});
-    pull().then(
-      () => {
+    (async () => {
+      const uid = getSharedMe()?.user.id ?? "";
+      let hydrated = !!warm;
+      if (!hydrated && uid) {
+        const cached = await readCiphertextCache(uid, "journal");
+        if (!stopped && cached && (cached.records.length > 0 || cached.cursor > 0)) {
+          await applyRecords(cached.records);
+          cursor.current = cached.cursor;
+          warmJournals = { userId: uid, entries: entries.current, cursor: cursor.current };
+          touch();
+          setState({ status: "ready" });
+          hydrated = true;
+        }
+      }
+      try {
+        await pull();
         if (stopped) return;
         setState({ status: "ready" });
         for (const id of pendingBlobs()) void freeBlob(id);
-      },
-      (e) => !stopped && setState({ status: "error", error: errorMessage(e) }),
-    );
+      } catch (e) {
+        if (!stopped && !hydrated) setState({ status: "error", error: errorMessage(e) });
+      }
+    })();
     const stopSync = watchVisibleSync(sync);
     const pending = timers.current;
     return () => {
@@ -176,7 +210,7 @@ export function useJournals() {
       retry.current?.clear();
       pending.forEach(clearTimeout);
     };
-  }, [pull]);
+  }, [applyRecords, pull, warm]);
 
   // ── saving
   async function conflict(id: string) {

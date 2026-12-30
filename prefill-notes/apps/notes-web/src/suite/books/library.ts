@@ -2,7 +2,7 @@ import { forgetEmptyProfile, remember, snapshot, restoreSnapshot } from "./offli
 import { api, ApiError, type Me } from "../../api";
 import { vault } from "../../crypto/client";
 import { local } from "../local";
-import { bytes, catalog, checkUpdates, sources, type Item } from "../storage";
+import { bytes, catalog, checkUpdates, hydrateSourceFromCache, peekCatalog, sources, type Item } from "../storage";
 import { bookKey, initial, merge, type Reading, type RecordRow } from "./model";
 import type { NotebookFilterState } from "./notebook-filters";
 
@@ -34,9 +34,32 @@ export class Library {
     this.prefix = "books:" + me.user.id + ":";
     this.change = change;
     this.usage = usage;
+    const warm = sources.map(peekCatalog);
+    if (warm[0]) {
+      this.cursor = warm[0].since;
+      this.items = warm.flatMap((x) => x?.items ?? []).filter((i) => !i.data.driveTrash);
+      for (const r of warm[0].readings) {
+        this.records.set(r.data.file, r);
+        this.books.set(r.data.file, r.data);
+      }
+      this.ready = true;
+    }
   }
   async load() {
     const offline = this.me.plan.id === "offline";
+    if (!offline && !this.ready) {
+      const cached = await Promise.all(sources.map((s) => hydrateSourceFromCache(s).catch(() => null)));
+      if (cached[0]) {
+        this.cursor = cached[0].since;
+        this.items = cached.flatMap((x) => x?.items ?? []).filter((i) => !i.data.driveTrash);
+        for (const r of cached[0].readings) {
+          this.records.set(r.data.file, r);
+          this.books.set(r.data.file, r.data);
+        }
+        this.ready = true;
+        this.change();
+      }
+    }
     const [drive, ...others] = offline
       ? [{ items: [] as Item[], readings: [] as RecordRow[], since: 0 }]
       : await Promise.all(

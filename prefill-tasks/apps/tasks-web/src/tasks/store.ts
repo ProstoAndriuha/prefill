@@ -1,4 +1,6 @@
 import { watchVisibleSync } from "../../../../../prefill-web/src/visible-sync";
+import { readCiphertextCache, writeCiphertextCache } from "../../../../../prefill-web/src/record-cache";
+import { getSharedMe, onClearCaches } from "../../../../../prefill-web/src/spa";
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, ApiError, errorMessage } from "../api";
 import { vault } from "../crypto/client";
@@ -29,8 +31,12 @@ export type Backend = {
 export const encrypted: Backend = {
   async pull(since) {
     const page = await api.listRecords(since);
+    const uid = getSharedMe()?.user.id ?? "";
+    if (uid && (page.records.length > 0 || page.next > 0)) {
+      void writeCiphertextCache(uid, "tasks", page.next, page.records);
+    }
     const live = page.records.filter((r) => !r.deleted);
-    const opened = await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext })));
+    const opened = live.length ? await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext }))) : [];
     const byId = new Map(live.map((r, i) => [r.id, opened[i]]));
     return { records: page.records.map((r) => ({ id: r.id, version: r.version, deleted: r.deleted, data: byId.get(r.id) ?? null })), next: page.next, more: page.more };
   },
@@ -40,6 +46,11 @@ export const encrypted: Backend = {
   remove: (id, base) => api.deleteRecord(id, base),
   files: fileStore,
 };
+
+let warmTasks: { userId: string; entries: Map<string, Entry>; cursor: number } | null = null;
+onClearCaches(() => {
+  warmTasks = null;
+});
 
 /**
  * The lists and tasks of one signed-in, unlocked account.
@@ -52,18 +63,20 @@ export const encrypted: Backend = {
  * - A poll, and coming back to the tab or online, pull what other devices changed.
  */
 export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
+  const userId = backend === encrypted ? (getSharedMe()?.user.id ?? "") : "";
+  const warm = backend === encrypted && warmTasks && warmTasks.userId === userId ? warmTasks : null;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [state, setState] = useReducer(
     (s: { status: Status; save: SaveState; error: string | null }, patch: Partial<{ status: Status; save: SaveState; error: string | null }>) => ({ ...s, ...patch }),
-    { status: "loading" as Status, save: { kind: "saved" } as SaveState, error: null },
+    { status: (warm ? "ready" : "loading") as Status, save: { kind: "saved" } as SaveState, error: null },
   );
 
-  const entries = useRef(new Map<string, Entry>());
+  const entries = useRef(warm ? warm.entries : new Map<string, Entry>());
   /** Per record, the fields changed here and not yet confirmed by the server. */
   const dirty = useRef(new Map<string, Partial<Content>>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const chains = useRef(new Map<string, Promise<void>>());
-  const cursor = useRef(0);
+  const cursor = useRef(warm ? warm.cursor : 0);
   /** The next copy each just-finished repeating task made, so Undo can take it back. */
   const spawned = useRef(new Map<string, { next: string; copy: Task; repeat: Repeat }>());
   const usage = useRef(onUsage);
@@ -103,23 +116,49 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
       cursor.current = page.next;
       if (!page.more) break;
     }
+    const uid = backend === encrypted ? (getSharedMe()?.user.id ?? "") : "";
+    if (uid) warmTasks = { userId: uid, entries: entries.current, cursor: cursor.current };
     touch();
   }, [backend]);
 
   useEffect(() => {
     let stopped = false;
     const sync = () => pull().catch(() => {});
-    pull().then(
-      () => !stopped && setState({ status: "ready" }),
-      (e) => !stopped && setState({ status: "error", error: errorMessage(e) }),
-    );
+    (async () => {
+      const uid = backend === encrypted ? (getSharedMe()?.user.id ?? "") : "";
+      let hydrated = !!warm;
+      if (!hydrated && uid) {
+        const cached = await readCiphertextCache(uid, "tasks");
+        if (!stopped && cached && (cached.records.length > 0 || cached.cursor > 0)) {
+          const live = cached.records.filter((r) => !r.deleted);
+          const opened = live.length ? await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext }))) : [];
+          live.forEach((r, i) => {
+            const raw = opened[i];
+            if (["agent", "file"].includes(String((raw as { type?: unknown } | null)?.type))) return;
+            const data = normalize(raw);
+            if (data) entries.current.set(r.id, { id: r.id, version: r.version, data });
+          });
+          cursor.current = cached.cursor;
+          warmTasks = { userId: uid, entries: entries.current, cursor: cursor.current };
+          touch();
+          setState({ status: "ready" });
+          hydrated = true;
+        }
+      }
+      try {
+        await pull();
+        if (!stopped) setState({ status: "ready" });
+      } catch (e) {
+        if (!stopped && !hydrated) setState({ status: "error", error: errorMessage(e) });
+      }
+    })();
     const stopSync = watchVisibleSync(sync);
     return () => {
       stopped = true;
       stopSync();
       timers.current.forEach(clearTimeout);
     };
-  }, [pull]);
+  }, [backend, pull, warm]);
 
   const writeOnce = useCallback(
     async (id: string) => {

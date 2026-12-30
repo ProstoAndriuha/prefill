@@ -1,6 +1,8 @@
-import { APP_ID as product } from "./base";
-const APP_ID = product === "books" ? "drive" : product;
-const BASE = "/" + APP_ID + "/";
+import { getAppId } from "./base";
+const currentApiApp = () => {
+  const product = getAppId();
+  return product === "books" ? "drive" : product;
+};
 import { report, reportUser, routeOf } from "./report";
 import type { Kdf, KeyBundle, PasswordChange, Recovered, RecoveryKeyChange } from "./crypto/client";
 
@@ -28,11 +30,13 @@ export class ApiError extends Error {
 }
 
 async function call<T>(path: string, body?: unknown, method?: "PUT" | "DELETE"): Promise<T> {
+  const apiApp = currentApiApp();
+  const base = "/" + apiApp + "/";
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path.replace(/^\//, "")}`, {
+    res = await fetch(`${base}${path.replace(/^\//, "")}`, {
       method: method ?? (body === undefined ? "GET" : "POST"),
-      headers: { "x-prefill-app": APP_ID, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { "x-prefill-app": apiApp, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
     });

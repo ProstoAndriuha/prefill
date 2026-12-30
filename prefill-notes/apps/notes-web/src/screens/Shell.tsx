@@ -493,10 +493,8 @@ export function Shell({
               const links=[...page.data.body.matchAll(/::file\[([0-9a-f-]{36})(?: link)?\]/gi)].map(m=>m[1])
               const body=page.data.body.replace(/::file\[([0-9a-f-]{36})(?: link)?\]/gi,"")+"\n\n[Original note]("+location.origin+"/notes/#"+page.id+")"
               await write({source:"drive",id,version:0,data:{type:"docs",name:page.data.title||"Untitled",body,links:[...new Set(links)],created:Date.now()}})
-              const {vault}=await import("../crypto/client")
-              const key=await vault.handOver()
-              if(key)window.name="prefill-handoff:docs:"+key
-              location.assign("/docs/#"+id)
+              const { handOffTo } = await import("../cross");
+              await handOffTo("docs", "/docs/#" + id);
             })().catch(()=>alert("Could not make a document. Check storage and try again."))}
           }]:[]),
           { id: "export", label: "Export this page", icon: "download" as IconName, run: () => exportPage(page) },

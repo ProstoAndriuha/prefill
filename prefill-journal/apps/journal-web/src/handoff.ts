@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import { APP_ID } from "./base";
 import { vault } from "./crypto/client";
+import { consumeInMemoryHandoff, spaNavigate } from "../../../../prefill-web/src/spa";
 const PREFIX = "prefill-handoff:";
 
 /** Another app in this tab may have left the unlocked account key in window.name. Read it once and clear it. */
@@ -14,12 +15,11 @@ const incoming = (() => {
 })();
 
 /** The account key handed over by the app we just came from, if any. */
-export const handedKey = () => incoming;
+export const handedKey = () => consumeInMemoryHandoff(APP_ID) ?? incoming;
 
 /**
  * Follow an in-app link to another prefill app without making the person type their password again.
- * The key rides in this tab's `window.name` (never a URL or web storage) and the next page clears it.
- * Modifier clicks (new tab, etc.) are left to the browser; a new tab asks for the password as usual.
+ * Uses SPA navigation when running in the unified shell, otherwise `window.name` + `location.assign`.
  */
 export async function switchApp(e: MouseEvent<HTMLAnchorElement>, target: "drive" | "docs" | "sheets" | "books" | "notes" | "journal" | "tasks" | "code", beforeSwitch?: () => Promise<void>) {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -34,6 +34,7 @@ export async function switchApp(e: MouseEvent<HTMLAnchorElement>, target: "drive
     return;
   }
   const key = await vault.handOver().catch(() => null);
+  if (spaNavigate(href, target, key)) return;
   window.name = key ? `${PREFIX}${target}:${key}` : "";
   location.assign(href);
 }
