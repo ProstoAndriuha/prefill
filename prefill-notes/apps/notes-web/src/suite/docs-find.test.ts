@@ -46,3 +46,11 @@ test("replace all preserves marks and attachments, and undoes separately from ty
   assert.ok(undo(state, (tr) => (state = state.apply(tr))));
   assert.ok(state.doc.eq(before));
 });
+
+test("matchCase filters matches by exact letter casing", () => {
+  assert.equal(findText(doc, "Orion", { matchCase: true }).length, 3);
+  assert.equal(findText(doc, "ORION", { matchCase: true }).length, 1);
+  assert.equal(findText(doc, "orion", { matchCase: true }).length, 0);
+  const hits = findText(doc, "ORION", { matchCase: true });
+  assert.deepEqual(hits.map(({ from, to }) => doc.textBetween(from, to)), ["ORION"]);
+});

@@ -21,11 +21,74 @@ export function chartRange(top: number, left: number, bottom: number, right: num
   return { top, left, bottom, right, total, tooLarge: total > MAX_CHART_CELLS };
 }
 
-function numOf(text: string): number | null {
+/** Return true when an Excel/IronCalc number format string represents a date or time. */
+export function isDateTimeFormat(numFmt?: string): boolean {
+  if (!numFmt) return false;
+  const lower = numFmt.toLowerCase();
+  if (lower === "general" || lower === "@") return false;
+  // Strip quoted literals, escaped chars, and bracketed directives (e.g. [Red], [$USD]).
+  const stripped = lower
+    .replace(/"[^"]*"/g, "")
+    .replace(/\\./g, "")
+    .replace(/\[[^\]]*\]/g, "");
+  return /[yMdHhSs]/i.test(stripped) && /[ydhs]|m{2,}|m\s*\/|\/\s*m/i.test(stripped);
+}
+
+const DATE_LIKE_TEXT = /^(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)?$/i;
+const TIME_LIKE_TEXT = /^\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?$/i;
+const ERROR_TEXT = /^#[A-Z0-9/]+[!?]?$/i;
+
+/**
+ * Parse a cell's numeric value accurately without corrupting accounting negatives
+ * like `($1,200.50)` or turning dates like `12/30/2026` into `12302026`.
+ */
+export function numOf(text: string, content?: string, numFmt?: string): number | null {
   const t = text.trim();
-  if (!t || /^[A-Za-z#]+$/.test(t)) return null;
-  const n = Number(t.replace(/[^0-9.eE+-]/g, ""));
-  return Number.isFinite(n) ? n : null;
+  if (!t || ERROR_TEXT.test(t) || /^(true|false)$/i.test(t)) return null;
+  if (isDateTimeFormat(numFmt) || DATE_LIKE_TEXT.test(t) || TIME_LIKE_TEXT.test(t)) return null;
+
+  // Prefer raw literal numeric content when it's not a formula and parses directly.
+  if (content !== undefined) {
+    const raw = content.trim();
+    if (raw && !raw.startsWith("=") && !DATE_LIKE_TEXT.test(raw) && !TIME_LIKE_TEXT.test(raw)) {
+      const direct = Number(raw);
+      if (Number.isFinite(direct)) return direct;
+    }
+  }
+
+  // Handle accounting parentheses: (1,200.50), ($1,200.50), (45%)
+  let negative = false;
+  let s = t.replace(/\u2212/g, "-");
+  if (/^\(.*\)$/.test(s)) {
+    negative = true;
+    s = s.slice(1, -1).trim();
+  }
+
+  let isPercent = false;
+  if (s.endsWith("%")) {
+    isPercent = true;
+    s = s.slice(0, -1).trim();
+  }
+
+  // Handle leading/trailing currency symbols and whitespace.
+  s = s.replace(/^([+-]?)\s*[$€£¥₹CHF\s]*/i, "$1").replace(/[$€£¥₹\s]+$/g, "").trim();
+  if (s.startsWith("-")) {
+    negative = !negative;
+    s = s.slice(1).trim();
+  } else if (s.startsWith("+")) {
+    s = s.slice(1).trim();
+  } else if (s.endsWith("-")) {
+    negative = !negative;
+    s = s.slice(0, -1).trim();
+  }
+
+  // Handle thousands separators strictly (avoid merging slashes/dates/words).
+  const normalized = s.replace(/,/g, "");
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(normalized)) return null;
+  const n = Number(normalized);
+  if (!Number.isFinite(n)) return null;
+  const signed = negative ? -n : n;
+  return isPercent ? signed / 100 : signed;
 }
 
 export type Selection = ChartRange & {
@@ -52,7 +115,12 @@ export function selectionFromRange(model: Model, sheet: number, top: number, lef
         for (let c = left; c <= right; c++) {
           const text = model.getFormattedCellValue(sheet, r, c);
           // IronCalc reports the Excel TYPE() code of the result, including for formulas.
-          const value = model.getCellType(sheet, r, c) === 1 ? numOf(text) : null;
+          let value: number | null = null;
+          if (model.getCellType(sheet, r, c) === 1) {
+            const content = model.getCellContent(sheet, r, c);
+            const numFmt = model.getCellStyle(sheet, r, c).style.num_fmt;
+            value = numOf(text, content, numFmt);
+          }
           cells.push({ r, c, text, value });
         }
     return { sheet, ...range, cells, single: top === bottom && left === right };

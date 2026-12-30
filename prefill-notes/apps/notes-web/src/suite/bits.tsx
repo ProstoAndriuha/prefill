@@ -378,10 +378,15 @@ export function CsvPreview({ text }: { text: string }) {
 }
 
 /** The body of a file preview dialog, chosen by file type. */
+const TEXT_PREVIEW_INITIAL = 1800;
+const TEXT_PREVIEW_MAX = 50000;
+
 export function FilePreview({ item, image, onOpenApp, onDownload }: { item: Item; image?: AttachmentImageState; onOpenApp?: () => void; onDownload?: () => void }) {
   const kind = kindOf(item);
   const [csvText, setCsvText] = useState<string | null>(null);
   const [mdText, setMdText] = useState<string | null>(null);
+  const [mdTotalLen, setMdTotalLen] = useState(0);
+  const [showFullText, setShowFullText] = useState(false);
   const [error, setError] = useState<AttachmentFailure | null>(null);
   const [url, setUrl] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -391,13 +396,20 @@ export function FilePreview({ item, image, onOpenApp, onDownload }: { item: Item
     setError(null);
     setCsvText(null);
     setMdText(null);
+    setMdTotalLen(0);
+    setShowFullText(false);
     setUrl("");
     if (!isFile(item)) return;
     const onFail = (e: unknown) => live && setError(describeAttachmentError(e));
     if (kind === "csv") {
       bytes(item).then((b) => live && setCsvText(new TextDecoder().decode(b)), onFail);
     } else if (kind === "markdown" && !item.data.mime?.startsWith("image/")) {
-      bytes(item).then((b) => live && setMdText(new TextDecoder().decode(b).slice(0, 1800)), onFail);
+      bytes(item).then((b) => {
+        if (!live) return;
+        const decoded = new TextDecoder().decode(b);
+        setMdTotalLen(decoded.length);
+        setMdText(decoded.slice(0, TEXT_PREVIEW_MAX));
+      }, onFail);
     } else if (kind === "audio" || kind === "video") {
       bytes(item).then(
         (b) => {
@@ -435,7 +447,28 @@ export function FilePreview({ item, image, onOpenApp, onDownload }: { item: Item
   if (kind === "video") return url ? <video controls src={url} className="file-preview-media" /> : <p className="preview-note">Decrypting video…</p>;
   if (kind === "markdown") {
     if (mdText === null) return <p className="preview-note">Reading…</p>;
-    return <pre className="file-text-preview">{mdText}</pre>;
+    const truncated = mdTotalLen > TEXT_PREVIEW_INITIAL;
+    const cappedAtMax = mdTotalLen > TEXT_PREVIEW_MAX;
+    const displayed = showFullText ? mdText : mdText.slice(0, TEXT_PREVIEW_INITIAL);
+    return (
+      <div className="file-text-wrap">
+        <pre className="file-text-preview">{displayed}</pre>
+        {truncated && (
+          <div className="preview-truncate-bar">
+            <span className="preview-note">
+              {showFullText
+                ? cappedAtMax
+                  ? `Showing first ${TEXT_PREVIEW_MAX.toLocaleString()} of ${mdTotalLen.toLocaleString()} characters · download to view all`
+                  : `Showing all ${mdTotalLen.toLocaleString()} characters`
+                : `Showing first ${TEXT_PREVIEW_INITIAL.toLocaleString()} of ${mdTotalLen.toLocaleString()} characters`}
+            </span>
+            <button type="button" className="preview-toggle-btn" onClick={() => setShowFullText((v) => !v)}>
+              {showFullText ? "Show less" : "Show full text"}
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
   if (isFile(item) && onOpenApp) return <p className="preview-note">Open an editable copy in its workspace app. The original file stays unchanged.</p>;
   if (kind === "docs") return <pre className="file-text-preview">{excerpt(docText(d), 900) || "Empty document"}</pre>;
@@ -445,5 +478,41 @@ export function FilePreview({ item, image, onOpenApp, onDownload }: { item: Item
     <p className="preview-note">
       No preview for this file type. {onOpenApp ? "Open it in its app or download a copy." : "Download a copy to open it."}
     </p>
+  );
+}
+
+/** Single consistent chevron icon used for all down/right/up/left indicators across Drive, Docs, and Sheets. */
+export function ChevronIcon({
+  dir = "down",
+  size = 12,
+  className,
+}: {
+  dir?: "down" | "right" | "up" | "left";
+  size?: number;
+  className?: string;
+}) {
+  const d =
+    dir === "right"
+      ? "M4.5 2.5 8 6l-3.5 3.5"
+      : dir === "up"
+        ? "M2.5 7.5 6 4l3.5 3.5"
+        : dir === "left"
+          ? "M7.5 2.5 4 6l3.5 3.5"
+          : "M2.5 4.5 6 8l3.5-3.5";
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className ? `suite-chevron ${className}` : "suite-chevron"}
+    >
+      <path d={d} />
+    </svg>
   );
 }

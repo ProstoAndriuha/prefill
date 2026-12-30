@@ -23,6 +23,19 @@ export function imageLayout(book: Pick<Model, "getColumnWidth" | "getRowHeight">
 
 type ImageTheme = { paper: string; ink: string; grid: string; family: string };
 
+/** Pick dark or light ink automatically for a hex background color using WCAG relative luminance. */
+export function contrastTextColor(hexColor: string): string {
+  const raw = hexColor.trim().replace(/^#/, "");
+  const full = raw.length === 3 ? raw.split("").map((ch) => ch + ch).join("") : raw;
+  if (!/^[0-9a-f]{6}$/i.test(full)) return "#202124";
+  const channel = (offset: number) => {
+    const c = Number.parseInt(full.slice(offset, offset + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+  return luminance < 0.36 ? "#ffffff" : "#202124";
+}
+
 function drawText(ctx: CanvasRenderingContext2D, text: string, type: number, style: CellStyle, w: number, h: number) {
   const { font, alignment } = style;
   const size = font.sz || 13;
@@ -94,7 +107,8 @@ export function selectionPng(book: Model, area: Area, theme: ImageTheme): Promis
       const { fill, font, border } = style;
       ctx.save();
       ctx.translate(x[c], y[r]);
-      ctx.fillStyle = book.resolveColor(fill.color) || theme.paper;
+      const fillHex = book.resolveColor(fill.color);
+      ctx.fillStyle = fillHex || theme.paper;
       ctx.fillRect(0, 0, w, h);
       if (grid && !fill.color) {
         ctx.strokeStyle = theme.grid;
@@ -105,7 +119,7 @@ export function selectionPng(book: Model, area: Area, theme: ImageTheme): Promis
         ctx.beginPath();
         ctx.rect(0, 0, w, h);
         ctx.clip();
-        ctx.fillStyle = book.resolveColor(font.color) || (fill.color ? "#202124" : theme.ink);
+        ctx.fillStyle = book.resolveColor(font.color) || (fillHex ? contrastTextColor(fillHex) : theme.ink);
         ctx.font = `${font.i ? "italic " : ""}${font.b ? "bold " : ""}${font.sz || 13}px ${theme.family}`;
         drawText(ctx, text, book.getCellType(...cell), style, w, h);
       }

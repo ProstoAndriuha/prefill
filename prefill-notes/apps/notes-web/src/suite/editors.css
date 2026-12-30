@@ -58,6 +58,13 @@ html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suit
 .suite[data-editing] .mast .editor-share:hover {
   background: #abd8f5;
 }
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite[data-editing] .mast .editor-share {
+  background: #8ab4f8;
+  color: #041e49;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite[data-editing] .mast .editor-share:hover {
+  background: #a8c7fa;
+}
 .suite .editor-menubar {
   display: flex;
   align-items: center;
@@ -167,9 +174,9 @@ html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suit
 .suite .doc-style-select select {
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background-color: transparent;
   color: var(--edit-muted);
-  padding: 0 6px;
+  padding: 0 24px 0 6px;
 }
 .suite .sheet-toolbar .sheet-viz-btn {
   width: auto !important;
@@ -237,7 +244,7 @@ html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suit
 }
 .suite .paperdesk .doc-sheet {
   flex: none;
-  width: min(816px, calc(100% - 36px));
+  width: min(var(--page-width, 816px), calc(100% - 36px));
   min-width: 0;
   margin: 0 auto;
   padding-bottom: 32px;
@@ -245,9 +252,9 @@ html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suit
 .suite .paperdesk .doc-sheet > article {
   width: 100%;
   max-width: none;
-  min-height: 1056px;
+  min-height: var(--page-min-height, 1056px);
   margin: 0;
-  padding: 96px;
+  padding: var(--page-pad-top, 96px) var(--page-pad-right, 96px) var(--page-pad-bottom, 96px) var(--page-pad-left, 96px);
   border: 1px solid var(--edit-line);
   background: var(--edit-page);
   color: var(--edit-ink);
@@ -262,8 +269,11 @@ html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suit
   user-select: none;
 }
 .suite .doc-ruler-margin {
-  width: 96px;
+  width: var(--page-pad-left, 96px);
   background: color-mix(in srgb, var(--edit-line) 50%, transparent);
+}
+.suite .doc-ruler-margin--right {
+  width: var(--page-pad-right, 96px);
 }
 .suite .doc-ruler-scale {
   flex: 1;
@@ -491,10 +501,10 @@ body.doc-focus .suite .paperdesk .doc-sheet > article {
 .suite[data-editing] :is(.doc-panel, .sheet-bottom-sheet) select {
   min-height: 30px;
   max-width: 132px;
-  padding: 3px 6px;
+  padding: 3px 24px 3px 6px;
   border: 1px solid var(--edit-line);
   border-radius: 6px;
-  background: var(--edit-page);
+  background-color: var(--edit-page);
   color: var(--edit-ink);
   font: 500 12px var(--font-sans);
 }

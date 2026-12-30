@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { confirmBulkTrash, planBulkTrash } from "./trash.ts";
+import { collectDescendants, confirmBulkTrash, confirmRecursiveTrash, planBulkTrash, planRecursiveRestore, planRecursiveTrash } from "./trash.ts";
 
 const folder = { id: "folder", data: { type: "folder" } };
 const child = { id: "child", data: { type: "file", parent: "folder" } };
@@ -68,4 +68,49 @@ test("counts same-named files separately for each linked document", async () => 
     return true;
   }, async (id) => { writes.push(id); });
   assert.deepEqual(writes, ["first", "second"]);
+});
+
+test("collectDescendants walks nested folders and guards against cycles", () => {
+  const a = { id: "a", data: { type: "folder", parent: "c" } };
+  const b = { id: "b", data: { type: "folder", parent: "a" } };
+  const c = { id: "c", data: { type: "folder", parent: "b" } };
+  const leaf = { id: "leaf", data: { type: "file", parent: "b" } };
+  const got = collectDescendants([a, b, c, leaf], "a").map((i) => i.id).sort();
+  assert.deepEqual(got, ["b", "c", "leaf"]);
+});
+
+test("planRecursiveTrash includes nested untrashed descendants without duplicates", () => {
+  const sub = { id: "sub", data: { type: "folder", parent: "folder" } };
+  const deep = { id: "deep", data: { type: "file", parent: "sub" } };
+  const oldTrashed = { id: "old", data: { type: "file", parent: "folder", driveTrash: 100 } };
+  const plan = planRecursiveTrash([folder, sub, deep, child, oldTrashed, file], [folder, child]);
+  assert.deepEqual(plan.items.map((i) => i.id).sort(), ["child", "deep", "folder", "sub"]);
+  assert.equal(plan.folderCount, 1);
+  assert.equal(plan.descendantCount, 2); // sub + deep (child was explicitly selected)
+});
+
+test("planRecursiveRestore restores descendants trashed together and leaves earlier trashed items", () => {
+  const root = { id: "root", data: { type: "folder", driveTrash: 200 } };
+  const sub = { id: "sub", data: { type: "folder", parent: "root", driveTrash: 200 } };
+  const together = { id: "together", data: { type: "file", parent: "sub", driveTrash: 200 } };
+  const earlier = { id: "earlier", data: { type: "file", parent: "root", driveTrash: 100 } };
+  const restored = planRecursiveRestore([root, sub, together, earlier], [root]).map((i) => i.id).sort();
+  assert.deepEqual(restored, ["root", "sub", "together"]);
+});
+
+test("confirmRecursiveTrash formats folder descendant count and respects cancel", async () => {
+  const trashed: string[] = [];
+  const ok = await confirmRecursiveTrash(
+    ["folder", "sub", "doc"],
+    1,
+    2,
+    (id) => ({ name: id === "folder" ? "Work" : id, references: id === "doc" ? [{ app: "docs", id: "1", name: "Notes" }] : [] }),
+    async (msg) => {
+      assert.equal(msg, "Move “Work” and 2 items inside to Trash?\n\nUsed in:\n• Notes (doc)");
+      return false;
+    },
+    async (items) => { trashed.push(...items); },
+  );
+  assert.equal(ok, false);
+  assert.deepEqual(trashed, []);
 });

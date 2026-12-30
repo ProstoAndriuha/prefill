@@ -105,14 +105,19 @@
 /* Reserve space for the indicator independently of the text and native UI. */
 :is(.suite, .app-rail-offset, .bk, .code-shell, .dialog-body, .tool-dock)
   select:not([multiple]):not([size]):not(.theme-picker select) {
-  appearance: none;
-  padding-inline-end: 32px;
-  background-image:
-    linear-gradient(45deg, transparent 43%, var(--color-muted) 44% 62%, transparent 63%),
-    linear-gradient(135deg, transparent 43%, var(--color-muted) 44% 62%, transparent 63%);
-  background-position: right 14px center, right 9px center;
-  background-size: 6px 6px;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  padding-inline-end: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2371717a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
+  background-position: right 8px center;
+  background-size: 11px 11px;
   background-repeat: no-repeat;
+}
+
+:is(.suite, .app-rail-offset, .bk, .code-shell, .dialog-body, .tool-dock)
+  select:not([multiple]):not([size]):not(.theme-picker select)::picker-icon {
+  display: none;
 }
 
 :is(.suite, .app-rail-offset, .bk, .code-shell, .dialog-body, .tool-dock)
@@ -150,8 +155,8 @@ button:has(> .dropdown-indicator) {
   .app-rail-offset .workspace-header { padding-inline: 12px; }
   :is(.suite, .app-rail-offset, .bk, .code-shell, .dialog-body, .tool-dock)
     select:not([multiple]):not([size]):not(.theme-picker select) {
-    padding-inline-end: 36px;
-    background-position: right 16px center, right 11px center;
+    padding-inline-end: 30px;
+    background-position: right 10px center;
     min-height: 40px;
   }
 }

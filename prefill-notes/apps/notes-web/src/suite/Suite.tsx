@@ -2,7 +2,7 @@ import { SuiteWordmark } from "../../../../../prefill-web/src/SuiteWordmark";
 import { removeReading } from "./storage";
 import { bookKey, format as bookFormat, type RecordRow } from "./books/model";
 import { AppMenuButton } from "../AppRail";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { AppGlyph } from "../AppMenu";
 import { AppRail } from "../AppRail";
 import { Icon, type IconName } from "../icons";
@@ -17,7 +17,7 @@ import { usePhone } from "../device";
 import { modKey } from "../platform";
 import { exportFolder } from "./export";
 import { moveWouldCycle } from "./move";
-import { confirmBulkTrash, planBulkTrash } from "./trash";
+import { confirmRecursiveTrash, planRecursiveRestore, planRecursiveTrash } from "./trash";
 import { selectedFileBytes } from "./bulk-selection";
 import { BulkSelectionSummary } from "./BulkSelectionSummary";
 import { scanDuplicateFiles, startDuplicateScan } from "./duplicates";
@@ -50,6 +50,7 @@ import { HomeDashboard } from "./Home";
 import { usePrivateMode } from "./privacy";
 import { DOC_TEMPLATES, SHEET_TEMPLATES, type DocTemplate, type SheetTemplate } from "./templates";
 import {
+  ChevronIcon,
   FileGlyph,
   FilePreview,
   ImageThumb,
@@ -73,10 +74,11 @@ import type { SheetsApi } from "./Sheets";
 import "./suite.css";
 import "./file-home.css";
 import "./editors.css";
+import "./drive-polish.css";
 
 const Sheets = lazy(() => import("./Sheets"));
 /** Icons used in the file browser, with a consistent stroke at toolbar sizes. */
-function BrowserIcon({ name }: { name: "search" | "plus" | "list" | "grid" | "star" | "more" }) {
+function BrowserIcon({ name }: { name: "search" | "plus" | "list" | "grid" | "star" | "more" | "download" | "rename" | "trash" | "restore" | "delete-forever" }) {
   const paths = {
     search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></>,
     plus: <path d="M12 4v16M4 12h16" />,
@@ -84,6 +86,11 @@ function BrowserIcon({ name }: { name: "search" | "plus" | "list" | "grid" | "st
     grid: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
     star: <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.5 6.3-.9z" />,
     more: <><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></>,
+    download: <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14" />,
+    rename: <path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />,
+    trash: <path d="M4 6h16M9 6V3h6v3M7 6l1 15h8l1-15M10 10v7M14 10v7" />,
+    restore: <path d="M4 11a8 8 0 1 1 3 7M4 5v6h6" />,
+    "delete-forever": <path d="M4 6h16M9 6V3h6v3M7 6l1 15h8l1-15M10 11l4 4M14 11l-4 4" />,
   };
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -124,6 +131,61 @@ type Props = {
 };
 const message = (e: unknown) =>
   e instanceof ApiError ? errorMessage(e) : e instanceof Error ? e.message : "Please try again.";
+const isAbortError = (e: unknown) =>
+  (typeof DOMException !== "undefined" && e instanceof DOMException && e.name === "AbortError") ||
+  (e instanceof Error && e.name === "AbortError");
+type QueuedUpload = { file: File; targetParent: string; pathSegments?: string[] };
+type UploadProgressState = { name: string; pct: number | null; done: number; total: number; cancelling?: boolean };
+type DroppedFsEntry = {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  file?: (success: (f: File) => void, error?: (err: unknown) => void) => void;
+  createReader?: () => { readEntries: (success: (entries: DroppedFsEntry[]) => void, error?: (err: unknown) => void) => void };
+};
+async function readAllDirectoryEntries(entry: DroppedFsEntry): Promise<DroppedFsEntry[]> {
+  const reader = entry.createReader?.();
+  if (!reader) return [];
+  const all: DroppedFsEntry[] = [];
+  for (;;) {
+    const batch = await new Promise<DroppedFsEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!batch.length) break;
+    all.push(...batch);
+  }
+  return all;
+}
+async function collectDroppedEntryFiles(entry: DroppedFsEntry, parentSegments: string[]): Promise<{ file: File; pathSegments: string[] }[]> {
+  if (entry.isFile && entry.file) {
+    const file = await new Promise<File>((resolve, reject) => entry.file!(resolve, reject));
+    return [{ file, pathSegments: parentSegments }];
+  }
+  if (entry.isDirectory) {
+    const nextSegments = [...parentSegments, entry.name];
+    const entries = await readAllDirectoryEntries(entry);
+    const out: { file: File; pathSegments: string[] }[] = [];
+    for (const child of entries) out.push(...(await collectDroppedEntryFiles(child, nextSegments)));
+    return out;
+  }
+  return [];
+}
+async function extractDroppedFiles(dt: DataTransfer): Promise<{ file: File; pathSegments: string[] }[]> {
+  const dtItems = Array.from(dt.items ?? []);
+  const entries = dtItems
+    .map((item) => (item as DataTransferItem & { webkitGetAsEntry?: () => DroppedFsEntry | null }).webkitGetAsEntry?.() as DroppedFsEntry | null | undefined)
+    .filter((entry): entry is DroppedFsEntry => !!entry);
+  if (entries.length > 0 && entries.some((e) => e.isDirectory)) {
+    const out: { file: File; pathSegments: string[] }[] = [];
+    for (const entry of entries) out.push(...(await collectDroppedEntryFiles(entry, [])));
+    return out;
+  }
+  return Array.from(dt.files).map((file) => {
+    const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? "";
+    const parts = rel ? rel.split("/").filter(Boolean) : [];
+    return { file, pathSegments: parts.length > 1 ? parts.slice(0, -1) : [] };
+  });
+}
+const fmtExactDate = (ms: number) => new Date(ms).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+const folderInputAttrs = { webkitdirectory: "", directory: "" } as InputHTMLAttributes<HTMLInputElement>;
 const labelFor = (v: string) => (v === "My files" ? (app === "docs" ? "Documents" : app === "sheets" ? "Spreadsheets" : "My files") : v);
 const SMART_FOLDERS: [string, IconName][] = [
   ["Images", "image"],
@@ -661,6 +723,14 @@ export default function Suite(props: Props) {
   const [folder, enter] = useState("");
   const [search, find] = useState("");
   const [sort, order] = useState("Updated");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const pickSort = (col: string) => {
+    if (sort === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      order(col);
+      setSortDir(col === "Name" ? "asc" : "desc");
+    }
+  };
   const [typeFilter, setTypeFilter] = useState("all");
   const [layout, setLayoutState] = useState<"list" | "grid">(() => {
     try {
@@ -693,6 +763,15 @@ export default function Suite(props: Props) {
   const newMenuRef = useRef<HTMLDivElement>(null);
   const [fileMenu, setFileMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!fileMenu || !fileMenuRef.current) return;
+    const rect = fileMenuRef.current.getBoundingClientRect();
+    const clampedX = Math.max(8, Math.min(fileMenu.x, window.innerWidth - rect.width - 8));
+    const clampedY = Math.max(8, Math.min(fileMenu.y, window.innerHeight - rect.height - 8));
+    if (clampedX !== fileMenu.x || clampedY !== fileMenu.y) {
+      setFileMenu((prev) => (prev ? { ...prev, x: clampedX, y: clampedY } : null));
+    }
+  }, [fileMenu]);
   useEffect(() => {
     if (!fileMenu) return;
     fileMenuRef.current?.querySelector("button")?.focus();
@@ -739,7 +818,20 @@ export default function Suite(props: Props) {
   const [dupRetry, setDupRetry] = useState(0);
   const [uploads, setUploads] = useState<string[]>([]);
   const [transferring, busy] = useState(false);
-  const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [, setUploadPct] = useState<number | null>(null);
+  const [uploadState, setUploadState] = useState<UploadProgressState | null>(null);
+  const uploadQueueRef = useRef<QueuedUpload[]>([]);
+  const uploadRunningRef = useRef(false);
+  const uploadCancelAllRef = useRef(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const itemsRef = useRef<Item[]>([]);
+  const [dragOverlay, setDragOverlay] = useState(false);
+  const dragDepthRef = useRef(0);
+  const draggingIdsRef = useRef<string[]>([]);
+  const [draggingIds, setDraggingIds] = useState<string[]>([]);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const folderInput = useRef<HTMLInputElement>(null);
   const sheetsApi = useRef<SheetsApi | null>(null);
   const registerSheets = useCallback((api: SheetsApi | null) => {
     sheetsApi.current = api;
@@ -780,6 +872,7 @@ export default function Suite(props: Props) {
   const file = items.find((i) => i.id === selected);
   const latest = useRef(current);
   latest.current = current;
+  itemsRef.current = items;
   const folderItem = items.find((i) => i.id === folder);
   const used = me.plan.storage_used_bytes;
   const limit = me.plan.storage_limit_bytes;
@@ -972,8 +1065,16 @@ export default function Suite(props: Props) {
     const data: Data = { type, name, created: Date.now(), parent: folder };
     if (type === "docs") {
       if (f && /\.(md|markdown)$/i.test(f.name)) data.body = await f.text();
-      else if (f) data.document = await (await import("./document-import")).importDocument(f);
-      else data.body = template ? (template as DocTemplate).body : "";
+      else if (f) {
+        const mod = await import("./document-import");
+        if (typeof mod.importDocumentWithMeta === "function") {
+          const imported = await mod.importDocumentWithMeta(f);
+          data.document = imported.doc;
+          if (imported.pageSetup !== undefined) (data as Data & { pageSetup?: unknown }).pageSetup = imported.pageSetup;
+        } else {
+          data.document = await mod.importDocument(f);
+        }
+      } else data.body = template ? (template as DocTemplate).body : "";
     }
     if (type === "sheets") {
       const wb = await import("./workbook");
@@ -993,6 +1094,23 @@ export default function Suite(props: Props) {
   function home(id = "", v = "My files") {
     show(v);
     enter(id);
+    if (v === "Recent") {
+      order("Updated");
+      setSortDir("desc");
+    }
+    if (id) {
+      setExpandedFolders((prev) => {
+        const next = new Set(prev);
+        let cur = itemsRef.current.find((x) => x.id === id)?.data.parent ?? "";
+        const seen = new Set<string>();
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
+          next.add(cur);
+          cur = itemsRef.current.find((x) => x.id === cur)?.data.parent ?? "";
+        }
+        return next;
+      });
+    }
     find("");
     filter("");
     toggle(false);
@@ -1019,27 +1137,162 @@ export default function Suite(props: Props) {
     }
     choose(false);
   }
-  async function receive(files: File[]) {
-    if (transferring) return;
-    busy(true);
-    try {
-      for (const f of files) {
-        say("Reading " + f.name);
-        if (!current && app !== "drive") {
-          validateWorkspaceFile(f, app);
-          await create(app, f);
-          say("");
-          return;
-        }
-        const item = await upload(f, folder, me.user.id, report);
-        replace(item);
-        if (current) attach(item.id);
-        await usage();
+  function cancelActiveUpload() {
+    uploadCancelAllRef.current = true;
+    uploadQueueRef.current = [];
+    uploadAbortRef.current?.abort();
+    setUploadState((prev) => (prev ? { ...prev, cancelling: true } : null));
+  }
+  async function ensureFolderPath(segments: string[], rootParent: string, folderCache: Map<string, string>): Promise<string> {
+    let parentId = rootParent;
+    for (const rawName of segments) {
+      const name = rawName.trim();
+      if (!name) continue;
+      const cacheKey = `${parentId}\0${name}`;
+      const cached = folderCache.get(cacheKey);
+      if (cached) {
+        parentId = cached;
+        continue;
       }
-      say("");
+      const existing = itemsRef.current.find(
+        (i) => i.data.type === "folder" && !i.data.driveTrash && (i.data.parent ?? "") === parentId && i.data.name === name,
+      );
+      if (existing) {
+        folderCache.set(cacheKey, existing.id);
+        parentId = existing.id;
+        continue;
+      }
+      const created = await save({
+        id: crypto.randomUUID(),
+        source: "drive",
+        version: 0,
+        data: { type: "folder", name, created: Date.now(), parent: parentId },
+      });
+      itemsRef.current = [created, ...itemsRef.current.filter((x) => x.id !== created.id)];
+      folderCache.set(cacheKey, created.id);
+      parentId = created.id;
+    }
+    return parentId;
+  }
+  async function receive(files: File[], entries?: { file: File; pathSegments: string[] }[]) {
+    const incoming: QueuedUpload[] = entries
+      ? entries.map(({ file, pathSegments }) => ({ file, targetParent: folder, pathSegments }))
+      : files.map((file) => {
+          const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? "";
+          const parts = rel ? rel.split("/").filter(Boolean) : [];
+          return { file, targetParent: folder, pathSegments: parts.length > 1 ? parts.slice(0, -1) : undefined };
+        });
+    if (!incoming.length) return;
+    if (!current && app !== "drive") {
+      const failures: string[] = [];
+      let lastCreated: Item | null = null;
+      for (const { file: f } of incoming) {
+        try {
+          validateWorkspaceFile(f, app);
+          if (incoming.length === 1) {
+            await create(app, f);
+            say("");
+            return;
+          }
+          const name = f.name.replace(/\.[^.]+$/, "") || (app === "docs" ? "Untitled document" : "Untitled spreadsheet");
+          const data: Data = { type: app, name, created: Date.now(), parent: folder };
+          if (app === "docs") {
+            if (/\.(md|markdown)$/i.test(f.name)) data.body = await f.text();
+            else {
+              const mod = await import("./document-import");
+              if (typeof mod.importDocumentWithMeta === "function") {
+                const imported = await mod.importDocumentWithMeta(f);
+                data.document = imported.doc;
+                if (imported.pageSetup !== undefined) (data as Data & { pageSetup?: unknown }).pageSetup = imported.pageSetup;
+              } else {
+                data.document = await mod.importDocument(f);
+              }
+            }
+          } else {
+            const wb = await import("./workbook");
+            data.ironcalc = await wb.importWorkbook(f);
+          }
+          lastCreated = await save({ id: crypto.randomUUID(), source: "drive", version: 0, data });
+        } catch (e) {
+          failures.push(`${f.name}: ${message(e)}`);
+        }
+      }
+      if (failures.length) fail(`Some files could not be imported: ${failures.join(" · ")}`);
+      else if (lastCreated) say(`Imported ${incoming.length} files`);
+      return;
+    }
+    uploadQueueRef.current.push(...incoming);
+    setUploadState((prev) =>
+      prev
+        ? { ...prev, total: prev.total + incoming.length }
+        : { name: incoming[0].file.name, pct: 0, done: 0, total: incoming.length },
+    );
+    if (uploadRunningRef.current) return;
+    uploadRunningRef.current = true;
+    uploadCancelAllRef.current = false;
+    busy(true);
+    const folderCache = new Map<string, string>();
+    const failures: string[] = [];
+    let completed = 0;
+    let cancelled = false;
+    try {
+      while (uploadQueueRef.current.length > 0 && !uploadCancelAllRef.current) {
+        const next = uploadQueueRef.current.shift()!;
+        const f = next.file;
+        const controller = new AbortController();
+        uploadAbortRef.current = controller;
+        setUploadState((prev) => ({
+          name: f.name,
+          pct: 0,
+          done: completed,
+          total: prev ? prev.total : completed + uploadQueueRef.current.length + 1,
+        }));
+        say("Reading " + f.name);
+        try {
+          const targetParent = next.pathSegments?.length
+            ? await ensureFolderPath(next.pathSegments, next.targetParent, folderCache)
+            : next.targetParent;
+          const item = await upload(
+            f,
+            targetParent,
+            me.user.id,
+            (text, fraction) => {
+              say(text);
+              setUploadPct(fraction ?? null);
+              setUploadState((prev) => (prev ? { ...prev, name: f.name, pct: fraction ?? null } : null));
+            },
+            controller.signal,
+          );
+          replace(item);
+          itemsRef.current = [item, ...itemsRef.current.filter((x) => x.id !== item.id)];
+          if (current) attach(item.id);
+          completed++;
+          setUploadState((prev) => (prev ? { ...prev, done: completed } : null));
+        } catch (e) {
+          if (isAbortError(e) || uploadCancelAllRef.current) {
+            cancelled = true;
+            break;
+          }
+          failures.push(`${f.name}: ${message(e)}`);
+          completed++;
+          setUploadState((prev) => (prev ? { ...prev, done: completed } : null));
+        }
+      }
+      await usage().catch(() => {});
+      if (cancelled) say("Upload cancelled");
+      else if (failures.length) {
+        fail(`${failures.length} upload${failures.length === 1 ? "" : "s"} failed: ${failures.join(" · ")}`);
+        say("");
+      } else {
+        say(completed === 1 ? "Uploaded 1 file" : `Uploaded ${completed} files`);
+      }
     } finally {
+      uploadAbortRef.current = null;
+      uploadRunningRef.current = false;
+      uploadCancelAllRef.current = false;
       busy(false);
       setUploadPct(null);
+      setUploadState(null);
       await checkUploads();
     }
   }
@@ -1050,11 +1303,103 @@ export default function Suite(props: Props) {
     return [...new Map(out.map((link) => [link.app + link.id, link])).values()];
   }
   async function trash(i: Item, confirm = true) {
-    if (i.data.type === "folder" && items.some((v) => v.data.parent === i.id && !v.data.driveTrash)) throw Error("Move the contents out of this folder first.");
-    const ns = usedIn(i);
-    if (confirm && !i.data.driveTrash && !(await askConfirm("Move " + i.data.name + " to Trash everywhere? " + (ns.length ? "Used in " + ns.map((l) => l.name).join(", ") : ""), "Move to Trash"))) return;
-    await save({ ...i, data: { ...i.data, driveTrash: i.data.driveTrash ? undefined : Date.now() } });
-    pick("");
+    if (i.data.driveTrash) {
+      const toRestore = planRecursiveRestore(items, [i]);
+      for (const entry of toRestore) {
+        await save({ ...entry, data: { ...entry.data, driveTrash: undefined } });
+      }
+      pick("");
+      say(toRestore.length > 1 ? `Restored ${toRestore.length} items` : "Restored");
+      return;
+    }
+    const plan = planRecursiveTrash(items, [i]);
+    const ok = !confirm
+      ? true
+      : await confirmRecursiveTrash(
+          plan.items,
+          plan.folderCount,
+          plan.descendantCount,
+          (entry) => ({ name: entry.data.name, references: usedIn(entry) }),
+          (msg) => askConfirm(msg, "Move to Trash"),
+          async (targets) => {
+            const stamp = Date.now();
+            for (const entry of targets) {
+              await save({ ...entry, data: { ...entry.data, driveTrash: stamp } });
+            }
+          },
+        );
+    if (!confirm && ok) {
+      const stamp = Date.now();
+      for (const entry of plan.items) {
+        await save({ ...entry, data: { ...entry.data, driveTrash: stamp } });
+      }
+    }
+    if (ok) {
+      pick("");
+      if (plan.items.length > 1) say(`Moved ${plan.items.length} items to Trash`);
+    }
+  }
+  async function duplicateItem(item: Item) {
+    const d = item.data;
+    if (d.type === "folder") return;
+    const copyName = "Copy of " + (d.name || "Untitled");
+    const now = Date.now();
+    say(`Creating ${copyName}…`);
+    if (isFile(item)) {
+      const raw = await bytes(item);
+      const copyFile = new File([raw as BlobPart], copyName, { type: d.mime || "application/octet-stream" });
+      const created = await upload(copyFile, d.parent ?? "", me.user.id, report);
+      replace(created);
+      await usage().catch(() => {});
+      say(`Created ${copyName}`);
+      return;
+    }
+    const cloned: Data = {
+      ...d,
+      name: copyName,
+      created: now,
+      updated: now,
+      star: undefined,
+      driveTrash: undefined,
+      document: d.document ? structuredClone(d.document) : undefined,
+      tabs: d.tabs ? structuredClone(d.tabs) : undefined,
+      links: d.links ? [...d.links] : undefined,
+    };
+    await save({ id: crypto.randomUUID(), source: "drive", version: 0, data: cloned });
+    say(`Created ${copyName}`);
+  }
+  async function deleteForeverBatch(targets: Item[], confirmMessage?: string) {
+    if (!targets.length) return;
+    if (confirmMessage && !(await askConfirm(confirmMessage, "Delete permanently"))) return;
+    const deletedIds = new Set<string>();
+    const failures: string[] = [];
+    for (const target of targets) {
+      try {
+        await remove(target);
+        for (const row of readings.filter((r) => r.data.file === bookKey(target))) {
+          await removeReading(row);
+          await local.remove("books:" + me.user.id + ":" + row.id);
+        }
+        await local.remove("books:" + me.user.id + ":download:" + bookKey(target));
+        await local.remove("books:" + me.user.id + ":download:" + bookKey(target) + ":meta");
+        deletedIds.add(target.id);
+      } catch (e) {
+        failures.push(`${target.data.name}: ${message(e)}`);
+      }
+    }
+    if (deletedIds.size) {
+      generation.current++;
+      list((old) => old.filter((i) => !deletedIds.has(i.id)));
+      setChecked((prev) => {
+        const next = new Set(prev);
+        for (const id of deletedIds) next.delete(id);
+        return next;
+      });
+      if (deletedIds.has(selected)) closeFile();
+      await usage().catch(() => {});
+      say(deletedIds.size === 1 ? "Deleted permanently" : `Deleted ${deletedIds.size} items permanently`);
+    }
+    if (failures.length) fail(`Could not delete: ${failures.join(" · ")}`);
   }
   function parents(id: string) {
     const chain: Item[] = [];
@@ -1067,8 +1412,29 @@ export default function Suite(props: Props) {
     return chain;
   }
   const folders = items.filter((i) => i.data.type === "folder" && !i.data.driveTrash);
+  const allTrashed = items.filter((i) => !!i.data.driveTrash);
   const allDocs = items.filter((i) => i.data.type === "docs" && !i.data.driveTrash);
   const allSheets = items.filter((i) => i.data.type === "sheets" && !i.data.driveTrash);
+  const foldersByParent = useMemo(() => {
+    const map = new Map<string, Item[]>();
+    const liveIds = new Set(folders.map((f) => f.id));
+    for (const f of folders) {
+      const pid = f.data.parent && liveIds.has(f.data.parent) ? f.data.parent : "";
+      const bucket = map.get(pid);
+      if (bucket) bucket.push(f);
+      else map.set(pid, [f]);
+    }
+    for (const bucket of map.values()) bucket.sort((a, b) => a.data.name.localeCompare(b.data.name));
+    return map;
+  }, [folders]);
+  const toggleFolderExpand = (id: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // Duplicates are checked locally by size then by an exact SHA-256 of the decrypted bytes.
   useEffect(() => {
@@ -1121,19 +1487,21 @@ export default function Suite(props: Props) {
       if (view === "Large files") return itemBytes(i) > 1024 * 1024;
       if (view === "Recently modified") return Date.now() - (d.updated ?? d.created) <= 7 * 86400000 && isFile(i);
       if (view === "Duplicates") return dupIds.has(i.id);
-      if (view === "Recent") return true;
+      if (view === "Recent") return d.type !== "folder";
       if (app === "drive" && !matchesType(i)) return false;
       return app !== "drive" || search || view !== "My files" || (folders.some((f) => f.id === d.parent) ? d.parent : "") === folder;
     })
-    .sort((a, b) =>
-      view === "Duplicates"
-        ? (dupGroups?.findIndex((g) => g.some((x) => x.id === a.id)) ?? 0) - (dupGroups?.findIndex((g) => g.some((x) => x.id === b.id)) ?? 0) || a.data.name.localeCompare(b.data.name)
-        : sort === "Name"
-          ? a.data.name.localeCompare(b.data.name)
-          : sort === "Size"
-            ? itemBytes(b) - itemBytes(a)
-            : (b.data.updated ?? b.data.created) - (a.data.updated ?? a.data.created),
-    );
+    .sort((a, b) => {
+      if (view === "Duplicates") {
+        return (dupGroups?.findIndex((g) => g.some((x) => x.id === a.id)) ?? 0) - (dupGroups?.findIndex((g) => g.some((x) => x.id === b.id)) ?? 0) || a.data.name.localeCompare(b.data.name);
+      }
+      const dir = sortDir === "asc" ? 1 : -1;
+      if (sort === "Name") return dir * a.data.name.localeCompare(b.data.name);
+      if (sort === "Size") return dir * (itemBytes(a) - itemBytes(b));
+      const timeA = view === "Trash" ? (a.data.driveTrash ?? a.data.updated ?? a.data.created) : (a.data.updated ?? a.data.created);
+      const timeB = view === "Trash" ? (b.data.driveTrash ?? b.data.updated ?? b.data.created) : (b.data.updated ?? b.data.created);
+      return dir * (timeA - timeB);
+    });
   const selectRow = (id: string, e: React.MouseEvent) => {
     if (e.shiftKey && selectionAnchor.current) {
       const a = visible.findIndex((i) => i.id === selectionAnchor.current);
@@ -1178,23 +1546,36 @@ export default function Suite(props: Props) {
   const toggleAll = () => setChecked(allVisibleChecked ? new Set() : new Set(visible.map((i) => i.id)));
   async function bulkTrash() {
     if (!checkedItems.length) return;
-    const { eligible, blocked } = planBulkTrash(items, checkedItems);
-    const blockedNames = blocked.map((i) => `“${i.data.name}”`).join(", ");
-    if (!eligible.length) {
-      fail(`Nothing was moved. Move the contents out of ${blockedNames} first.`);
-      return;
-    }
-    await confirmBulkTrash(eligible, blockedNames,
+    const plan = planRecursiveTrash(items, checkedItems);
+    if (!plan.items.length) return;
+    await confirmRecursiveTrash(
+      plan.items,
+      plan.folderCount,
+      plan.descendantCount,
       (i) => ({ name: i.data.name, references: usedIn(i) }),
-      (message) => askConfirm(message, "Move to Trash"),
-      async (i) => {
-        await save({ ...i, data: { ...i.data, driveTrash: Date.now() } });
-        setChecked((selected) => {
-          const remaining = new Set(selected);
-          remaining.delete(i.id);
+      (msg) => askConfirm(msg, "Move to Trash"),
+      async (targets) => {
+        const stamp = Date.now();
+        for (const i of targets) {
+          await save({ ...i, data: { ...i.data, driveTrash: stamp } });
+        }
+        setChecked((prev) => {
+          const remaining = new Set(prev);
+          for (const i of targets) remaining.delete(i.id);
           return remaining;
         });
-      });
+        say(targets.length === 1 ? "Moved 1 item to Trash" : `Moved ${targets.length} items to Trash`);
+      },
+    );
+  }
+  async function bulkRestore() {
+    if (!checkedTrash.length) return;
+    const toRestore = planRecursiveRestore(items, checkedTrash);
+    for (const i of toRestore) {
+      await save({ ...i, data: { ...i.data, driveTrash: undefined } });
+    }
+    setChecked(new Set());
+    say(toRestore.length === 1 ? "Restored 1 item" : `Restored ${toRestore.length} items`);
   }
   async function bulkStar() {
     const star = !allStarred;
@@ -1207,15 +1588,190 @@ export default function Suite(props: Props) {
   async function bulkDownload() {
     for (const i of checkedFiles) await download(i.data.name, new Blob([(await bytes(i)) as BlobPart]));
   }
-  async function bulkMoveTo(target: string) {
-    if (moveWouldCycle(moveNodes, checkedIds, target)) {
+  async function moveItemsTo(ids: string[], target: string) {
+    const idSet = new Set(ids);
+    const toMove = itemsRef.current.filter((i) => idSet.has(i.id) && !i.data.driveTrash);
+    if (!toMove.length) return;
+    const nodes = itemsRef.current.map((i) => ({ id: i.id, parent: i.data.parent ?? "" }));
+    if (moveWouldCycle(nodes, new Set(toMove.map((i) => i.id)), target)) {
       fail("That folder is inside the selection. Choose another place.");
       return;
     }
-    for (const i of checkedItems) await save({ ...i, data: { ...i.data, parent: target } });
+    const actuallyMoving = toMove.filter((i) => (i.data.parent ?? "") !== target);
+    if (!actuallyMoving.length) return;
+    for (const i of actuallyMoving) {
+      await save({ ...i, data: { ...i.data, parent: target } });
+    }
     setChecked(new Set());
     setBulkMove(false);
+    const destName = target ? (itemsRef.current.find((f) => f.id === target)?.data.name ?? "folder") : "My files";
+    say(actuallyMoving.length === 1 ? `Moved “${actuallyMoving[0].data.name}” to ${destName}` : `Moved ${actuallyMoving.length} items to ${destName}`);
   }
+  async function bulkMoveTo(target: string) {
+    await moveItemsTo(checkedItems.map((i) => i.id), target);
+  }
+  const canDropItemsInto = (targetId: string) => {
+    const ids = draggingIdsRef.current;
+    if (!ids.length) return false;
+    const idSet = new Set(ids);
+    if (moveWouldCycle(moveNodes, idSet, targetId)) return false;
+    return itemsRef.current.some((i) => idSet.has(i.id) && !i.data.driveTrash && (i.data.parent ?? "") !== targetId);
+  };
+  const startItemDrag = (e: DragEvent, itemId: string) => {
+    if (app !== "drive" || view === "Trash") return;
+    const ids = checked.has(itemId) && checkedItems.some((i) => i.id === itemId) ? checkedItems.map((i) => i.id) : [itemId];
+    draggingIdsRef.current = ids;
+    setDraggingIds(ids);
+    e.dataTransfer.setData("application/x-prefill-items", JSON.stringify(ids));
+    e.dataTransfer.effectAllowed = "move";
+    e.stopPropagation();
+  };
+  const endItemDrag = () => {
+    draggingIdsRef.current = [];
+    setDraggingIds([]);
+    setDropTargetId(null);
+    dragDepthRef.current = 0;
+    setDragOverlay(false);
+  };
+  const folderDropProps = (targetId: string) => ({
+    "data-drop-target": dropTargetId === targetId && draggingIds.length > 0 ? "true" : undefined,
+    onDragOver: (e: DragEvent) => {
+      if (!draggingIdsRef.current.length || !canDropItemsInto(targetId)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "move";
+      if (dropTargetId !== targetId) setDropTargetId(targetId);
+    },
+    onDragEnter: (e: DragEvent) => {
+      if (!draggingIdsRef.current.length || !canDropItemsInto(targetId)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropTargetId(targetId);
+    },
+    onDragLeave: (e: DragEvent) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+      if (dropTargetId === targetId) setDropTargetId(null);
+    },
+    onDrop: (e: DragEvent) => {
+      const raw = e.dataTransfer.getData("application/x-prefill-items");
+      if (!raw && !draggingIdsRef.current.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      let ids = draggingIdsRef.current;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) ids = parsed.filter((x): x is string => typeof x === "string");
+        } catch {
+          /* ignore */
+        }
+      }
+      endItemDrag();
+      if (ids.length) {
+        const nodes = itemsRef.current.map((i) => ({ id: i.id, parent: i.data.parent ?? "" }));
+        if (!moveWouldCycle(nodes, new Set(ids), targetId)) act(() => moveItemsTo(ids, targetId));
+      }
+    },
+  });
+  async function downloadItem(target: Item) {
+    if (isFile(target)) {
+      await download(target.data.name, new Blob([(await bytes(target)) as BlobPart], { type: target.data.mime || "application/octet-stream" }));
+      return;
+    }
+    if (target.data.type === "docs") {
+      const { markdown } = await import("./Docs");
+      await download((target.data.name || "Untitled") + ".md", new Blob([markdown(target.data)], { type: "text/markdown;charset=utf-8" }));
+      return;
+    }
+    if (target.data.type === "sheets") {
+      const book = await (await import("./workbook")).exportWorkbook(target.data);
+      await download((target.data.name || "Untitled") + ".xlsx", new Blob([book.xlsx as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    }
+  }
+
+  useEffect(() => {
+    if (current || settings || palette || sharing || storageOpen || file || bulkMove || dialog) return;
+    if (view === "Home") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as Element | null;
+      if (target && target.closest("input, textarea, select, [contenteditable='true'], dialog[open]")) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (e.key === "Escape") {
+        if (fileMenu) {
+          e.preventDefault();
+          setFileMenu(null);
+        } else if (checked.size > 0) {
+          e.preventDefault();
+          setChecked(new Set());
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+        if (!visible.length) return;
+        e.preventDefault();
+        setChecked(new Set(visible.map((i) => i.id)));
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!visible.length) return;
+        e.preventDefault();
+        const activeId = (document.activeElement?.closest("[data-item-id]") as HTMLElement | null)?.dataset.itemId;
+        const singleSelected = checked.size === 1 ? [...checked][0] : activeId;
+        const curIdx = singleSelected ? visible.findIndex((i) => i.id === singleSelected) : -1;
+        const nextIdx = e.key === "ArrowDown"
+          ? (curIdx < 0 ? 0 : Math.min(visible.length - 1, curIdx + 1))
+          : (curIdx < 0 ? visible.length - 1 : Math.max(0, curIdx - 1));
+        const nextItem = visible[nextIdx];
+        if (!nextItem) return;
+        selectionAnchor.current = nextItem.id;
+        setChecked(new Set([nextItem.id]));
+        const el = document.querySelector<HTMLElement>(`[data-item-id="${nextItem.id}"]`);
+        el?.focus();
+        el?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (e.key === " " && app === "drive" && checked.size === 1 && !fileMenu && !newMenu && !moreMenu && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented) {
+        if (target && target.closest("button, a, [role='menuitem']")) return;
+        const only = visible.find((i) => checked.has(i.id));
+        if (!only) return;
+        e.preventDefault();
+        pick(only.id);
+        return;
+      }
+      if (e.key === "Enter" && checked.size === 1) {
+        if (target && target.closest("button, a, [role='menuitem']")) return;
+        const only = visible.find((i) => checked.has(i.id));
+        if (!only) return;
+        e.preventDefault();
+        if (only.data.type === "folder" && !only.data.driveTrash) home(only.id);
+        else paletteOpenItem(only);
+        return;
+      }
+      if (e.key === "F2" && checked.size === 1) {
+        const only = itemsRef.current.find((i) => checked.has(i.id) && !i.data.driveTrash);
+        if (!only) return;
+        e.preventDefault();
+        act(async () => {
+          const name = (await ask("Rename", only.data.name, "Rename"))?.trim();
+          if (name) await save({ ...only, data: { ...only.data, name } });
+        });
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && checked.size > 0) {
+        e.preventDefault();
+        if (view === "Trash") {
+          const trashSel = itemsRef.current.filter((i) => checked.has(i.id) && !!i.data.driveTrash);
+          if (trashSel.length) {
+            act(() => deleteForeverBatch(trashSel, `Permanently delete ${trashSel.length} item${trashSel.length === 1 ? "" : "s"}? This cannot be undone.`));
+          }
+        } else {
+          act(bulkTrash);
+        }
+      }
+    };
+    addEventListener("keydown", onKeyDown);
+    return () => removeEventListener("keydown", onKeyDown);
+  });
 
   useEffect(() => {
     if (!moreMenu) return;
@@ -1264,13 +1820,14 @@ export default function Suite(props: Props) {
   };
   const primaryLabel = app === "drive" ? "New" : app === "docs" ? "New document" : "New spreadsheet";
   const showFileMenu = (id: string, x: number, y: number) => setFileMenu({
-    id, x: Math.max(8, Math.min(x, window.innerWidth - 220)), y: Math.max(8, Math.min(y, window.innerHeight - 244)),
+    id, x: Math.max(8, Math.min(x, window.innerWidth - 220)), y: Math.max(8, Math.min(y, window.innerHeight - 360)),
   });
   const menuFor = fileMenu && items.find((i) => i.id === fileMenu.id);
   const newMenuOptions = (
     <div className="browser-new-menu" aria-label="Create or import">
       {app === "drive" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); act(() => create("folder")); }}>New folder</button>}
       {app === "drive" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); trigger(); }}>File upload</button>}
+      {app === "drive" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); folderInput.current?.click(); }}>Folder upload</button>}
       {app !== "sheets" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); act(() => create("docs")); }}>Blank document</button>}
       {app !== "docs" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); act(() => create("sheets")); }}>Blank spreadsheet</button>}
       {app !== "drive" && <button type="button" onClick={() => { setNewMenu(false); toggle(false); trigger(); }}>
@@ -1316,12 +1873,49 @@ export default function Suite(props: Props) {
       data-product={view === "Home" && !current ? "home" : app}
       data-screen={current ? "editor" : view === "Home" ? "dashboard" : "library"}
       data-editing={current?.data.type === "docs" || current?.data.type === "sheets" ? current.data.type : undefined}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
+      onDragEnter={(e) => {
+        if (draggingIdsRef.current.length || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
-        if (e.dataTransfer.files.length) act(() => receive(Array.from(e.dataTransfer.files)));
+        dragDepthRef.current++;
+        setDragOverlay(true);
+      }}
+      onDragOver={(e) => {
+        if (draggingIdsRef.current.length || !e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={(e) => {
+        if (draggingIdsRef.current.length || !e.dataTransfer.types.includes("Files")) return;
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragOverlay(false);
+      }}
+      onDrop={(e) => {
+        dragDepthRef.current = 0;
+        setDragOverlay(false);
+        if (draggingIdsRef.current.length) return;
+        if (!e.dataTransfer.types.includes("Files") && !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        const dt = e.dataTransfer;
+        act(async () => {
+          const extracted = await extractDroppedFiles(dt);
+          if (extracted.length) await receive(extracted.map((x) => x.file), extracted);
+        });
       }}
     >
+      {dragOverlay && (
+        <div className="drive-drop-overlay" aria-hidden="true">
+          <div className="drive-drop-card">
+            <span className="drive-drop-icon">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 16V4M7 9l5-5 5 5" />
+                <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+              </svg>
+            </span>
+            <strong>{current ? "Drop files to attach" : `Drop files or folders to upload to ${folderItem?.data.name ?? labelFor("My files")}`}</strong>
+            <span>Encrypted in your browser before uploading</span>
+          </div>
+        </div>
+      )}
       <AppRail
         current={view === "Home" && !current ? "home" : app}
         beforeSwitch={flush}
@@ -1337,6 +1931,18 @@ export default function Suite(props: Props) {
         ref={input}
         multiple={!current && app === "drive"}
         accept={current || app === "drive" ? undefined : app === "docs" ? documentAccept : spreadsheetAccept}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          act(() => receive(files));
+        }}
+      />
+      <input
+        hidden
+        type="file"
+        ref={folderInput}
+        multiple
+        {...folderInputAttrs}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
@@ -1404,33 +2010,43 @@ export default function Suite(props: Props) {
           <AccountMenu me={me} onAccount={() => account(() => onOpenSecurity())} onSettings={() => account(() => setSettings(true))} onLogout={() => account(onLogout)} />
         )}
       </header>
-      {transferring && (
+      {uploadState && (
         <div
-          className="upload-progress"
-          role="progressbar"
-          aria-label={status || "Uploading"}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={uploadPct == null ? undefined : Math.round(uploadPct * 100)}
+          className="upload-toast"
+          role="status"
+          aria-live="polite"
         >
-          <span className="up-vault" aria-hidden>
-            <svg width="16" height="16" viewBox="0 0 16 16" shapeRendering="crispEdges">
-              <path d="M2 3h12v10H2zM4 6h8v4H4zM7 7h2v2H7z" fill="currentColor" fillRule="evenodd" />
-            </svg>
-          </span>
-          <span className="up-track" aria-hidden>
-            {Array.from({ length: 28 }, (_, i) => (
-              <i key={i} style={uploadPct == null ? undefined : { opacity: i / 28 <= uploadPct ? 1 : 0.16 }} />
-            ))}
-          </span>
-          <span className="up-file" aria-hidden>
-            ↑
-          </span>
+          <div className="upload-toast-head">
+            <div className="upload-toast-copy">
+              <strong title={uploadState.name}>{uploadState.cancelling ? "Cancelling…" : uploadState.name}</strong>
+              <span>
+                {uploadState.done + 1 <= uploadState.total ? `${Math.min(uploadState.done + 1, uploadState.total)} of ${uploadState.total}` : `${uploadState.done} of ${uploadState.total}`}
+                {uploadState.pct != null ? ` · ${Math.round(uploadState.pct * 100)}%` : ""}
+              </span>
+            </div>
+            <button type="button" className="upload-toast-cancel" disabled={uploadState.cancelling} onClick={cancelActiveUpload}>
+              {uploadState.cancelling ? "Stopping…" : "Cancel"}
+            </button>
+          </div>
+          <div
+            className="upload-toast-bar"
+            role="progressbar"
+            aria-label={`Uploading ${uploadState.name}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={uploadState.pct == null ? undefined : Math.round(uploadState.pct * 100)}
+          >
+            <i
+              className={uploadState.pct == null ? "is-indeterminate" : undefined}
+              style={uploadState.pct == null ? undefined : { width: `${Math.max(4, Math.min(100, Math.round(uploadState.pct * 100)))}%` }}
+            />
+          </div>
         </div>
       )}
       {error && (
-        <div role="alert">
+        <div role="alert" className="inline-error">
           {error} <button onClick={() => (pending.current ? act(flush) : location.reload())}>Retry</button>
+          <button type="button" onClick={() => fail("")}>Dismiss</button>
           {pending.current && (
             <button
               onClick={() => {
@@ -1589,6 +2205,7 @@ export default function Suite(props: Props) {
                   className="suite-nav-item"
                   data-on={view === v && !folder}
                   aria-current={view === v && !folder ? "page" : undefined}
+                  {...(v === "My files" && app === "drive" ? folderDropProps("") : {})}
                   onClick={() => {
                     home("", v);
                     toggle(false);
@@ -1623,31 +2240,21 @@ export default function Suite(props: Props) {
             {app === "drive" && folders.length > 0 && (
               <div className="folders">
                 <small>FOLDERS</small>
-                {folders.map((f) => (
-                  <button
-                    key={f.id}
-                    className="suite-nav-item"
-                    aria-current={folder === f.id ? "page" : undefined}
-                    data-on={folder === f.id}
-                    onClick={() => {
-                      home(f.id);
+                <div className="folder-tree" role="tree" aria-label="Folders">
+                  <FolderTreeBranch
+                    parentId=""
+                    depth={0}
+                    foldersByParent={foldersByParent}
+                    expandedFolders={expandedFolders}
+                    activeFolder={folder}
+                    onToggle={toggleFolderExpand}
+                    onOpen={(id) => {
+                      home(id);
                       toggle(false);
                     }}
-                  >
-                    {f.data.icon && PIXEL_ICON_NAMES.includes(f.data.icon) ? (
-                      <span style={f.data.color ? { color: f.data.color } : undefined} className="folder-ico">
-                        <PixelIcon name={f.data.icon} size={14} />
-                      </span>
-                    ) : (
-                      <span style={f.data.color ? { color: f.data.color } : undefined} className="folder-ico">
-                        <BrowserNavIcon name="folder" />
-                      </span>
-                    )}
-                    {parents(f.id)
-                      .map((p) => p.data.name)
-                      .join(" / ")}
-                  </button>
-                ))}
+                    dropProps={folderDropProps}
+                  />
+                </div>
               </div>
             )}
             <button className="quota" onClick={() => (toggle(false), setStorageOpen(true))} title="See what uses your storage">
@@ -1655,7 +2262,7 @@ export default function Suite(props: Props) {
               <div>
                 <i style={{ width: Math.min(100, (100 * used) / limit) + "%" }} />
               </div>
-              {formatBytes(used)} of {formatBytes(limit)} <span aria-hidden>›</span>
+              {formatBytes(used)} of {formatBytes(limit)} <ChevronIcon dir="right" size={11} />
             </button>
             <div className="rail-actions">
               <button onClick={() => account(() => setSettings(true))}>Settings</button>
@@ -1677,9 +2284,9 @@ export default function Suite(props: Props) {
                   <div className="crumb-title">
                     {folder && app === "drive" && !search && (
                       <nav className="folder-breadcrumbs" aria-label="Folder path">
-                        <button type="button" onClick={() => home()}>My files</button>
+                        <button type="button" {...folderDropProps("")} onClick={() => home()}>My files</button>
                         {parents(folder).slice(0, -1).map((p) => (
-                          <span key={p.id}><span aria-hidden>›</span><button type="button" onClick={() => home(p.id)}>{p.data.name}</button></span>
+                          <span key={p.id}><ChevronIcon dir="right" size={12} /><button type="button" {...folderDropProps(p.id)} onClick={() => home(p.id)}>{p.data.name}</button></span>
                         ))}
                       </nav>
                     )}
@@ -1722,11 +2329,44 @@ export default function Suite(props: Props) {
                         ))}
                       </select>
                     )}
-                    <select aria-label="Sort by" value={sort} onChange={(e) => order(e.target.value)}>
+                    {view === "Trash" && allTrashed.length > 0 && (
+                      <button
+                        type="button"
+                        className="empty-trash-btn"
+                        onClick={() =>
+                          act(() =>
+                            deleteForeverBatch(
+                              allTrashed,
+                              `Permanently delete all ${allTrashed.length} item${allTrashed.length === 1 ? "" : "s"} in Trash? This cannot be undone.`,
+                            ),
+                          )
+                        }
+                      >
+                        Empty Trash
+                      </button>
+                    )}
+                    <select
+                      aria-label="Sort by"
+                      value={sort}
+                      onChange={(e) => {
+                        const col = e.target.value;
+                        order(col);
+                        setSortDir(col === "Name" ? "asc" : "desc");
+                      }}
+                    >
                       {["Updated", "Name", "Size"].map((s) => (
-                        <option key={s}>{s}</option>
+                        <option key={s} value={s}>{s === "Updated" && view === "Trash" ? "Trashed" : s}</option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      className="sort-dir-btn"
+                      aria-label={`Sort direction: ${sortDir === "asc" ? "ascending" : "descending"}`}
+                      title={sortDir === "asc" ? "Ascending (click to reverse)" : "Descending (click to reverse)"}
+                      onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+                    >
+                      {sortDir === "asc" ? "↑" : "↓"}
+                    </button>
                     <div className="layout-toggle" role="group" aria-label="Layout">
                       <button type="button" aria-pressed={layout === "list"} title="List view" aria-label="List view" onClick={() => setLayout("list")}>
                         <BrowserIcon name="list" />
@@ -1754,7 +2394,23 @@ export default function Suite(props: Props) {
             <div className="bulk-bar" role="region" aria-label="Bulk actions">
               {APP_ID === "drive" ? <BulkSelectionSummary count={checked.size} fileBytes={fileBytes} /> : <b>{checked.size} selected</b>}
               {view === "Trash" ? (
-                <button type="button" onClick={() => act(async () => { for (const i of checkedTrash) await trash(i, false); setChecked(new Set()); })}>Restore</button>
+                <>
+                  <button type="button" onClick={() => act(bulkRestore)}>Restore</button>
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() =>
+                      act(() =>
+                        deleteForeverBatch(
+                          checkedTrash,
+                          `Permanently delete ${checkedTrash.length} item${checkedTrash.length === 1 ? "" : "s"}? This cannot be undone.`,
+                        ),
+                      )
+                    }
+                  >
+                    Delete permanently
+                  </button>
+                </>
               ) : <>
               <button type="button" onClick={() => act(bulkStar)}>
                 {allStarred ? "★ Unstar" : "☆ Star"}
@@ -1794,10 +2450,24 @@ export default function Suite(props: Props) {
                       <>
                         <div className={`listing labels${app !== "drive" ? " no-size" : ""}`}>
                           <span />
-                          <span><button type="button" onClick={() => order("Name")} aria-label="Sort by name">Name {sort === "Name" && "↓"}</button></span>
+                          <span>
+                            <button type="button" onClick={() => pickSort("Name")} aria-label="Sort by name">
+                              Name {sort === "Name" && (sortDir === "asc" ? "↑" : "↓")}
+                            </button>
+                          </span>
                           <span>{app === "docs" ? "Words" : app === "sheets" ? "Sheets" : "App"}</span>
-                          {app === "drive" && <span>Size</span>}
-                          <span><button type="button" onClick={() => order("Updated")} aria-label="Sort by last modified">Last modified {sort === "Updated" && "↓"}</button></span>
+                          {app === "drive" && (
+                            <span className="col-size">
+                              <button type="button" onClick={() => pickSort("Size")} aria-label="Sort by size">
+                                Size {sort === "Size" && (sortDir === "asc" ? "↑" : "↓")}
+                              </button>
+                            </span>
+                          )}
+                          <span>
+                            <button type="button" onClick={() => pickSort("Updated")} aria-label={view === "Trash" ? "Sort by trashed date" : "Sort by last modified"}>
+                              {view === "Trash" ? "Trashed" : "Last modified"} {sort === "Updated" && (sortDir === "asc" ? "↑" : "↓")}
+                            </button>
+                          </span>
                           <span />
                           <span />
                         </div>
@@ -1808,7 +2478,10 @@ export default function Suite(props: Props) {
                           const linksFor = usedIn(i);
                           const sub =
                             t === "folder"
-                              ? `${items.filter((v) => v.data.parent === i.id && !v.data.driveTrash).length} items`
+                              ? (() => {
+                                  const n = items.filter((v) => v.data.parent === i.id && !v.data.driveTrash).length;
+                                  return `${n} ${n === 1 ? "item" : "items"}`;
+                                })()
                               : app === "docs" || t === "docs"
                                 ? `${docWords(d)} words · ${privateMode ? "Document" : excerpt(docText(d), 72) || "Empty document"}`
                                 : t === "sheets"
@@ -1829,15 +2502,16 @@ export default function Suite(props: Props) {
                           const row = (
                             <div
                               key={i.id}
+                              data-item-id={i.id}
+                              data-dragging={draggingIds.includes(i.id) ? "true" : undefined}
+                              draggable={app === "drive" && view !== "Trash" && !d.driveTrash}
+                              onDragStart={(e) => startItemDrag(e, i.id)}
+                              onDragEnd={endItemDrag}
+                              {...(t === "folder" && !d.driveTrash && app === "drive" ? folderDropProps(i.id) : {})}
                               className={`listing${on ? " is-checked" : ""}${app !== "drive" ? " no-size" : ""}`}
                               onClickCapture={(e) => {
-                                if (app === "drive" && !phone && (e.target as Element).closest(".listing-main")) {
+                                if (app === "drive" && !phone && e.detail > 0 && (e.shiftKey || e.metaKey || e.ctrlKey) && (e.target as Element).closest(".listing-main")) {
                                   e.preventDefault(); e.stopPropagation(); selectRow(i.id, e);
-                                }
-                              }}
-                              onDoubleClickCapture={(e) => {
-                                if (app === "drive" && !phone && (e.target as Element).closest(".listing-main")) {
-                                  e.preventDefault(); e.stopPropagation(); paletteOpenItem(i);
                                 }
                               }}
                               onContextMenu={(e) => { e.preventDefault(); showFileMenu(i.id, e.clientX, e.clientY); }}
@@ -1846,6 +2520,13 @@ export default function Suite(props: Props) {
                               onKeyDown={(e) => {
                                 if (e.key === " " && e.target === e.currentTarget) {
                                   e.preventDefault();
+                                  if (app === "drive" && !fileMenu && !newMenu && !moreMenu && checked.size === 1) {
+                                    const only = visible.find((item) => checked.has(item.id));
+                                    if (only) {
+                                      pick(only.id);
+                                      return;
+                                    }
+                                  }
                                   checkOne(i.id);
                                 }
                                 if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); paletteOpenItem(i); }
@@ -1857,7 +2538,7 @@ export default function Suite(props: Props) {
                               </label>
                               <div className="listing-name">
                                 {t === "docs" || t === "sheets" ? (
-                                  <a href={"/" + t + "/#" + i.id} onClick={linkOpen} className="listing-main">
+                                  <a href={"/" + t + "/#" + i.id} draggable={false} onClick={linkOpen} className="listing-main">
                                     <span className="row-thumb">
                                       {kind === "image" && !privateMode ? <ImageThumb item={i} /> : <BrowserFileIcon kind={kind} />}
                                     </span>
@@ -1865,7 +2546,7 @@ export default function Suite(props: Props) {
                                       <b>{d.name || "Untitled"}</b>
                                       <small>
                                         {sub}
-                                        <span className="row-sub-mobile"> · {fmtWhen(d.updated ?? d.created)}</span>
+                                        <span className="row-sub-mobile"> · {fmtWhen(view === "Trash" ? (d.driveTrash ?? d.updated ?? d.created) : (d.updated ?? d.created))}</span>
                                       </small>
                                     </span>
                                   </a>
@@ -1876,7 +2557,7 @@ export default function Suite(props: Props) {
                                       <b>{d.name || "Untitled"}</b>
                                       <small>
                                         {sub}
-                                        <span className="row-sub-mobile"> · {fmtWhen(d.updated ?? d.created)}</span>
+                                        <span className="row-sub-mobile"> · {fmtWhen(view === "Trash" ? (d.driveTrash ?? d.updated ?? d.created) : (d.updated ?? d.created))}</span>
                                       </small>
                                     </span>
                                   </button>
@@ -1884,7 +2565,94 @@ export default function Suite(props: Props) {
                               </div>
                               <span className="col-mid">{middle}</span>
                               {app === "drive" && <span className="col-size">{d.size ? formatBytes(d.size) : kind === "image" || t === "docs" || t === "sheets" ? fmtBytes(itemBytes(i)) : "—"}</span>}
-                              <span className="col-date">{fmtWhen(d.updated ?? d.created)}</span>
+                              <span className="col-date">{fmtWhen(view === "Trash" ? (d.driveTrash ?? d.updated ?? d.created) : (d.updated ?? d.created))}</span>
+                              {app === "drive" && !phone && (
+                                <div
+                                  className="row-quick-actions"
+                                  role="group"
+                                  aria-label={`Quick actions for ${d.name || "Untitled"}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                >
+                                  {view === "Trash" || d.driveTrash ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="row-quick-btn"
+                                        title="Restore"
+                                        aria-label={`Restore ${d.name || "Untitled"}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          act(() => trash(i, false));
+                                        }}
+                                      >
+                                        <BrowserIcon name="restore" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="row-quick-btn is-danger"
+                                        title="Delete permanently"
+                                        aria-label={`Delete ${d.name || "Untitled"} permanently`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          act(() =>
+                                            deleteForeverBatch(
+                                              [i],
+                                              "Permanently delete " + (d.name || "Untitled") + " everywhere? " + (bookFormat(i) ? "Reading notes will also be deleted. " : "") + "This cannot be undone.",
+                                            ),
+                                          );
+                                        }}
+                                      >
+                                        <BrowserIcon name="delete-forever" />
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      {(isFile(i) || t === "docs" || t === "sheets") && (
+                                        <button
+                                          type="button"
+                                          className="row-quick-btn"
+                                          title="Download"
+                                          aria-label={`Download ${d.name || "Untitled"}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            act(() => downloadItem(i));
+                                          }}
+                                        >
+                                          <BrowserIcon name="download" />
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="row-quick-btn"
+                                        title="Rename"
+                                        aria-label={`Rename ${d.name || "Untitled"}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          act(async () => {
+                                            const name = (await ask("Rename", d.name, "Rename"))?.trim();
+                                            if (name) await save({ ...i, data: { ...d, name } });
+                                          });
+                                        }}
+                                      >
+                                        <BrowserIcon name="rename" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="row-quick-btn is-danger"
+                                        title="Move to Trash"
+                                        aria-label={`Move ${d.name || "Untitled"} to Trash`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          act(() => trash(i));
+                                        }}
+                                      >
+                                        <BrowserIcon name="trash" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 className="star-btn"
@@ -1933,18 +2701,42 @@ export default function Suite(props: Props) {
                           const linksFor = usedIn(i);
                           const sub =
                             t === "folder"
-                              ? `Folder · ${items.filter((v) => v.data.parent === i.id && !v.data.driveTrash).length} items`
+                              ? (() => {
+                                  const n = items.filter((v) => v.data.parent === i.id && !v.data.driveTrash).length;
+                                  return `Folder · ${n} ${n === 1 ? "item" : "items"}`;
+                                })()
                               : t === "docs"
                                 ? `${docWords(d)} words · ${fmtWhen(d.updated ?? d.created)}`
                                 : t === "sheets"
                                   ? `Spreadsheet · ${fmtWhen(d.updated ?? d.created)}`
                                   : `${linksFor[0] ? `${appLabel(linksFor[0].app)} · ${linkLabel(linksFor[0].name)}` : `${appLabel(i.source)} file`} · ${fmtWhen(d.updated ?? d.created)}`;
                           return (
-                            <div key={i.id} className={`file-card${on ? " is-checked" : ""}`} tabIndex={0}
-                              onClickCapture={(e) => { if (app === "drive" && !phone && (e.target as Element).closest(".card-open")) { e.preventDefault(); e.stopPropagation(); selectRow(i.id, e); } }}
-                              onDoubleClickCapture={(e) => { if (app === "drive" && !phone && (e.target as Element).closest(".card-open")) { e.preventDefault(); e.stopPropagation(); paletteOpenItem(i); } }}
+                            <div
+                              key={i.id}
+                              data-item-id={i.id}
+                              data-dragging={draggingIds.includes(i.id) ? "true" : undefined}
+                              draggable={app === "drive" && view !== "Trash" && !d.driveTrash}
+                              onDragStart={(e) => startItemDrag(e, i.id)}
+                              onDragEnd={endItemDrag}
+                              {...(t === "folder" && !d.driveTrash && app === "drive" ? folderDropProps(i.id) : {})}
+                              className={`file-card${on ? " is-checked" : ""}`}
+                              tabIndex={0}
+                              onClickCapture={(e) => { if (app === "drive" && !phone && e.detail > 0 && (e.shiftKey || e.metaKey || e.ctrlKey) && (e.target as Element).closest(".card-open")) { e.preventDefault(); e.stopPropagation(); selectRow(i.id, e); } }}
                               onContextMenu={(e) => { e.preventDefault(); showFileMenu(i.id, e.clientX, e.clientY); }}
-                              onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === " ") { e.preventDefault(); checkOne(i.id); } if (e.target === e.currentTarget && e.key === "Enter") { e.preventDefault(); paletteOpenItem(i); } }}>
+                              onKeyDown={(e) => {
+                                if (e.target === e.currentTarget && e.key === " ") {
+                                  e.preventDefault();
+                                  if (app === "drive" && !fileMenu && !newMenu && !moreMenu && checked.size === 1) {
+                                    const only = visible.find((item) => checked.has(item.id));
+                                    if (only) {
+                                      pick(only.id);
+                                      return;
+                                    }
+                                  }
+                                  checkOne(i.id);
+                                }
+                                if (e.target === e.currentTarget && e.key === "Enter") { e.preventDefault(); paletteOpenItem(i); }
+                              }}>
                               <label className="check-wrap card-check">
                                 <input type="checkbox" aria-label={`Select ${d.name || "Untitled"}`} checked={on} onChange={() => checkOne(i.id)} />
                                 <span aria-hidden className="pixel-check" />
@@ -1952,7 +2744,7 @@ export default function Suite(props: Props) {
                               <button
                                 type="button"
                                 className="card-open"
-                                onClick={() => (t === "docs" || t === "sheets" ? (t === app ? act(() => edit(i)) : void handOffTo(t, "/" + t + "/#" + i.id)) : t === "folder" ? home(i.id) : pick(i.id))}
+                                onClick={() => (t === "docs" || t === "sheets" ? (t === app ? act(() => edit(i)) : void handOffTo(t, "/" + t + "/#" + i.id)) : t === "folder" && !d.driveTrash ? home(i.id) : pick(i.id))}
                               >
                                 <span className="card-preview">
                                   {kind === "image" && !privateMode ? (
@@ -2051,16 +2843,42 @@ export default function Suite(props: Props) {
             buttons[next]?.focus();
           }}>
           {menuFor.data.driveTrash ? (
-            <button role="menuitem" onClick={() => { setFileMenu(null); act(() => trash(menuFor, false)); }}>Restore</button>
+            <>
+              <button role="menuitem" onClick={() => { setFileMenu(null); act(() => trash(menuFor, false)); }}>Restore</button>
+              <button
+                role="menuitem"
+                className="danger"
+                onClick={() => {
+                  setFileMenu(null);
+                  act(() =>
+                    deleteForeverBatch(
+                      [menuFor],
+                      "Permanently delete " + menuFor.data.name + " everywhere? " + (bookFormat(menuFor) ? "Reading notes will also be deleted. " : "") + "This cannot be undone.",
+                    ),
+                  );
+                }}
+              >
+                Delete permanently
+              </button>
+              <div className="browser-file-menu-sep" role="separator" />
+              <button role="menuitem" onClick={() => { setFileMenu(null); pick(menuFor.id); }}>File details</button>
+            </>
           ) : <>
             <button role="menuitem" onClick={() => { setFileMenu(null); if (menuFor.data.type === "folder") home(menuFor.id); else paletteOpenItem(menuFor); }}>Open</button>
+            <button role="menuitem" onClick={() => { setFileMenu(null); pick(menuFor.id); }}>Preview / Details</button>
+            {(isFile(menuFor) || menuFor.data.type === "docs" || menuFor.data.type === "sheets") && (
+              <button role="menuitem" onClick={() => { setFileMenu(null); act(() => downloadItem(menuFor)); }}>Download</button>
+            )}
             <button role="menuitem" onClick={() => { setFileMenu(null); act(async () => { const name = (await ask("Rename", menuFor.data.name, "Rename"))?.trim(); if (name) await save({ ...menuFor, data: { ...menuFor.data, name } }); }); }}>Rename…</button>
+            {(isFile(menuFor) || menuFor.data.type === "docs" || menuFor.data.type === "sheets") && (
+              <button role="menuitem" onClick={() => { setFileMenu(null); act(() => duplicateItem(menuFor)); }}>Make a copy</button>
+            )}
             <button role="menuitem" onClick={() => { setFileMenu(null); pick(menuFor.id); moving(true); }}>Move to…</button>
             {(isFile(menuFor) || menuFor.data.type === "docs" || menuFor.data.type === "sheets") && <button role="menuitem" onClick={() => { setFileMenu(null); setSharing(menuFor.id); }}>Share</button>}
-            <button role="menuitem" onClick={() => { setFileMenu(null); act(() => save({ ...menuFor, data: { ...menuFor.data, star: !menuFor.data.star } })); }}>{menuFor.data.star ? "Remove from starred" : "Add to starred"}</button>
-            <button role="menuitem" className="danger" onClick={() => { setFileMenu(null); act(() => trash(menuFor)); }}>Move to Trash…</button>
+            <button role="menuitem" onClick={() => { setFileMenu(null); act(() => save({ ...menuFor, data: { ...menuFor.data, star: !menuFor.data.star } })); }}>{menuFor.data.star ? "Unstar" : "Star"}</button>
+            <div className="browser-file-menu-sep" role="separator" />
+            <button role="menuitem" className="danger" onClick={() => { setFileMenu(null); act(() => trash(menuFor)); }}>Move to Trash</button>
           </>}
-          <button role="menuitem" onClick={() => { setFileMenu(null); pick(menuFor.id); }}>File details</button>
         </div>
       )}
       {bulkMove && (
@@ -2191,6 +3009,7 @@ export default function Suite(props: Props) {
       )}
       {file && (
         <FileDialog
+          key={file.id}
           item={file}
           items={items}
           usedIn={usedIn(file)}
@@ -2208,7 +3027,9 @@ export default function Suite(props: Props) {
             const name = (await ask("Rename", file.data.name, "Rename"))?.trim();
             if (name) act(() => save({ ...file, data: { ...file.data, name } }));
           }}
-          onDownload={() => act(async () => download(file.data.name, new Blob([(await bytes(file)) as BlobPart])))}
+          onDuplicate={() => act(async () => { await duplicateItem(file); closeFile(); })}
+          onExportFolder={() => act(() => exportFolder(items, file.id, say))}
+          onDownload={() => act(() => downloadItem(file))}
           onOpenAsCopy={() =>
             act(async () => {
               if ((file.data.size ?? 0) > 10 * 1024 * 1024) throw Error("Import limit is 10 MB.");
@@ -2229,20 +3050,14 @@ export default function Suite(props: Props) {
           onTrash={() => act(() => trash(file))}
           onRestore={() => act(() => trash(file, false))}
           onDeleteForever={(askFirst) =>
-            act(async () => {
-              if (askFirst && !(await askConfirm("Permanently delete " + file.data.name + " everywhere? " + (bookFormat(file) ? "Reading notes will also be deleted. " : "") + "This cannot be undone.", "Delete permanently"))) return;
-              await remove(file);
-              for (const row of readings.filter((r) => r.data.file === bookKey(file))) {
-                await removeReading(row);
-                await local.remove("books:" + me.user.id + ":" + row.id);
-              }
-              await local.remove("books:" + me.user.id + ":download:" + bookKey(file));
-              await local.remove("books:" + me.user.id + ":download:" + bookKey(file)+":meta");
-              generation.current++;
-              list((old) => old.filter((i) => i.id !== file.id));
-              closeFile();
-              await usage();
-            })
+            act(() =>
+              deleteForeverBatch(
+                [file],
+                askFirst
+                  ? "Permanently delete " + file.data.name + " everywhere? " + (bookFormat(file) ? "Reading notes will also be deleted. " : "") + "This cannot be undone."
+                  : undefined,
+              ),
+            )
           }
           onMoveTo={(target) => act(async () => { await save({ ...file, data: { ...file.data, parent: target } }); closeFile(); })}
           used={used > limit}
@@ -2259,6 +3074,95 @@ export default function Suite(props: Props) {
 }
 
 type PaletteCommand = { id: string; label: string; hint?: string; run: () => void };
+
+/** Recursive collapsible folder tree for the Drive sidebar. */
+function FolderTreeBranch({
+  parentId,
+  depth,
+  foldersByParent,
+  expandedFolders,
+  activeFolder,
+  onToggle,
+  onOpen,
+  dropProps,
+}: {
+  parentId: string;
+  depth: number;
+  foldersByParent: Map<string, Item[]>;
+  expandedFolders: Set<string>;
+  activeFolder: string;
+  onToggle: (id: string) => void;
+  onOpen: (id: string) => void;
+  dropProps: (targetId: string) => Record<string, unknown>;
+}) {
+  const nodes = foldersByParent.get(parentId) ?? [];
+  if (!nodes.length) return null;
+  return (
+    <>
+      {nodes.map((f) => {
+        const hasChildren = (foldersByParent.get(f.id)?.length ?? 0) > 0;
+        const expanded = expandedFolders.has(f.id);
+        return (
+          <div key={f.id} role="treeitem" aria-expanded={hasChildren ? expanded : undefined}>
+            <div
+              className="folder-tree-row"
+              data-on={activeFolder === f.id}
+              style={{ ["--depth" as string]: depth }}
+              {...(dropProps(f.id) as Record<string, unknown>)}
+            >
+              {hasChildren ? (
+                <button
+                  type="button"
+                  className="folder-tree-toggle"
+                  aria-label={expanded ? `Collapse ${f.data.name}` : `Expand ${f.data.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggle(f.id);
+                  }}
+                >
+                  <ChevronIcon dir={expanded ? "down" : "right"} size={12} />
+                </button>
+              ) : (
+                <span className="folder-tree-spacer" aria-hidden="true" />
+              )}
+              <button
+                type="button"
+                className="folder-tree-link"
+                aria-current={activeFolder === f.id ? "page" : undefined}
+                onClick={() => onOpen(f.id)}
+              >
+                {f.data.icon && PIXEL_ICON_NAMES.includes(f.data.icon) ? (
+                  <span style={f.data.color ? { color: f.data.color } : undefined} className="folder-ico">
+                    <PixelIcon name={f.data.icon} size={14} />
+                  </span>
+                ) : (
+                  <span style={f.data.color ? { color: f.data.color } : undefined} className="folder-ico">
+                    <BrowserNavIcon name="folder" />
+                  </span>
+                )}
+                <span className="folder-tree-name">{f.data.name}</span>
+              </button>
+            </div>
+            {hasChildren && expanded && (
+              <div role="group">
+                <FolderTreeBranch
+                  parentId={f.id}
+                  depth={depth + 1}
+                  foldersByParent={foldersByParent}
+                  expandedFolders={expandedFolders}
+                  activeFolder={activeFolder}
+                  onToggle={onToggle}
+                  onOpen={onOpen}
+                  dropProps={dropProps}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 /** The suite's command palette: search every unlocked item and run quick actions across the six apps. */
 function SuitePalette({ items, commands, onOpenItem, onClose }: { items: Item[]; commands: PaletteCommand[]; onOpenItem: (item: Item) => void; onClose: () => void }) {
@@ -2359,6 +3263,8 @@ function FileDialog({
   onShare,
   onSave,
   onRename,
+  onDuplicate,
+  onExportFolder,
   onDownload,
   onOpenAsCopy,
   onSwitchDoc,
@@ -2378,6 +3284,8 @@ function FileDialog({
   onShare: () => void;
   onSave: (next: Item) => void;
   onRename: () => void;
+  onDuplicate: () => void;
+  onExportFolder: () => void;
   onDownload: () => void;
   onOpenAsCopy: () => void;
   onSwitchDoc: (app: "docs" | "sheets", id: string) => void;
@@ -2495,15 +3403,37 @@ function FileDialog({
                 ))}
               </div>
             </div>
+            <div className="fd-folder-style-actions">
+              <button type="button" className="solid primary-action" onClick={() => onSave({ ...item, data: { ...d, icon: folderIcon || undefined, color: folderColor || undefined } })}>
+                Save folder style
+              </button>
+            </div>
           </div>
         )}
-        {!trash && d.type === "folder" && (
-          <div className="fd-toolbar">
-            <button type="button" className="solid primary-action" onClick={() => onSave({ ...item, data: { ...d, icon: folderIcon || undefined, color: folderColor || undefined } })}>
-              Save folder style
-            </button>
-          </div>
-        )}
+        <dl className="fd-details-grid" aria-label="File metadata">
+          <dt>Created</dt>
+          <dd>{fmtExactDate(d.created)}</dd>
+          <dt>Modified</dt>
+          <dd>{fmtExactDate(d.updated ?? d.created)}</dd>
+          {d.driveTrash ? (
+            <>
+              <dt>Trashed</dt>
+              <dd>{fmtExactDate(d.driveTrash)}</dd>
+            </>
+          ) : null}
+          {d.mime ? (
+            <>
+              <dt>MIME</dt>
+              <dd>{d.mime}</dd>
+            </>
+          ) : null}
+          {d.size ? (
+            <>
+              <dt>Size</dt>
+              <dd>{formatBytes(d.size)}</dd>
+            </>
+          ) : null}
+        </dl>
         {move && (
           <div className="fd-move-list">
             <span className="fd-label">Move to</span>
@@ -2528,7 +3458,7 @@ function FileDialog({
             <>
               {primary}
               {bookFormat(item) && <button type="button" onClick={() => void handOffTo("books", "/books/read/" + bookKey(item))}>Open in Books</button>}
-              {isFile(item) && (
+              {(isFile(item) || d.type === "docs" || d.type === "sheets") && (
                 <button type="button" onClick={onDownload}>
                   Download
                 </button>
@@ -2539,24 +3469,27 @@ function FileDialog({
                 </button>
               )}
               {d.type === "folder" && (
-                <button type="button" onClick={() => exportFolder(items, item.id, () => {})}>
+                <button type="button" onClick={onExportFolder}>
                   Export
                 </button>
               )}
               <div className="fd-more-wrap">
                 <button type="button" aria-haspopup="menu" aria-expanded={more} onClick={() => setMore((v) => !v)} className="fd-more-btn">
-                  More <span className="dropdown-indicator" aria-hidden>▾</span>
+                  More <ChevronIcon dir="down" size={11} className="dropdown-indicator" />
                 </button>
                 {more && (
                   <div className="doc-menu fd-more" role="menu" aria-label="More actions">
                     <button type="button" role="menuitem" onClick={() => (setMore(false), onRename())}>
                       Rename…
                     </button>
-                    {d.type !== "folder" && (
-                      <button type="button" role="menuitem" onClick={() => (setMore(false), onToggleMove())}>
-                        Move to…
+                    {(isFile(item) || d.type === "docs" || d.type === "sheets") && (
+                      <button type="button" role="menuitem" onClick={() => (setMore(false), onDuplicate())}>
+                        Make a copy
                       </button>
                     )}
+                    <button type="button" role="menuitem" onClick={() => (setMore(false), onToggleMove())}>
+                      Move to…
+                    </button>
                     {isFile(item) && workspaceFileType(d.name) && (
                       <button type="button" role="menuitem" onClick={() => (setMore(false), onOpenAsCopy())}>
                         {workspaceFileType(d.name) === "sheets" ? "Open as a copy in Sheets" : "Open as a copy in Docs"}
@@ -2569,7 +3502,7 @@ function FileDialog({
                     )}
                     <div className="doc-menu-sep" />
                     <button type="button" role="menuitem" className="danger" onClick={() => (setMore(false), onTrash())}>
-                      {isFile(item) ? "Delete everywhere…" : "Move to Trash…"}
+                      Move to Trash…
                     </button>
                   </div>
                 )}

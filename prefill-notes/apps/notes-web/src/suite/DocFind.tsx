@@ -5,7 +5,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { EditorGlyph } from "./EditorGlyph";
 import { findText, replaceText } from "./docs-find";
 
-// A decoration stays visible while typing in the panel, without changing the document or its selection.
+// Decorations stay visible while typing in the panel, without changing the document or its selection.
 const highlight = new PluginKey<DecorationSet>("doc-find");
 const plugin = new Plugin({
   key: highlight,
@@ -20,10 +20,12 @@ export function DocFind({ editor, close }: { editor: Editor; close: () => void }
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [replacement, setReplacement] = useState("");
+  const [matchCase, setMatchCase] = useState(false);
   const [start, setStart] = useState(0);
   const doc = editor.state.doc;
-  const matches = useMemo(() => findText(doc, query), [doc, query]);
-  const index = Math.max(0, matches.findIndex((m) => m.from >= start));
+  const matches = useMemo(() => findText(doc, query, { matchCase }), [doc, query, matchCase]);
+  const foundIndex = matches.findIndex((m) => m.from >= start);
+  const index = foundIndex >= 0 ? foundIndex : 0;
   const current = matches[index];
 
   useEffect(() => {
@@ -33,11 +35,27 @@ export function DocFind({ editor, close }: { editor: Editor; close: () => void }
 
   useEffect(() => {
     if (editor.isDestroyed || editor.state.doc !== doc) return;
-    if (!current && highlight.getState(editor.state) === DecorationSet.empty) return;
-    const mark = current ? Decoration.inline(current.from, current.to, { class: "doc-match" }) : null;
-    editor.view.dispatch(editor.state.tr.setMeta(highlight, mark ? DecorationSet.create(doc, [mark]) : DecorationSet.empty));
-    if (!editor.isFocused) editor.view.dom.querySelector(".doc-match")?.scrollIntoView({ block: "nearest" });
-  }, [editor, current, doc]);
+    if (!matches.length && highlight.getState(editor.state) === DecorationSet.empty) return;
+    const decorations = matches.map((m) => {
+      const isCurrent = current && m.from === current.from && m.to === current.to;
+      return Decoration.inline(m.from, m.to, {
+        class: isCurrent ? "doc-find-match doc-find-current doc-match" : "doc-find-match",
+      });
+    });
+    editor.view.dispatch(
+      editor.state.tr.setMeta(
+        highlight,
+        decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty,
+      ),
+    );
+    if (current) {
+      requestAnimationFrame(() => {
+        if (!editor.isDestroyed) {
+          editor.view.dom.querySelector(".doc-find-current")?.scrollIntoView({ block: "nearest" });
+        }
+      });
+    }
+  }, [editor, matches, current, doc]);
 
   function step(delta: number) {
     if (current) setStart(matches[(index + delta + matches.length) % matches.length].from);
@@ -50,30 +68,74 @@ export function DocFind({ editor, close }: { editor: Editor; close: () => void }
   }
 
   return (
-    <div className="doc-find" role="search" aria-label="Find and replace" onKeyDown={(e) => {
-      if (e.nativeEvent.isComposing) return;
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        close();
-      }
-    }}>
+    <div
+      className="doc-find"
+      role="search"
+      aria-label="Find and replace"
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
       <div>
-        <input ref={input} autoFocus aria-label="Find" placeholder="Find" value={query} onChange={(e) => {
-          setQuery(e.target.value);
-          setStart(0);
-        }} onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) step(e.shiftKey ? -1 : 1);
-        }} />
+        <input
+          ref={input}
+          autoFocus
+          aria-label="Find"
+          placeholder="Find"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setStart(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) step(e.shiftKey ? -1 : 1);
+          }}
+        />
+        <button
+          type="button"
+          className="doc-find-case"
+          aria-label="Match case"
+          aria-pressed={matchCase}
+          title="Match case"
+          onClick={() => {
+            setMatchCase((c) => !c);
+            setStart(0);
+          }}
+        >
+          Aa
+        </button>
         <span role="status">{query && (current ? `${index + 1} of ${matches.length}` : "No matches")}</span>
-        <button type="button" aria-label="Previous match" disabled={!current} onClick={() => step(-1)}><EditorGlyph name="chevron-left" /></button>
-        <button type="button" aria-label="Next match" disabled={!current} onClick={() => step(1)}><EditorGlyph name="chevron-right" /></button>
-        <button type="button" aria-label="Close find and replace" onClick={close}><EditorGlyph name="x" /></button>
+        <button type="button" aria-label="Previous match" disabled={!current} onClick={() => step(-1)}>
+          <EditorGlyph name="chevron-left" />
+        </button>
+        <button type="button" aria-label="Next match" disabled={!current} onClick={() => step(1)}>
+          <EditorGlyph name="chevron-right" />
+        </button>
+        <button type="button" aria-label="Close find and replace" onClick={close}>
+          <EditorGlyph name="x" />
+        </button>
       </div>
       <div>
-        <input aria-label="Replace with" placeholder="Replace with" value={replacement} onChange={(e) => setReplacement(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) replace(false); }} />
-        <button type="button" disabled={!current} onClick={() => replace(false)}>Replace</button>
-        <button type="button" disabled={!current} onClick={() => replace(true)}>Replace all</button>
+        <input
+          aria-label="Replace with"
+          placeholder="Replace with"
+          value={replacement}
+          onChange={(e) => setReplacement(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) replace(false);
+          }}
+        />
+        <button type="button" disabled={!current} onClick={() => replace(false)}>
+          Replace
+        </button>
+        <button type="button" disabled={!current} onClick={() => replace(true)}>
+          Replace all
+        </button>
       </div>
     </div>
   );
