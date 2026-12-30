@@ -1366,9 +1366,6 @@ html[data-theme="dark"] .diff-del-txt {
 .code-shell .code-compose-box:focus-within {
   border-color: color-mix(in srgb, var(--color-ink) 45%, var(--color-hair));
 }
-.code-shell .code-history-threads .code-thread-item.is-active {
-  box-shadow: inset 2px 0 0 var(--color-ink);
-}
 .code-shell .code-sidebar-head,
 .code-shell .code-main > .code-topbar {
   border-bottom-color: var(--color-hair);

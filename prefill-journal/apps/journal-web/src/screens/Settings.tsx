@@ -45,7 +45,7 @@ export function Settings({ me, store, onBack, onAccount }: { me: Me; store: Jour
           type="button"
           aria-current={active === id ? "true" : undefined}
           onClick={() => setActive(id)}
-          className="flex h-8 flex-none items-center whitespace-nowrap px-3 text-left text-[13.5px] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] aria-[current]:bg-[color-mix(in_srgb,var(--color-ink)_10%,transparent)] aria-[current]:font-medium aria-[current]:shadow-[inset_3px_0_0_var(--color-ink)]"
+          className="flex h-8 flex-none items-center whitespace-nowrap px-3 text-left text-[13.5px] hover:bg-[color-mix(in_srgb,var(--color-ink)_6%,transparent)] aria-[current]:bg-[color-mix(in_srgb,var(--color-ink)_10%,transparent)] aria-[current]:font-medium"
         >
           {label}
         </button>
