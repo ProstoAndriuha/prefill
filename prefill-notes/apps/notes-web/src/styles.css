@@ -58,6 +58,15 @@ html[data-theme="sepia"] {
   --color-muted: #6b5d47;
   --color-hair: #d4c7a8;
 }
+html[data-theme="latte"] {
+  color-scheme: light;
+  --color-paper: #eff1f5;
+  --color-ink: #4c4f69;
+  --color-side: #e6e9ef;
+  --color-muted: #6c6f85;
+  --color-hair: #ccd0da;
+  --color-accent: #7287fd;
+}
 html[data-theme="dark"] {
   color-scheme: dark;
   --color-paper: #151515;

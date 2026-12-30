@@ -6,6 +6,7 @@ export const THEMES = [
   { id: "auto", label: "Auto" },
   { id: "paper", label: "Paper" },
   { id: "sepia", label: "Sepia" },
+  { id: "latte", label: "Catppuccin Latte" },
   { id: "dark", label: "Dark" },
   { id: "nord", label: "Nord" },
   { id: "terminal", label: "Terminal" },

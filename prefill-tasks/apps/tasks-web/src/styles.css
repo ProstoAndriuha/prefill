@@ -63,6 +63,18 @@ html[data-theme="sepia"] {
   --color-off: #c4b593;
   --color-card: #fbf6ea;
 }
+html[data-theme="latte"] {
+  color-scheme: light;
+  --color-paper: #eff1f5;
+  --color-ink: #4c4f69;
+  --color-side: #e6e9ef;
+  --color-muted: #6c6f85;
+  --color-hair: #ccd0da;
+  --color-row: #dce0e8;
+  --color-off: #bcc0cc;
+  --color-card: #ffffff;
+  --color-accent: #7287fd;
+}
 html[data-theme="dark"] {
   color-scheme: dark;
   --color-paper: #151515;
