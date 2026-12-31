@@ -1,3 +1,4 @@
+import { adoptJournalMotion } from "../../../../../prefill-web/src/shared/motion";
 import { AppMenuButton } from "../AppRail";
 import { Actions, type Action } from "./Actions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -516,17 +517,18 @@ function Empty({ onDaily, onOwn }: { onDaily: () => void; onOwn: () => void }) {
 }
 
 /**
- * The settings that act on the whole app: text size and motion as attributes on the page, the
+ * The settings that act on the whole app: text size as an attribute on the page, the
  * page hidden while the window is in the background, and locking after a while without use
  * (unsaved changes are saved first, then the keys leave memory).
  */
 function useSettingsEffects(store: ReturnType<typeof useJournals>, onLock: () => void) {
-  const { textSize, motion, hideOnBlur, lockAfter } = store.settings;
+  const { textSize, hideOnBlur, lockAfter } = store.settings;
+  const legacyMotion = "motion" in store.settings ? store.settings.motion : undefined;
+  useEffect(() => adoptJournalMotion(legacyMotion), [legacyMotion]);
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.text = textSize;
-    root.dataset.motion = motion ? "on" : "off";
-  }, [textSize, motion]);
+  }, [textSize]);
 
   useEffect(() => {
     if (!hideOnBlur) return;

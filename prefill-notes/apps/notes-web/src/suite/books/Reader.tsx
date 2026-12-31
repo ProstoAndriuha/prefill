@@ -1,3 +1,5 @@
+import { inkSelection, motionLevel } from "../../reading-motion";
+import { ChevronDown } from "../../../../../../prefill-web/src/shared/ChevronDown";
 import { PdfCopy } from "./PdfCopy";
 import "./reader-polish.css";
 import { reattach } from "./anchors";
@@ -403,6 +405,7 @@ export default function Reader({
       quote: segments.map((s) => s.quote).join(" "),
       segments,
     };
+    if (kind === "Highlight" || kind === "Underline" || kind === "Strike" || kind === "Wavy") inkSelection();
     save(m);
     clear();
     if (note) editor(m);
@@ -491,7 +494,7 @@ export default function Reader({
           const index = Math.floor((Math.abs(el.scrollLeft) + (rtl ? box.right - b.right : b.left - box.left)) / el.clientWidth);
           el.scrollLeft = (rtl ? -1 : 1) * el.clientWidth * index;
         } else target.scrollIntoView({ block: "center" });
-        if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        if (motionLevel() !== "reduced")
           target.animate([{ opacity: 0.15 }, { opacity: 1 }], { duration: 500 });
       }
       if (target || tries++ > 20) {
@@ -555,7 +558,7 @@ export default function Reader({
       layout === "Continuous" ||
       prefs.vertical ||
       prefs.transition === "Instant" ||
-      matchMedia("(prefers-reduced-motion: reduce)").matches
+      motionLevel() === "reduced"
     )
       return;
     turnAnimation.current?.cancel();
@@ -570,13 +573,13 @@ export default function Reader({
         const el = scroll.current;
         if (!el?.animate) return;
         const frames =
-          prefs.transition === "Fade"
+          prefs.transition === "Fade" || motionLevel() === "subtle"
             ? [{ opacity: 0.45 }, { opacity: 1 }]
             : [
                 { opacity: 0.72, transform: "translateX(" + (fromRight ? 16 : -16) + "px)" },
                 { opacity: 1, transform: "translateX(0)" },
               ];
-        turnAnimation.current = el.animate(frames, { duration: 160, easing: "steps(4, end)" });
+        turnAnimation.current = el.animate(frames, { duration: 210, easing: "ease-out" });
       });
     });
   }
@@ -1017,19 +1020,19 @@ export default function Reader({
                   <>
                     <label>
                       Layout
-                      <select aria-label="Layout" value={prefs.layout} onChange={(e) => preference({ layout: e.target.value })}>
+                      <span className="reading-select"><select aria-label="Layout" value={prefs.layout} onChange={(e) => preference({ layout: e.target.value })}>
                         {["Automatic", "Continuous", "Paged", "Spread"].map((o) => (
                           <option key={o}>{o}</option>
                         ))}
-                      </select>
+                      </select><ChevronDown /></span>
                     </label>
                     <label>
                       Surface
-                      <select aria-label="Surface" value={prefs.theme} onChange={(e) => preference({ theme: e.target.value })}>
+                      <span className="reading-select"><select aria-label="Surface" value={prefs.theme} onChange={(e) => preference({ theme: e.target.value })}>
                         {["System", "Light", "Sepia", "Dark"].map((o) => (
                           <option key={o}>{o}</option>
                         ))}
-                      </select>
+                      </select><ChevronDown /></span>
                     </label>
                     {!fixed && (
                       <>
@@ -1071,7 +1074,7 @@ export default function Reader({
                         </div>
                         <label>
                           Page transition
-                          <select
+                          <span className="reading-select"><select
                             aria-label="Page transition"
                             value={prefs.transition}
                             onChange={(e) => preference({ transition: e.target.value })}
@@ -1079,7 +1082,7 @@ export default function Reader({
                             {["Slide", "Fade", "Instant"].map((t) => (
                               <option key={t}>{t}</option>
                             ))}
-                          </select>
+                          </select><ChevronDown /></span>
                         </label>
                       </>
                     )}
@@ -1139,11 +1142,11 @@ export default function Reader({
                         </label>
                         <label>
                           Typeface
-                          <select value={prefs.font} onChange={(e) => preference({ font: e.target.value })}>
+                          <span className="reading-select"><select value={prefs.font} onChange={(e) => preference({ font: e.target.value })}>
                             {["Georgia", "Palatino", "Prefill Sans", "Prefill Mono", "Verdana", "monospace"].map((f) => (
                               <option key={f}>{f}</option>
                             ))}
-                          </select>
+                          </select><ChevronDown /></span>
                         </label>
                         {(["size", "spacing", "margin"] as const).map((k) => (
                           <label key={k}>
@@ -1436,7 +1439,7 @@ export default function Reader({
               <button aria-label="Previous page" onClick={() => turn(-1)}>
                 <Icon name="chevron-left" />
               </button>
-              <div className="bk-progress">
+              <div className="bk-progress" style={{ "--chapter-progress": (total > 1 ? previewSection / (total - 1) * 100 : 0) + "%" } as CSSProperties}>
                 <span className="bk-progress-label" aria-live="polite">
                   {preview != null
                     ? (pdf ? "Page " : "Section ") + (previewSection + 1) + " of " + total

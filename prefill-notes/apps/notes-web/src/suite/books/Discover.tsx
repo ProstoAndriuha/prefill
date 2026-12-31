@@ -1,3 +1,4 @@
+import { ChevronDown } from "../../../../../../prefill-web/src/shared/ChevronDown";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BASE } from "../../base";
 import { Icon } from "../../icons";
@@ -467,12 +468,12 @@ export function Discover({ select, interests = [] }: { select: (book: DiscoveryB
           aria-controls="bkd-catalog-filters"
           onClick={() => showFilters(!filtersOpen)}
         >
-          Filters{activeFilters ? " · " + activeFilters + " active" : ""} <span className="dropdown-indicator" aria-hidden>{filtersOpen ? "▴" : "▾"}</span>
+          Filters{activeFilters ? " · " + activeFilters + " active" : ""} <ChevronDown className="reading-chevron" style={{ transform: filtersOpen ? "rotate(180deg)" : undefined }} />
         </button>
         <div id="bkd-catalog-filters" className="bkd-controls" data-expanded={filtersOpen}>
           <label>
             Source
-            <select
+            <span className="reading-select"><select
               aria-label="Library source"
               value={source}
               onChange={(e) => setSource(e.target.value as CatalogSource | "all")}
@@ -483,33 +484,33 @@ export function Discover({ select, interests = [] }: { select: (book: DiscoveryB
                   {sourceNames[s]}
                 </option>
               ))}
-            </select>
+            </select><ChevronDown /></span>
           </label>
           <label>
             Genre
-            <select aria-label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)}>
+            <span className="reading-select"><select aria-label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)}>
               <option value="">All genres</option>
               {genres.map((g) => (
                 <option key={g}>{g}</option>
               ))}
-            </select>
+            </select><ChevronDown /></span>
           </label>
           <label>
             Language
-            <select aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+            <span className="reading-select"><select aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
               {languages.map(([id, name]) => (
                 <option key={id} value={id}>
                   {name}
                 </option>
               ))}
-            </select>
+            </select><ChevronDown /></span>
           </label>
           <label>
             Sort
-            <select aria-label="Catalog sort" value={sort} onChange={(e) => setSort(e.target.value as "popular" | "new")}>
+            <span className="reading-select"><select aria-label="Catalog sort" value={sort} onChange={(e) => setSort(e.target.value as "popular" | "new")}>
               <option value="popular">Popular</option>
               <option value="new">New arrivals</option>
-            </select>
+            </select><ChevronDown /></span>
           </label>
           {(draft || source !== "all" || genre || language || sort !== "popular") && (
             <button type="button" onClick={clear}>

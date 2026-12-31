@@ -285,6 +285,7 @@ export function sortRangeInPlace(
   sortColumn: number,
   ascending: boolean,
   hasHeader: boolean,
+  sourceRows?: number[],
 ): boolean {
   const startRow = hasHeader ? top + 1 : top;
   if (startRow >= bottom || sortColumn < left || sortColumn > right) return false;
@@ -292,7 +293,7 @@ export function sortRangeInPlace(
   const colCount = right - left + 1;
 
   type CellSnap = { content: string; formatted: string; type: number; style: ReturnType<Model["getCellStyle"]>["style"] };
-  const rows: { keyFormatted: string; keyType: number; keyNum: number; cells: CellSnap[] }[] = [];
+  const rows: { source: number; keyFormatted: string; keyType: number; keyNum: number; cells: CellSnap[] }[] = [];
   for (let r = startRow; r <= bottom; r++) {
     const cells: CellSnap[] = [];
     for (let c = left; c <= right; c++) {
@@ -306,6 +307,7 @@ export function sortRangeInPlace(
     const keyCell = cells[sortColumn - left];
     const parsedNum = keyCell.type === 1 ? Number(keyCell.content) : NaN;
     rows.push({
+      source: r - startRow,
       keyFormatted: keyCell.formatted,
       keyType: keyCell.type,
       keyNum: Number.isFinite(parsedNum) ? parsedNum : Number(keyCell.formatted.replace(/[$,%\s]/g, "")),
@@ -344,6 +346,7 @@ export function sortRangeInPlace(
     model.resumeEvaluation();
   }
   model.evaluate();
+  if (sourceRows) for (const row of rows) sourceRows.push(row.source);
   return true;
 }
 

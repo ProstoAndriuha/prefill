@@ -1,0 +1,114 @@
+/* Notes and books use the workspace motion setting. */
+html[data-motion="full"] .note-paper.enter-fade {
+  animation: note-paper-unfold 320ms cubic-bezier(.2,.75,.25,1);
+  transform-origin: top center;
+}
+@keyframes note-paper-unfold {
+  from { opacity: 0; transform: perspective(1200px) rotateX(-5deg) translateY(-5px); }
+  to { opacity: 1; transform: perspective(1200px) rotateX(0) translateY(0); }
+}
+html[data-motion="subtle"] .note-paper.enter-fade {
+  animation: reading-fade 160ms ease-out;
+}
+@keyframes reading-fade { from { opacity: .55; } to { opacity: 1; } }
+.note-paper .tiptap li[data-type="taskItem"] > div { transition: opacity 180ms ease; }
+.note-paper .tiptap li[data-type="taskItem"][data-checked="true"] > div { opacity: .65; }
+html[data-motion="full"] .note-paper .tiptap img {
+  animation: note-image-appear 260ms ease-out both;
+}
+@keyframes note-image-appear { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+[data-tree-row][aria-expanded] > .reading-folder-icon {
+  transform-origin: 25% 70%;
+  transition: transform 180ms ease;
+}
+[data-tree-row][aria-expanded="true"] > .reading-folder-icon { transform: rotate(-12deg); }
+.reading-backlinks button { transition: background-color 150ms ease, color 150ms ease, padding 150ms ease; }
+.reading-backlinks button:hover { padding-left: .5rem; }
+.reading-select { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.reading-select > select { appearance: none; padding-right: 1.8rem !important; width: 100%; }
+.reading-select > svg { position: absolute; right: .55rem; pointer-events: none; }
+html[data-motion="full"] .bk-reader {
+  animation: book-open 300ms cubic-bezier(.2,.75,.25,1);
+  transform-origin: left center;
+}
+@keyframes book-open {
+  from { opacity: .4; transform: perspective(1400px) rotateY(-3deg); }
+  to { opacity: 1; transform: perspective(1400px) rotateY(0); }
+}
+html[data-motion="subtle"] .bk-reader { animation: reading-fade 160ms ease-out; }
+html[data-motion="full"] .bk-head-actions button[data-bookmarked="true"] svg {
+  animation: ribbon-set 230ms ease-out both;
+  transform-origin: top center;
+}
+@keyframes ribbon-set { from { transform: scaleY(.75); } to { transform: scaleY(1); } }
+.bk-quote blockquote { transition: border-color 180ms ease; }
+html[data-motion="full"] .bk-quote[open] blockquote {
+  animation: quote-in 210ms ease-out both;
+}
+@keyframes quote-in { from { opacity: .5; transform: translateX(-4px); } to { opacity: 1; transform: translateX(0); } }
+.bk-progress input { transition: accent-color 150ms ease; }
+html[data-motion="reduced"] .reading-folder-icon,
+html[data-motion="off"] .reading-folder-icon,
+html[data-motion="reduced"] .reading-backlinks button,
+html[data-motion="off"] .reading-backlinks button,
+html[data-motion="reduced"] .note-paper .tiptap li[data-type="taskItem"] > div,
+html[data-motion="off"] .note-paper .tiptap li[data-type="taskItem"] > div { transition: none; }
+.reading-cover-ghost {
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  border-left: 9px solid #44566c;
+  border-radius: 3px 9px 9px 3px;
+  background: #586e88;
+  color: white;
+  font: 600 20px/1.3 Georgia, serif;
+  text-align: center;
+  box-shadow: 3px 5px 16px #0003;
+}
+html:not([data-motion="full"]) .page-body li[data-checked="true"] > div,
+html:not([data-motion="full"]) .page-body li[data-checked="true"] > label input:checked { animation: none; }
+html[data-motion="full"] .page-body img {
+  animation: note-image-appear 260ms ease-out both;
+}
+html:not([data-motion="full"]) .page-body img { animation: none; }
+/* Draw the completed checklist stroke across its text. */
+html[data-motion="full"] .page-body li[data-checked="true"] > div > p {
+  text-decoration: none;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: left 55%;
+  background-size: 100% 1px;
+  animation: checklist-stroke 220ms ease-out both;
+}
+@keyframes checklist-stroke {
+  from { background-size: 0 1px; }
+  to { background-size: 100% 1px; }
+}
+.bk .bk-reader .bk-progress input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--reader-muted) var(--chapter-progress, 0%), var(--reader-rule) var(--chapter-progress, 0%));
+}
+.bk .bk-reader .bk-progress input[type="range"]::-moz-range-track {
+  background: linear-gradient(to right, var(--reader-muted) var(--chapter-progress, 0%), var(--reader-rule) var(--chapter-progress, 0%));
+}
+html[data-motion="full"] .bk-box[data-ink-kind="Highlight"] {
+  animation: book-ink 260ms ease-out both;
+  transform-origin: left center;
+}
+@keyframes book-ink { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+html[data-motion="full"] .bk-cover { transition: transform 180ms ease, box-shadow 180ms ease; }
+html[data-motion="full"] .bk-open:hover .bk-cover { transform: translateY(-3px); }
+
+.reading-chevron { width: 14px; height: 14px; flex: none; }
+html[data-motion="full"] .reading-chevron { transition: transform 180ms ease; }
+
+/* Keep the marker anchored to the reader control as the page changes. */
+.bk-head-actions button[data-bookmarked] { position:relative }
+.bk-head-actions button[data-bookmarked]::after {
+  content:""; position:absolute; left:50%; top:calc(100% - 2px); width:12px; height:21px;
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%); background:var(--brand,#c65a43);
+  pointer-events:none; transform-origin:top; transform:translateX(-50%) scaleY(0);
+}
+.bk-head-actions button[data-bookmarked="true"]::after { transform:translateX(-50%) scaleY(1) }
+html[data-motion="full"] .bk-head-actions button[data-bookmarked]::after {
+  transition:transform 210ms cubic-bezier(.2,.8,.3,1.35);
+}

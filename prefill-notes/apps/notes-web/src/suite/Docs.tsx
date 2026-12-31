@@ -26,6 +26,7 @@ import { Modal } from "./Modal";
 import { EditorGlyph } from "./EditorGlyph";
 import { documentAccept, validateWorkspaceFile } from "./import-formats";
 import "./docs-polish.css";
+import { foldDocument, motionElement, motionRect } from "./product-motion";
 
 // ── Page Setup types & helpers ──
 
@@ -450,6 +451,7 @@ async function downloadWord(name: string, doc: JSONContent, source: { items: Ite
     }
   }
   download(name + ".docx", docxBlob(name, doc, embeds));
+  foldDocument();
 }
 
 // ── Custom TipTap Nodes & Marks matching document-import.ts & docx.ts schema contract ──
@@ -1729,7 +1731,34 @@ export function Docs({
         return true;
       },
     },
-    onUpdate: ({ editor }) => {
+    onUpdate: ({ editor, transaction }) => {
+      // Animate newly inserted blocks after ProseMirror has rendered them.
+      if (document.documentElement.dataset.motion !== "reduced") {
+        const blocks = new Set<number>();
+        transaction.mapping.maps.forEach((map, index) => {
+          map.forEach((_oldStart, _oldEnd, start, end) => {
+            if (start === end || blocks.size >= 4) return;
+            const later = transaction.mapping.slice(index + 1);
+            const from = later.map(start, 1);
+            const to = later.map(end, -1);
+            if (to <= from) return;
+            transaction.doc.nodesBetween(from, to, (node, pos) => {
+              if (pos < from) return;
+              if (["table", "docImage", "sheetEmbed", "pageBreak"].includes(node.type.name) && blocks.size < 4) {
+                blocks.add(pos);
+                return false;
+              }
+            });
+          });
+        });
+        if (blocks.size) requestAnimationFrame(() => {
+          if (editor.isDestroyed || editor.state.doc !== transaction.doc) return;
+          for (const pos of blocks) {
+            const node = editor.view.nodeDOM(pos);
+            if (node instanceof Element) motionElement(node, "insert");
+          }
+        });
+      }
       const doc = editor.getJSON();
       const ids = embedIds(doc);
       changeRef.current({
@@ -2446,7 +2475,7 @@ export function Docs({
       <button type="button" role="menuitem" onClick={() => { setMenu(null); void downloadWord(data.name, editor.getJSON(), { items }); }}>
         Word document (.docx)
       </button>
-      <button type="button" role="menuitem" onClick={() => (download(data.name + ".md", new Blob([editor.getMarkdown()], { type: "text/markdown" })), setMenu(null))}>
+      <button type="button" role="menuitem" onClick={() => (download(data.name + ".md", new Blob([editor.getMarkdown()], { type: "text/markdown" })), foldDocument(), setMenu(null))}>
         Markdown (.md)
       </button>
       <button type="button" role="menuitem" onClick={() => (setMenu(null), window.print())}>
@@ -2602,7 +2631,13 @@ export function Docs({
                   style={{ background: c }}
                   title={c}
                   aria-label={`Highlight ${c}`}
-                  onClick={() => { updateTextFormat(editor, { backgroundColor: c }); setMenu(null); }}
+                  onClick={() => {
+                    const selection = window.getSelection();
+                    const rect = selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null;
+                    updateTextFormat(editor, { backgroundColor: c });
+                    if (rect?.width) motionRect(rect, "highlight");
+                    setMenu(null);
+                  }}
                 />
               ))}
             </div>

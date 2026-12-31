@@ -39,12 +39,12 @@
     outline-offset: 3px;
   }
   @media (prefers-reduced-motion: reduce) {
-    html {
+    html:not([data-motion="full"]):not([data-motion="subtle"]) {
       scroll-behavior: auto;
     }
-    *,
-    *::before,
-    *::after {
+    html:not([data-motion="full"]):not([data-motion="subtle"]) *,
+    html:not([data-motion="full"]):not([data-motion="subtle"]) *::before,
+    html:not([data-motion="full"]):not([data-motion="subtle"]) *::after {
       animation: none !important;
       transition: none !important;
     }
@@ -635,7 +635,6 @@ html[data-text="small"] .ink-typewriter { font-size: 13.5px; }
 html[data-text="large"] .ink-fountain { font-size: 21.5px; }
 html[data-text="large"] :is(.ink-ballpoint, .ink-pencil, .ink-highlighter) { font-size: 18px; }
 html[data-text="large"] .ink-typewriter { font-size: 17px; }
-html[data-motion="off"] :is(.enter, .enter-fade) { animation: none !important; }
 .hidden-page main .sheet { filter: blur(14px); }
 
 /* Shared actions in menus and bottom sheets */
@@ -776,8 +775,6 @@ html[data-motion="off"] :is(.enter, .enter-fade) { animation: none !important; }
 @keyframes journal-page-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
 @keyframes journal-print-in { 0% { opacity: 0; translate: 0 10px; scale: .96; } 70% { opacity: 1; translate: 0 -2px; scale: 1.01; } 100% { opacity: 1; translate: 0 0; scale: 1; } }
 @keyframes save-icon-pop { 0% { transform: scale(.7); opacity: .5; } 55% { transform: scale(1.18); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
-html[data-motion="off"] :is(.sheet, .print, .save-icon-pop) { animation: none !important; }
-html[data-motion="off"] :is(.action, .tool-dock button, .tool-dock select, header button, aside button, .print button) { transform: none !important; }
 
 /* ── product accent colour ───────────────────────────────────────── */
 :root { --brand: #E89570; --brand-ink: #0b0b0b; }
@@ -802,7 +799,6 @@ html[data-accent="mono"] { --brand: var(--color-ink) !important; }
 .print-flow-item .print { position: relative !important; left: auto !important; top: auto !important; animation: journal-print-in 360ms steps(5) both; }
 .print-flow-empty { font-size: 13px; color: var(--color-muted); }
 .print::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
-html[data-motion="off"] .print-flow-item .print { animation: none !important; }
 .mood-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--color-hair); background: var(--color-paper); font: 11px var(--font-mono); color: var(--color-muted); }
 .mood-chip[aria-pressed="true"] { border-color: var(--color-ink); color: var(--color-ink); background: color-mix(in srgb, var(--mood, var(--brand)) 45%, var(--color-paper)); }
 .cal-mood-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; }
@@ -1055,3 +1051,71 @@ aside .suite-nav-item[aria-current="page"] {
   .sheet > h1 { font-size: clamp(21px, 6vw, 26px); }
   .journal-tools .tool-dock { gap: 3px; }
 }
+
+/* Journal feedback */
+.journal-run { font: 11.5px var(--font-mono); color: var(--color-muted); }
+.journal-run[data-milestone] { color: var(--color-ink); border-bottom: 2px solid var(--brand); }
+@keyframes journal-turn-next {
+  from { opacity: .4; translate: 12px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes journal-turn-back {
+  from { opacity: .4; translate: -12px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes journal-bloom {
+  from { opacity: 0; scale: .65; }
+  75% { opacity: 1; scale: 1.08; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes journal-record-pulse {
+  0%, 100% { opacity: 1; scale: 1; }
+  50% { opacity: .55; scale: .8; }
+}
+html:not([data-motion="reduced"]) .sheet.journal-page-turn-next {
+  animation: journal-turn-next 240ms ease-out both;
+}
+html:not([data-motion="reduced"]) .sheet.journal-page-turn-back {
+  animation: journal-turn-back 240ms ease-out both;
+}
+html:not([data-motion="reduced"]) :is(.journal-calendar-bloom, .mood-chip[aria-pressed="true"]) {
+  animation: journal-bloom 240ms ease-out both;
+}
+html:not([data-motion="reduced"]) .journal-recording {
+  animation: journal-record-pulse 1s ease-in-out infinite;
+}
+html:not([data-motion="reduced"]) :is(.memory-row, .reflection-fav, .reflection-photo, .mood-chip, .journal-calendar-day) {
+  transition: background-color 160ms ease-out, color 160ms ease-out, box-shadow 160ms ease-out;
+}
+html:not([data-motion="reduced"]) .memory-row:hover {
+  box-shadow: inset 3px 0 var(--brand);
+}
+html:not([data-motion="reduced"]) .reflection-mood-track i {
+  transform-origin: left;
+  animation: journal-bloom 300ms ease-out both;
+}
+html[data-motion="subtle"] :is(.sheet.journal-page-turn-next, .sheet.journal-page-turn-back) {
+  animation-name: enter-fade;
+  animation-duration: 150ms;
+}
+html[data-motion="subtle"] .journal-recording { animation: none; }
+html[data-motion="reduced"] :is(.sheet, .print, .save-icon-pop, .journal-calendar-bloom, .mood-chip, .journal-recording, .reflection-mood-track i, .enter, .enter-fade) {
+  animation: none !important; transition: none !important;
+}
+.journal-milestone-toast {
+  position: fixed; bottom: 24px; left: 50%; translate: -50% 0; z-index: 45;
+  padding: 10px 16px; background: var(--color-ink); color: var(--color-paper);
+  font-size: 14px; box-shadow: 3px 3px 0 var(--color-hair);
+}
+html:not([data-motion="reduced"]) .journal-milestone-toast { animation: journal-bloom 240ms ease-out both; }
+html:not([data-motion="reduced"]) .journal-sound span { transition: background-color 180ms ease-out; }
+html[data-motion="reduced"] .journal-milestone-toast { animation: none !important; }
+.journal-recording-wave { display: block; width: 100%; height: 44px; color: var(--brand); border-bottom: 1px solid var(--color-hair); }
+.journal-milestone-toast { display: flex; align-items: center; gap: 10px; }
+.journal-milestone-plant { flex: none; }
+.journal-milestone-plant :is(.plant-stem, .plant-leaf) { stroke-dasharray: 48; }
+html[data-motion="full"] .journal-milestone-plant .plant-stem { animation: journal-grow 380ms ease-out both; }
+html[data-motion="full"] .journal-milestone-plant .plant-leaf { animation: journal-grow 380ms ease-out both; }
+html[data-motion="full"] .journal-milestone-plant .plant-leaf-left { animation-delay: 180ms; }
+html[data-motion="full"] .journal-milestone-plant .plant-leaf-right { animation-delay: 300ms; }
+@keyframes journal-grow { from { stroke-dashoffset: 48; } to { stroke-dashoffset: 0; } }

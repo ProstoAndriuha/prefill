@@ -418,6 +418,7 @@ export function Page({
             data-id={id}
             key={i}
             className="bk-box"
+            data-ink-kind={m.kind}
             style={{
               ...style,
               background: line ? "transparent" : m.color + "80",

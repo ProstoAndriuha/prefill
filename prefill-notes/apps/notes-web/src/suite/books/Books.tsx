@@ -1,3 +1,8 @@
+import { MotionSetting } from "../../../../../../prefill-web/src/shared/MotionSetting";
+import { bookCoverMotion, pulseReadingElement } from "../../reading-motion";
+import { ChevronDown } from "../../../../../../prefill-web/src/shared/ChevronDown";
+import "../../reading-motion.css";
+import { burstOn } from "../../celebrate";
 import { SuiteWordmark } from "../../../../../../prefill-web/src/SuiteWordmark";
 import { ApiError } from "../../api";
 import { Sash } from "../../Sash";
@@ -97,7 +102,7 @@ function Cover({ item, b }: { item: Item; b: Reading }) {
   const catalogBook = freeBooks.find((book) => book.id === b.catalogId);
   const cover = b.cover || (catalogBook?.cover ? BASE + catalogBook.cover : "");
   return (
-    <div className="bk-cover">
+    <div className="bk-cover" data-book-cover={bookKey(item)}>
       <BookCoverImage title={name} author={b.author} category={catalogBook?.category} src={cover} />
     </div>
   );
@@ -189,6 +194,8 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
     if (current) lib.update(file, { hidden: false, opened: Date.now() });
   }, [file, current, lib]);
   function open(i?: Item, mark = "") {
+    const cover = i ? document.querySelector<HTMLElement>('[data-book-cover="' + CSS.escape(bookKey(i)) + '"]') : null;
+    if (i || file) bookCoverMotion(i ? title(i, data(i)) : current ? title(current, data(current)) : "Book", !i, cover);
     lib.remote = undefined;
     const k = i ? bookKey(i) : "";
     history.pushState(null, "", k ? "/books/read/" + k + (mark ? "#" + mark : "") : "/books/");
@@ -261,6 +268,8 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
             : {}),
         });
         if (batch.length === 1 && options?.read !== false) open(item);
+        else requestAnimationFrame(() => requestAnimationFrame(() =>
+          pulseReadingElement('[data-book-cover="' + CSS.escape(bookKey(item)) + '"]', "duplicate")));
       } catch (e) {
         if (controller.signal.aborted) {
           failures.push("Upload canceled.");
@@ -561,7 +570,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                           onChange={(e) => search(e.target.value)}
                         />
                       </label>
-                      <select
+                      <span className="reading-select"><select
                         aria-label="Format"
                         value={bookFormat}
                         onChange={(e) => setBookFormat(e.target.value as BookFormatFilter)}
@@ -569,12 +578,12 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                         <option value="">All formats</option>
                         <option value="PDF">PDF</option>
                         <option value="EPUB">EPUB</option>
-                      </select>
-                      <select aria-label="Sort by" value={sort} onChange={(e) => order(e.target.value)}>
+                      </select><ChevronDown /></span>
+                      <span className="reading-select"><select aria-label="Sort by" value={sort} onChange={(e) => order(e.target.value)}>
                         {["Recent", "Title", "Author", "Reading progress"].map((o) => (
                           <option key={o}>{o}</option>
                         ))}
-                      </select>
+                      </select><ChevronDown /></span>
                       <button
                         aria-label={list ? "Grid view" : "List view"}
                         onClick={() => {
@@ -790,7 +799,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
             <>
               <label>
                 Upload to
-                <select value={folder} onChange={(e) => destination(e.target.value)}>
+                <span className="reading-select"><select value={folder} onChange={(e) => destination(e.target.value)}>
                   <option value="auto">Drive / Books</option>
                   <option value="">My files</option>
                   {folders.map((i) => (
@@ -798,7 +807,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                       {i.data.name}
                     </option>
                   ))}
-                </select>
+                </select><ChevronDown /></span>
               </label>
               <label className="bk-upload">
                 ↑ Upload PDF or EPUB
@@ -830,15 +839,16 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
           )}
           {panel === "Settings" && (
             <>
+              <MotionSetting />
               <label>
                 Theme
-                <select value={theme} onChange={(e) => setTheme(e.target.value as ThemeId)}>
+                <span className="reading-select"><select value={theme} onChange={(e) => setTheme(e.target.value as ThemeId)}>
                   {THEMES.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.label}
                     </option>
                   ))}
-                </select>
+                </select><ChevronDown /></span>
               </label>
               <button
                 onClick={() =>
@@ -889,6 +899,7 @@ export default function Books({ me, onOpenSecurity, onLogout, onUsage }: ShellPr
                 <h3>Reading options</h3>
                 <button
                 onClick={() => {
+                  if (!data(selected).finished) burstOn(document.querySelector(".bk-detail-identity"), { count: 28, distance: 75 });
                   lib.update(bookKey(selected), { finished: !data(selected).finished });
                   close();
                 }}

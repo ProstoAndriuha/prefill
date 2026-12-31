@@ -233,7 +233,7 @@ export function Calendar({
             <h2 id="reflection-h" className="text-[15px] font-semibold">
               {monthTitle(month)} reflection
             </h2>
-            <span className="font-mono text-[11.5px] text-muted">{stats.run} day run</span>
+            <span className="journal-run" data-milestone={stats.run >= 7 || undefined}>{stats.run} day run</span>
           </div>
           <div className="reflection-grid border-0">
             <div>
@@ -389,7 +389,8 @@ function MonthGrid({
               aria-selected={day === selected}
               aria-label={`${pageDate(day)}${written ? `, written${m ? `, mood ${m.label.toLowerCase()}` : ""}${photos.length ? `, ${photos.length} photo${photos.length === 1 ? "" : "s"}` : ""}` : ""}${day === today ? ", today" : ""}`}
               onClick={() => onPick(day)}
-              className={`relative flex aspect-square flex-col items-start justify-between overflow-hidden p-1.5 text-left sm:aspect-[4/3] sm:p-2 ${i % 7 ? "border-l border-hair" : ""} ${i >= 7 ? "border-t border-hair" : ""} ${
+              data-written={written || undefined}
+              className={`journal-calendar-day relative flex aspect-square flex-col items-start justify-between overflow-hidden p-1.5 text-left sm:aspect-[4/3] sm:p-2 ${i % 7 ? "border-l border-hair" : ""} ${i >= 7 ? "border-t border-hair" : ""} ${
                 day === selected ? "outline-2 -outline-offset-2 outline-ink" : "hover:bg-side"
               } ${out ? "text-muted opacity-60" : ""} ${written && !m ? "cal-written" : ""}`}
               style={m ? { background: `color-mix(in srgb, ${m.color} 15%, var(--color-paper))` } : undefined}
@@ -403,7 +404,7 @@ function MonthGrid({
                 )}
               </span>
               {written && (
-                <span className="flex w-full flex-wrap items-end gap-1">
+                <span className="journal-calendar-bloom flex w-full flex-wrap items-end gap-1" style={{ animationDelay: `${Math.min(i, 20) * 12}ms` }}>
                   {photos.slice(0, 2).map(({ pr, rec }) => (
                     <PhotoThumb key={pr.file} id={pr.file} rec={rec} size={22} />
                   ))}

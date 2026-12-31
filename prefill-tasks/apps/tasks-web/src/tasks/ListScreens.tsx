@@ -1,3 +1,4 @@
+import { burstOn } from "../../../../../prefill-web/src/shared/celebrate";
 import { useAppMenu } from "../AppRail";
 import type { ColumnControls } from "./Columns";
 import { useEffect, useRef, useState } from "react";
@@ -83,7 +84,7 @@ function DoneToggle({ tasks, ctx, label }: { tasks: Entry<Task>[]; ctx: RowConte
   return (
     <div className="max-md:px-4">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex h-7 items-center gap-2 font-mono text-[12px] text-muted hover:text-ink">
-        {open ? <Down /> : <Chevron />}
+        <Down className={`transition-transform ${open ? "" : "-rotate-90"}`} />
         {label}
       </button>
       {open && (
@@ -151,6 +152,17 @@ export function TodayScreen({
   const fresh = v.total === 0 && v.overdue.length === 0;
   // Only show the empty "All done" screen when no completed rows are kept in place.
   const allDone = v.total > 0 && v.overdue.length === 0 && v.due.length === 0 && openDue.length === 0 && openOverdue.length === 0;
+  const remaining = openDue.length + openOverdue.length;
+  const prior = useRef({ remaining, day, finished: v.finished });
+  const sun = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const before = prior.current;
+    prior.current = { remaining, day, finished: v.finished };
+    if (before.day === day && before.remaining > 0 && !remaining && v.finished > before.finished &&
+        completed.some(task => ctx.recent.has(task.id))) {
+      burstOn(sun.current, { count: 48, distance: 85, size: 5, colors: ["#e9a23b", "#d96d43", "#4c78a8", "var(--color-live)"] });
+    }
+  }, [remaining, day, v.finished, ctx.recent, completed]);
   const planned = [...openOverdue, ...openDue].reduce((n, t) => n + (t.data.estimate ?? 0), 0);
   const over = planned > dayHours * 60;
   const reviewDone = () => {
@@ -234,7 +246,8 @@ export function TodayScreen({
         />
       ) : allDone ? (
         <Empty
-          art={<DoneArt />}
+          art={<><TodayArt /><DoneArt /></>}
+          celebrate
           title="All done for today"
           text={`${v.finished === 1 ? "One task" : `${v.finished} tasks`} finished. Enjoy the clear desk — anything else can wait for tomorrow.`}
           action={
@@ -254,6 +267,7 @@ export function TodayScreen({
           </Group>
           {openDue.length === 0 && openOverdue.length === 0 && (v.due.length > 0 || v.overdue.length > 0) && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 font-mono text-[12px] text-muted max-md:-mx-0">
+              <span className="today-finished-sun" aria-hidden="true" ref={sun}><TodayArt /></span>
               All done for today. Nice work.
               <button type="button" onClick={onUpcoming} className="text-ink underline underline-offset-4">
                 See Upcoming
@@ -265,7 +279,7 @@ export function TodayScreen({
       {completed.length > 0 && (
         <section id="today-completed" aria-label="Completed today">
           <button type="button" aria-expanded={doneOpen} onClick={() => setDoneOpen((x) => !x)} className="today-done-toggle">
-            {doneOpen ? <Down /> : <Chevron />}
+            <Down className={`transition-transform ${doneOpen ? "" : "-rotate-90"}`} />
             <span>Completed today</span>
             <span className="today-done-count" aria-label={`${completed.length} completed`}>
               {completed.length}

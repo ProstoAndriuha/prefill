@@ -1,3 +1,4 @@
+import { pageRow, folderRow, pulseAfterMove, pulseReadingElement } from "../reading-motion";
 import { AppMenuButton } from "../AppRail";
 import type {LibraryView} from "./Library";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
@@ -142,6 +143,7 @@ export function Sidebar({
     const here = what.kind === "page" ? (folders.some((f) => f.id === what.p.data.notebook) ? what.p.data.notebook : null) : (what.f.data.parent && folders.some((x) => x.id === what.f.data.parent) ? what.f.data.parent : null);
     const ok = (target: string | null) => target !== here && (what.kind === "page" || canMoveFolder(folders, what.f.id, target));
     const go = (target: string | null) => {
+      pulseAfterMove(what.kind === "page" ? pageRow(what.p.id) : folderRow(what.f.id), "move");
       if (what.kind === "page") notes.editPage(what.p.id, { notebook: target ?? "" });
       else notes.moveNotebook(what.f.id, target);
       if (target) expand(target);
@@ -261,6 +263,7 @@ export function Sidebar({
     e.preventDefault();
     e.stopPropagation();
     if (drag && canDrop(target)) {
+      pulseAfterMove(drag.kind === "page" ? pageRow(drag.id) : folderRow(drag.id), "move");
       if (drag.kind === "page") notes.editPage(drag.id, { notebook: target ?? "" });
       else notes.moveNotebook(drag.id, target);
       if (target) expand(target);
@@ -272,7 +275,7 @@ export function Sidebar({
 
   const pageMenu = (p: Entry<Page>): MenuItem[] => [
     { label: "Open", icon: "file", onSelect: () => onOpen(p.id) },
-    { label: p.data.starred ? "Remove from starred" : "Star page", onSelect: () => notes.star(p.id) },
+    { label: p.data.starred ? "Remove from starred" : "Star page", onSelect: () => { pulseReadingElement(pageRow(p.id), "star"); notes.star(p.id); } },
     { label: "Change icon…", icon: "palette", onSelect: () => setIconFor(p) },
     { label: "Copy page link", icon: "copy", onSelect: () => void navigator.clipboard.writeText(location.origin + BASE + "#" + p.id) },
     { label: "Open to the side", icon: "split-right", hint: "Ctrl \\", onSelect: () => onOpenSide(p.id) },
@@ -283,7 +286,7 @@ export function Sidebar({
       icon: "copy",
       onSelect: () => {
         const id = notes.duplicatePage(p.id);
-        if (id) onOpen(id);
+        if (id) { pulseAfterMove(pageRow(id), "duplicate"); onOpen(id); }
       },
     },
     { label: "Move to…", icon: "folder", disabled: folders.length === 0, onSelect: () => moveMenu({ kind: "page", p }) },
@@ -457,7 +460,7 @@ export function Sidebar({
     }
     const isOpen = open.has(f.id);
     return (
-      <li key={f.id}  className={over === f.id ? "bg-hair/60 outline-2 -outline-offset-2 outline-ink outline-dashed" : ""}>
+      <li key={f.id} data-folder-id={f.id} className={over === f.id ? "bg-hair/60 outline-2 -outline-offset-2 outline-ink outline-dashed" : ""}>
         <div
           className={`group flex items-center hover:bg-hair/50 ${drag?.id === f.id ? "opacity-40" : ""}`}
           onDragOver={(e) => dragOver(e, f.id)}
@@ -476,7 +479,7 @@ export function Sidebar({
             className="suite-nav-item flex h-8 pointer-coarse:h-10 min-w-0 flex-1 cursor-grab items-center gap-1.5 pr-1 text-left text-[13.5px] pointer-coarse:text-[15px] active:cursor-grabbing"
           >
             <Icon name={isOpen ? "chevron-down" : "chevron-right"} className="text-muted" />
-            <span style={f.data.color ? { color: f.data.color } : undefined} className="flex">
+            <span style={f.data.color ? { color: f.data.color } : undefined} className="reading-folder-icon flex">
               <Icon name="folder" />
             </span>
             {f.data.color && <span aria-hidden className="folder-dot" style={{ background: f.data.color }} />}

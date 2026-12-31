@@ -1,3 +1,4 @@
+import { ChevronDown } from "../../../../../prefill-web/src/shared/ChevronDown";
 import { AppMenuButton } from "../AppRail";
 import {DrivePicker} from "../DrivePicker";
 import { hasPageContent } from "../journal/copies";
@@ -7,7 +8,7 @@ import { destinationError } from "../journal/entries";
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type TouchEvent } from "react";
 import { caretAfter, createHistory, type Change } from "../journal/history";
 import type { AddProblem } from "../journal/store";
-import { clock, dayToDate, localDay, pageDate, pageDays, PEN_LABEL, promptFor } from "../journal/look";
+import { clock, currentRun, dayToDate, localDay, pageDate, pageDays, PEN_LABEL, promptFor } from "../journal/look";
 import type { Journals } from "../journal/store";
 import { MAX_PRINTS, MOODS, PENS, type CustomMood, type Entry, type Page, type Pen, type Stroke } from "../journal/types";
 import { IconBtn, Logo } from "../ui";
@@ -100,6 +101,11 @@ export function Editor({
   const asked = day ? days.indexOf(day) : -1;
   const index = asked < 0 ? days.length - 1 : asked;
   const [turn, setTurn] = useState<"next" | "back" | null>(null);
+  useEffect(() => {
+    if (!turn) return;
+    const timer = setTimeout(() => setTurn(null), 280);
+    return () => clearTimeout(timer);
+  }, [turn, index]);
   const go = (to: number) => {
     if (to < 0 || to >= days.length || to === index) return;
     setTurn(to > index ? "next" : "back");
@@ -176,6 +182,13 @@ export function Editor({
   };
 
   const area = useRef<HTMLTextAreaElement>(null);
+  const milestones = useRef(new Set<string>());
+  const [milestone, setMilestone] = useState(0);
+  useEffect(() => {
+    if (!milestone) return;
+    const timer = setTimeout(() => setMilestone(0), 3500);
+    return () => clearTimeout(timer);
+  }, [milestone]);
 
   // ── undo and redo, for the writing and the drawing
   const [history] = useState(createHistory);
@@ -185,6 +198,16 @@ export function Editor({
     store.writePage(id, right, { [next.field]: next.value, ...(rightPages[0] ? {} : { pen }) });
   const write = (next: { field: "body"; value: string } | { field: "doodle"; value: Stroke[] }) => {
     history.record(right, { field: next.field, before: current(next.field), after: next.value } as Change);
+    if (right === today && next.field === "body" && next.value.trim() && !milestones.current.has(right)
+      && !store.pages.some(p => p.data.journal === id && p.data.day === right && hasPageContent(p.data))) {
+      milestones.current.add(right);
+      const run = currentRun([...store.pages.filter(p => p.data.journal === id && hasPageContent(p.data)).map(p => p.data.day), right], dayToDate(today));
+      if ([7, 30, 100, 365].includes(run)) {
+        setMilestone(run);
+        const heading = sheet.current?.querySelector("h1");
+        if (heading) burstOn(heading, { count: 18, distance: 48, size: 4 });
+      }
+    }
     change(next);
   };
   const rewind = (which: "undo" | "redo") => {
@@ -276,6 +299,7 @@ export function Editor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {milestone > 0 && <div role="status" className="journal-milestone-toast"><MilestonePlant />{milestone} days of journaling in a row</div>}
       <div className="journal-mobile-header"><AppMenuButton /><Logo /></div>
       <header className="journal-nav flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-hair pr-2 pl-2 md:flex-nowrap md:pl-3">
         <span className="journal-desktop-menu"><AppMenuButton /></span>
@@ -299,7 +323,7 @@ export function Editor({
             className="flex h-full shrink-0 items-center font-medium hover:underline"
             aria-label="Go to date"
           >
-            {right ? shortDay(right) : "Date"} <span className="dropdown-indicator" aria-hidden>▾</span>
+            {right ? shortDay(right) : "Date"} <ChevronDown size={14} className="ml-1" />
           </button>
         </p>
         <IconBtn icon="chevron-left" label="Previous page" disabled={index <= 0} onClick={() => go(index - 1)} />
@@ -566,9 +590,8 @@ export function Editor({
           }}
           onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropping(false)}
           onDrop={onDrop}
-          className={`sheet sheet-${j.paper} ${prints.some((p) => (p.place ?? "flow") === "flow") ? "sheet-has-flow" : ""} mx-auto w-full max-w-[760px] flex-1 shrink-0 ${turn ? "enter-fade" : ""}`}
+          className={`sheet sheet-${j.paper} ${prints.some((p) => (p.place ?? "flow") === "flow") ? "sheet-has-flow" : ""} mx-auto w-full max-w-[760px] flex-1 shrink-0 ${turn ? "enter-fade" : ""} journal-page-turn-${turn ?? "idle"}`}
           aria-label={right ? `Page ${number}, ${pageDate(right)}${right === today ? ", today" : ""}` : "No pages yet"}
-          onAnimationEnd={() => setTurn(null)}
         >
           {right ? (
             <>
@@ -790,9 +813,76 @@ function MoodRow({
   );
 }
 
+/** A small plant grows as a journaling milestone is reached. */
+function MilestonePlant() {
+  return (
+    <svg className="journal-milestone-plant" width="32" height="36" viewBox="0 0 32 36" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path className="plant-stem" d="M16 32V14" />
+      <path className="plant-leaf plant-leaf-left" d="M16 24C6 24 4 18 4 13c7 0 12 3 12 11Z" />
+      <path className="plant-leaf plant-leaf-right" d="M16 18c0-8 5-12 12-13 0 7-4 13-12 13Z" />
+      <path d="M8 33h16" />
+    </svg>
+  );
+}
+
+/** Draw microphone samples without connecting the microphone to the speakers. */
+function RecordingWaveform({ stream }: { stream: MediaStream }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const surface = canvas.current;
+    const ctx = surface?.getContext("2d");
+    if (!surface || !ctx || typeof AudioContext === "undefined") return;
+    let audio: AudioContext | undefined;
+    let source: MediaStreamAudioSourceNode | undefined;
+    let frame = 0;
+    try {
+      audio = new AudioContext();
+      const analyser = audio.createAnalyser();
+      analyser.fftSize = 256;
+      source = audio.createMediaStreamSource(stream);
+      source.connect(analyser);
+      void audio.resume().catch(() => {});
+      const samples = new Uint8Array(analyser.fftSize);
+      let last = 0;
+      const draw = (time: number) => {
+        const motion = document.documentElement.dataset.motion;
+        const interval = motion === "reduced" ? 250 : motion === "subtle" ? 100 : 33;
+        if (time - last >= interval) {
+          last = time;
+          analyser.getByteTimeDomainData(samples);
+          const { width, height } = surface;
+          ctx.clearRect(0, 0, width, height);
+          ctx.strokeStyle = getComputedStyle(surface).color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          for (let i = 0; i < samples.length; i++) {
+            const x = i * width / (samples.length - 1);
+            const y = (samples[i] / 255) * height;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+        frame = requestAnimationFrame(draw);
+      };
+      frame = requestAnimationFrame(draw);
+    } catch {
+      // Recording remains available if Web Audio is unsupported.
+    }
+    return () => {
+      cancelAnimationFrame(frame);
+      source?.disconnect();
+      if (audio && audio.state !== "closed") void audio.close().catch(() => {});
+    };
+  }, [stream]);
+  return <canvas ref={canvas} width={240} height={44} className="journal-recording-wave" aria-label="Live microphone waveform" role="img" />;
+}
+
 /** Record a private audio entry; the clip becomes an encrypted attachment on the page. */
 function VoiceRecorder({ onDone }: { onDone: (file: File) => void }) {
   const [recording, setRecording] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const mounted = useRef(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
@@ -800,13 +890,21 @@ function VoiceRecorder({ onDone }: { onDone: (file: File) => void }) {
   const chunks = useRef<Blob[]>([]);
   const stop = () => stream.current?.getTracks().forEach((t) => t.stop());
 
-  useEffect(() => () => {
-    try {
-      recorder.current?.state !== "inactive" && recorder.current?.stop();
-    } catch {
-      /* already stopped */
-    }
-    stop();
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      try {
+        if (recorder.current) {
+          recorder.current.onstop = null;
+          recorder.current.ondataavailable = null;
+          if (recorder.current.state !== "inactive") recorder.current.stop();
+        }
+      } catch {
+        /* already stopped */
+      }
+      stop();
+    };
   }, []);
 
   useEffect(() => {
@@ -822,8 +920,13 @@ function VoiceRecorder({ onDone }: { onDone: (file: File) => void }) {
       setError("This browser can't record audio. You can still add an audio file with Insert → Audio.");
       return;
     }
+    setStarting(true);
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mounted.current) {
+        s.getTracks().forEach(t => t.stop());
+        return;
+      }
       stream.current = s;
       const mr = new MediaRecorder(s);
       recorder.current = mr;
@@ -841,7 +944,10 @@ function VoiceRecorder({ onDone }: { onDone: (file: File) => void }) {
       mr.start();
       setRecording(true);
     } catch {
-      setError("Microphone access was blocked. Allow it in your browser, or add an audio file instead.");
+      stop();
+      if (mounted.current) setError("Microphone access was blocked. Allow it in your browser, or add an audio file instead.");
+    } finally {
+      if (mounted.current) setStarting(false);
     }
   }
   function finish() {
@@ -859,15 +965,16 @@ function VoiceRecorder({ onDone }: { onDone: (file: File) => void }) {
         Recorded here in your browser and encrypted like every other attachment. Nothing is uploaded before it is locked.
       </p>
       {error && <p role="alert" className="border-l-2 border-ink pl-2 text-[13px]">{error}</p>}
+      {recording && stream.current && <RecordingWaveform stream={stream.current} />}
       <div className="flex items-center gap-3">
-        <span className={`inline-block size-3 border border-ink ${recording ? "bg-[var(--brand)]" : ""}`} aria-hidden />
+        <span className={`inline-block size-3 border border-ink ${recording ? "journal-recording bg-[var(--brand)]" : ""}`} aria-hidden />
         <span className="font-mono text-[18px]">{mmss}</span>
         {recording ? (
           <button type="button" className="action primary ml-auto h-10 px-4" onClick={finish}>
             Stop &amp; attach
           </button>
         ) : (
-          <button type="button" className="action primary ml-auto h-10 px-4" onClick={() => void begin()}>
+          <button type="button" className="action primary ml-auto h-10 px-4" disabled={starting} onClick={() => void begin()}>
             ● Record
           </button>
         )}

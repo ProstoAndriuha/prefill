@@ -491,28 +491,21 @@ export function ChevronIcon({
   size?: number;
   className?: string;
 }) {
-  const d =
-    dir === "right"
-      ? "M4.5 2.5 8 6l-3.5 3.5"
-      : dir === "up"
-        ? "M2.5 7.5 6 4l3.5 3.5"
-        : dir === "left"
-          ? "M7.5 2.5 4 6l3.5 3.5"
-          : "M2.5 4.5 6 8l3.5-3.5";
+  const rotation = { down: 0, right: -90, up: 180, left: 90 }[dir];
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 12 12"
+      viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
       className={className ? `suite-chevron ${className}` : "suite-chevron"}
     >
-      <path d={d} />
+      <path d="M6 9l6 6 6-6" transform={rotation ? `rotate(${rotation} 12 12)` : undefined} />
     </svg>
   );
 }

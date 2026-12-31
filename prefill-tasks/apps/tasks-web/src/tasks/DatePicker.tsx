@@ -219,7 +219,7 @@ export function DatePicker({
               <span key={i}>{d}</span>
             ))}
           </div>
-          <div className="grid grid-cols-7 gap-0.5">
+          <div className="task-date-grid grid grid-cols-7 gap-0.5">
             {weeks.map((d) => (
               <button
                 key={d}
@@ -271,7 +271,7 @@ export function DatePicker({
           <p className="mb-1.5 text-[13px] font-semibold">
             Repeat <span className="kbd">R</span>
           </p>
-          <div ref={repeatRef} role="group" aria-label="Repeat" className={seg}>
+          <div ref={repeatRef} role="group" aria-label="Repeat" className={`task-repeat-options ${seg}`}>
             {REPEATS.map((r) => (
               <button
                 key={r.label}

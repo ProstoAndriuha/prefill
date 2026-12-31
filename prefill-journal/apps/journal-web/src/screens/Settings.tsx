@@ -1,3 +1,4 @@
+import { MotionSetting } from "../../../../../prefill-web/src/shared/MotionSetting";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Me } from "../api";
 import { fileBytes } from "../journal/files";
@@ -142,9 +143,7 @@ export function Settings({ me, store, onBack, onAccount }: { me: Me; store: Jour
 
           {show("look") && (
             <Section id="look" title="Look and motion">
-              <Row label="Animations" hint="Off by itself when your system asks for reduced motion.">
-                <Switch label="Animations" on={s.motion} onChange={(motion) => set({ motion })} />
-              </Row>
+              <MotionSetting />
               <Row label="Theme" hint="On this device only.">
                 <Pick value={theme} options={THEMES.map((t) => [t.id, t.label] as const)} onPick={setTheme} />
               </Row>

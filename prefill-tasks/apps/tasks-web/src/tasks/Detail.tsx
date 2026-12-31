@@ -408,7 +408,7 @@ export function Detail({
           <span className="kbd">T</span>
         </Field>
         <Field label="Priority">
-          <div role="radiogroup" aria-label="Priority" className="flex border border-ink font-mono text-[12px]">
+          <div role="radiogroup" aria-label="Priority" className="task-priority flex border border-ink font-mono text-[12px]">
             {(["None", "!", "!!", "!!!"] as const).map((label, i) => (
               <button
                 key={label}

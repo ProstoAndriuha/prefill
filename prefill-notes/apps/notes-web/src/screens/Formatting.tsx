@@ -1,3 +1,4 @@
+import { inkSelection } from "../reading-motion";
 import { DrivePicker } from "../DrivePicker";
 import { Glyph } from "./Glyph";
 import type { Editor } from "@tiptap/react";
@@ -62,7 +63,10 @@ export function Formatting({
       .run();
   }
   const active = e.getAttributes("link").href;
-  const mark = (name: "bold" | "italic" | "strike" | "code") => e.chain().focus().toggleMark(name).run();
+  const mark = (name: "bold" | "italic" | "strike" | "code") => {
+    inkSelection();
+    return e.chain().focus().toggleMark(name).run();
+  };
 
   return (
     <>

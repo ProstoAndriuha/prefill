@@ -125,8 +125,6 @@ export type Settings = {
   pen: Pen;
   textSize: (typeof TEXT_SIZES)[number];
   colour: boolean;
-  /** Cover swing, page turns. Off by itself when the system asks for less motion. */
-  motion: boolean;
   desk: "dotted" | "plain";
   /** Minutes without use before journals lock and keys leave memory. 0 never. */
   lockAfter: (typeof LOCK_MINUTES)[number];
@@ -147,7 +145,6 @@ export const DEFAULT_SETTINGS: Settings = {
   pen: "fountain",
   textSize: "medium",
   colour: false,
-  motion: true,
   desk: "dotted",
   lockAfter: 15,
   hideOnBlur: false,

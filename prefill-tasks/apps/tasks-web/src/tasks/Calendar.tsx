@@ -1,3 +1,4 @@
+import { ChevronDown } from "../../../../../prefill-web/src/shared/ChevronDown";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { addDays, dayKey, durationLabel, parseDay, startOfWeek, timeLabel, weekdayLetters } from "./dates";
 import { Chevron } from "./pixels";
@@ -452,7 +453,7 @@ export function Calendar({
                               >
                                 <span className="flex items-center justify-between gap-1 text-[12px] leading-tight font-semibold">
                                   <span>{stackTasks.length} tasks</span>
-                                  <span aria-hidden className="font-mono text-[10px]">{open ? "▴" : "▾"}</span>
+                                  <ChevronDown size={14} className={open ? "rotate-180" : ""} />
                                 </span>
                                 <span className="truncate font-mono text-[10px] text-muted">
                                   {timeLabel(toTime(c.start))}–{timeLabel(toTime(c.end))}

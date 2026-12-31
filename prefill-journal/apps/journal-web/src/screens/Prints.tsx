@@ -511,7 +511,7 @@ function PrintSound({ url, rec }: { url: string | null; rec: FileRec }) {
   const bars = Array.from({ length: 28 }, (_, i) => 4 + ((i * 37) % 11) + ((i * 7) % 5));
   const done = time.of ? time.at / time.of : 0;
   return (
-    <div className="flex h-[126px] w-[220px] max-w-full flex-col justify-between bg-[#f7f6f2] p-3 text-[#0b0b0b]">
+    <div className="journal-sound flex h-[126px] w-[220px] max-w-full flex-col justify-between bg-[#f7f6f2] p-3 text-[#0b0b0b]" data-playing={playing || undefined}>
       <span className="truncate font-mono text-[11px]">{rec.name}</span>
       <div className="flex h-8 items-end gap-[3px]" aria-hidden>
         {bars.map((h, i) => (

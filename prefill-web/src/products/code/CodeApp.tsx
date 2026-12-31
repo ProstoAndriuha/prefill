@@ -1,3 +1,5 @@
+import { beginThemeChange } from "../../shared/motion";
+import { MotionSetting } from "../../shared/MotionSetting";
 import { workedFor } from "./toolActivity";
 import { restoreDraft } from "./promptDelivery";
 import { RepoPicker } from "./RepoPicker";
@@ -1343,13 +1345,14 @@ export function CodeApp({ me, onOpenSecurity }: ShellProps) {
             {error && <div className="code-card approval">{error}</div>}
             <section className="code-section">
               <h3>Appearance (Prefill Theme)</h3>
+              <MotionSetting />
               <div className="code-row">
                 {THEME_OPTIONS.map((t) => (
                   <button
                     key={t}
                     type="button"
                     className={`code-file-chip${theme === t ? " is-active" : ""}`}
-                    onClick={() => setTheme(t)}
+                    onClick={() => { beginThemeChange(); setTheme(t); }}
                   >
                     {t === "latte" ? "Catppuccin Latte" : t}
                   </button>

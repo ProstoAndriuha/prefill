@@ -1,3 +1,4 @@
+import { MotionSetting } from "../../../../../prefill-web/src/shared/MotionSetting";
 import { SuiteWordmark } from "../../../../../prefill-web/src/SuiteWordmark";
 import { removeReading } from "./storage";
 import { bookKey, format as bookFormat, type RecordRow } from "./books/model";
@@ -78,6 +79,7 @@ import "./suite.css";
 import "./file-home.css";
 import "./editors.css";
 import "./drive-polish.css";
+import { motionElement, openFolderMotion } from "./product-motion";
 
 const Sheets = lazy(() => import("./Sheets"));
 /** Icons used in the file browser, with a consistent stroke at toolbar sizes. */
@@ -115,7 +117,7 @@ function BrowserNavIcon({ name }: { name: IconName }) {
 }
 
 function BrowserFileIcon({ kind }: { kind: ReturnType<typeof kindOf> }) {
-  if (kind === "folder") return <svg className="browser-file-icon" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path fill="#e5a823" d="M3 7a3 3 0 0 1 3-3h7l3 4h10a3 3 0 0 1 3 3v15a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" /><path fill="#f9c65a" d="M3 12a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v14a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" /></svg>;
+  if (kind === "folder") return <svg className="browser-file-icon drive-folder" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path fill="#e5a823" d="M3 7a3 3 0 0 1 3-3h7l3 4h10a3 3 0 0 1 3 3v15a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" /><path fill="#f9c65a" d="M3 12a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v14a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" /></svg>;
   const color = kind === "docs" ? "#4285e8" : kind === "sheets" || kind === "csv" ? "#21965b" : kind === "pdf" ? "#d64b45" : kind === "image" ? "#7c6ac8" : "#748394";
   return <svg className="browser-file-icon" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
     <path fill={color} d="M7 2h12l8 8v17a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3z" />
@@ -400,6 +402,7 @@ function SuiteSettings({ me, onBack, onOpenSecurity, onLogout }: { me: Me; onBac
                 <h2 id="appearance-h" className="border-b border-hair px-[18px] py-3.5 text-[15px] font-semibold">
                   Appearance
                 </h2>
+                <MotionSetting />
                 <div className={row}>
                   <div>
                     <b className="block text-[14px] font-medium">Theme</b>
@@ -876,6 +879,12 @@ export default function Suite(props: Props) {
     else current.resolve(!!value);
   };
   useEffect(() => {
+    if (!/^(Uploaded|Restored|Created|Moved|Downloaded)/.test(status)) return;
+    const target = document.querySelector(".suite .status");
+    motionElement(target, "save");
+    if (/^(Uploaded|Restored|Created)/.test(status)) burstOn(target, { count: 14, distance: 36, size: 4 });
+  }, [status]);
+  useEffect(() => {
     if (status !== "Saved") return;
     const t = setTimeout(() => say(""), 2500);
     return () => clearTimeout(t);
@@ -1227,9 +1236,11 @@ export default function Suite(props: Props) {
     } else {
       home(folder);
       await save(draftItem);
+      if (type === "folder") say("Created " + name);
     }
   }
   function home(id = "", v = "My files") {
+    if (id) openFolderMotion();
     show(v);
     enter(id);
     if (v === "Recent") {
@@ -1444,8 +1455,8 @@ export default function Suite(props: Props) {
     if (i.data.driveTrash) {
       const toRestore = planRecursiveRestore(items, [i]);
       pick("");
-      say(toRestore.length > 1 ? `Restored ${toRestore.length} items` : "Restored");
       await saveMany(toRestore.map((entry) => ({ ...entry, data: { ...entry.data, driveTrash: undefined } })));
+      say(toRestore.length > 1 ? `Restored ${toRestore.length} items` : "Restored");
       return;
     }
     const plan = planRecursiveTrash(items, [i]);
@@ -1709,8 +1720,8 @@ export default function Suite(props: Props) {
     if (!checkedTrash.length) return;
     const toRestore = planRecursiveRestore(items, checkedTrash);
     setChecked(new Set());
-    say(toRestore.length === 1 ? "Restored 1 item" : `Restored ${toRestore.length} items`);
     await saveMany(toRestore.map((i) => ({ ...i, data: { ...i.data, driveTrash: undefined } })));
+    say(toRestore.length === 1 ? "Restored 1 item" : `Restored ${toRestore.length} items`);
   }
   async function bulkStar() {
     const star = !allStarred;
@@ -1800,23 +1811,29 @@ export default function Suite(props: Props) {
       endItemDrag();
       if (ids.length) {
         const nodes = itemsRef.current.map((i) => ({ id: i.id, parent: i.data.parent ?? "" }));
-        if (!moveWouldCycle(nodes, new Set(ids), targetId)) act(() => moveItemsTo(ids, targetId));
+        if (!moveWouldCycle(nodes, new Set(ids), targetId)) {
+          motionElement(e.currentTarget.querySelector(".drive-folder, .folder-ico") ?? e.currentTarget, "drop");
+          act(() => moveItemsTo(ids, targetId));
+        }
       }
     },
   });
   async function downloadItem(target: Item) {
     if (isFile(target)) {
       await download(target.data.name, new Blob([(await bytes(target)) as BlobPart], { type: target.data.mime || "application/octet-stream" }));
+      say("Downloaded " + target.data.name);
       return;
     }
     if (target.data.type === "docs") {
       const { markdown } = await import("./Docs");
       await download((target.data.name || "Untitled") + ".md", new Blob([markdown(target.data)], { type: "text/markdown;charset=utf-8" }));
+      say("Downloaded " + target.data.name);
       return;
     }
     if (target.data.type === "sheets") {
       const book = await (await import("./workbook")).exportWorkbook(target.data);
       await download((target.data.name || "Untitled") + ".xlsx", new Blob([book.xlsx as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      say("Downloaded " + target.data.name);
     }
   }
 
@@ -2106,6 +2123,7 @@ export default function Suite(props: Props) {
         <SuiteWordmark product={view === "Home" && !current ? "Home" : app === "drive" ? "Drive" : app === "docs" ? "Docs" : "Sheets"} />
         {view === "Home" && !current ? homeSearch : titleEl}
         <span className="status" aria-live="polite" key={status}>
+          {status.startsWith("Uploaded") && <svg aria-hidden="true" className="drive-upload-finished" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" /><path d="M7 12l3 3 7-7" /></svg>}
           {status}
         </span>
         {current && (
@@ -2148,6 +2166,11 @@ export default function Suite(props: Props) {
           aria-live="polite"
         >
           <div className="upload-toast-head">
+            <svg className="drive-upload-progress" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="16" cy="16" r="14" opacity=".15" />
+              <circle cx="16" cy="16" r="14" pathLength="100" strokeDasharray="100" strokeDashoffset={100 - 100 * (uploadState.pct ?? .25)} transform="rotate(-90 16 16)" />
+              <path d="M16 23V10m-5 5 5-5 5 5" />
+            </svg>
             <div className="upload-toast-copy">
               <strong title={uploadState.name}>{uploadState.cancelling ? "Cancelling…" : uploadState.name}</strong>
               <span>

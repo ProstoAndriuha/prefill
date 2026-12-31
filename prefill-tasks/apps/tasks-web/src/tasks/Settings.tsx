@@ -1,3 +1,4 @@
+import { MotionSetting } from "../../../../../prefill-web/src/shared/MotionSetting";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage, type PushDevice } from "../api";
 import { usePhone } from "../device";
@@ -511,6 +512,7 @@ function Appearance() {
   const accent = useAccent();
   return (
     <Section id="appearance" title="Appearance">
+      <MotionSetting />
       <Row title="Theme" hint="On this device. Auto follows the system's light or dark.">
         <Seg label="Theme" value={theme} onChange={setTheme} options={THEMES.map((t) => [t.id, t.label])} />
       </Row>

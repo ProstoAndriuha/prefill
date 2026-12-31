@@ -41,8 +41,8 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
     timer.current = setTimeout(() => setState("idle"), 2400);
   }
   return <span className="response-copy">
-    <button type="button" className="code-mini-btn response-copy-btn" aria-label={label} title={label} onClick={() => void copy()}>
-      <CodeIcon name="copy" size={15} />
+    <button type="button" className="code-mini-btn response-copy-btn" data-copied={state === "copied" || undefined} aria-label={label} title={label} onClick={() => void copy()}>
+      <CodeIcon name={state === "copied" ? "check" : "copy"} size={15} />
       {state === "copied" ? "Copied" : label === "Copy response" ? "Copy" : label}
     </button>
     <span className="response-copy-status" data-state={state} role="status">{state === "error" ? "Copy unavailable. Select the text to copy it." : state === "copied" ? "Copied to clipboard." : ""}</span>

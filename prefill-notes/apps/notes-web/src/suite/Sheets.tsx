@@ -3,6 +3,7 @@ import { IronCalc, init, darkThemeVariables } from "@ironcalc/workbook";
 import { BorderStyle, BorderType, Model, type CellStyle } from "@ironcalc/wasm-xlsx";
 import "@ironcalc/workbook/style.css";
 import "./sheets-polish.css";
+import { animateSortedRows, motionElement, sheetSelectionMotion, useSheetMotion } from "./product-motion";
 import { EditorGlyph } from "./EditorGlyph";
 import { ChevronIcon } from "./bits";
 import {
@@ -513,7 +514,7 @@ function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; 
             </div>
           </div>
         ) : type === "bar" ? (
-          <svg viewBox={`0 0 ${W} ${H}`} className="viz-svg" role="img" aria-label="Bar chart preview">
+          <svg key="bar" viewBox={`0 0 ${W} ${H}`} className="viz-svg" role="img" aria-label="Bar chart preview">
             {[0, 0.5, 1].map((t) => {
               const v = min + (max - min) * t;
               const y = scaleY(v);
@@ -549,6 +550,7 @@ function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; 
                         y={Math.min(y, scaleY(0))}
                         width={bw}
                         height={h}
+                        style={{ animationDelay: `${Math.min(180, si * 55 + ci * 12)}ms` }}
                         fill={fill}
                         stroke="var(--color-ink)"
                       >
@@ -565,7 +567,7 @@ function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; 
             })}
           </svg>
         ) : type === "line" || type === "sparkline" ? (
-          <svg viewBox={type === "sparkline" ? `0 0 ${W} 90` : `0 0 ${W} ${H}`} className="viz-svg" role="img" aria-label="Line chart preview">
+          <svg key={type} viewBox={type === "sparkline" ? `0 0 ${W} 90` : `0 0 ${W} ${H}`} className="viz-svg" role="img" aria-label="Line chart preview">
             {type === "line" &&
               [0, 0.5, 1].map((t) => {
                 const v = min + (max - min) * t;
@@ -588,7 +590,7 @@ function Visualize({ sel, suggested, onClose, onSelectData }: { sel: Selection; 
               });
               return (
                 <g key={si}>
-                  <polyline fill="none" stroke={stroke} strokeWidth={2.2} points={pts.map((p) => `${p.x},${p.y}`).join(" ")} />
+                  <polyline pathLength={1} fill="none" stroke={stroke} strokeWidth={2.2} points={pts.map((p) => `${p.x},${p.y}`).join(" ")} />
                   {pts.map((p, i) => (
                     <circle key={i} cx={p.x} cy={p.y} r={3.2} fill={stroke} stroke="var(--color-ink)">
                       <title>{`${data.labels[i]} — ${ser.name}: ${p.v}`}</title>
@@ -883,6 +885,7 @@ function MobileForm({ model, tick, onChanged }: { model: Model; tick: number; on
       if (value !== cell(current, c)) model.setUserInput(sheet, current, c, value);
     }
     setSaved(index === "new" ? `Added as row ${current}` : `Saved row ${current}`);
+    requestAnimationFrame(() => motionElement(document.querySelector(".mobile-form .record-form"), "save"));
     if (index === "new") setIndex(current);
     onChanged();
   };
@@ -980,6 +983,7 @@ export default function Sheets({
   const save = useRef(change);
   save.current = change;
   const stage = useRef<HTMLDivElement>(null);
+  useSheetMotion(stage, Boolean(model));
   const importInput = useRef<HTMLInputElement>(null);
   const modelRef = useRef<Model | undefined>(undefined);
   modelRef.current = model;
@@ -999,9 +1003,11 @@ export default function Sheets({
 
   const flash = useCallback((text: string, target?: Element | null) => {
     setNotice(text);
+    const kind = /^Sorted/.test(text) ? "sort" : /^Values pasted/.test(text) ? "paste" : /^Inserted/.test(text) ? "insert" : "save";
+    if (target) motionElement(target, kind);
     clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setNotice(""), 2000);
-    if (target) burstOn(target, { count: 16, distance: 44, size: 4 });
+    if (target) requestAnimationFrame(() => burstOn(document.querySelector(".sheet-toast"), { count: 12, distance: 30, size: 3 }));
   }, []);
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
@@ -1280,6 +1286,7 @@ export default function Sheets({
       book.evaluate();
       repaint();
       commit();
+      sheetSelectionMotion(stage.current, "paste");
       flash("Values pasted");
     } catch {
       fail("Could not read clipboard text. Allow clipboard access or use Ctrl/Cmd+Shift+V.");
@@ -1416,13 +1423,18 @@ export default function Sheets({
         ({ top, bottom, left, right } = region);
       }
       try {
-        const ok = sortRangeInPlace(book, v.sheet, top, left, bottom, right, v.column, ascending, sortHasHeader);
+        const sourceRows = r1 !== r2 && bottom - top < 24 && document.documentElement.dataset.motion === "full" ? [] as number[] : undefined;
+        const ok = sortRangeInPlace(book, v.sheet, top, left, bottom, right, v.column, ascending, sortHasHeader, sourceRows);
         if (!ok) {
           fail("Need at least two data rows to sort.");
           return;
         }
+        // The canvas still displays the previous order until repaint.
+        const moved = sourceRows && animateSortedRows(stage.current, sourceRows, sortHasHeader,
+          index => book.getRowHeight(v.sheet, top + index));
         repaint();
         commit();
+        if (!moved) sheetSelectionMotion(stage.current, "sort");
         flash(ascending ? "Sorted A → Z" : "Sorted Z → A");
       } catch {
         fail("Could not sort this range.");
@@ -1448,6 +1460,7 @@ export default function Sheets({
       }
     }
     setViz({ sel, suggested });
+
   }, []);
 
   const addSheet = useCallback(() => {

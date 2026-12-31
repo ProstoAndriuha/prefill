@@ -1,3 +1,4 @@
+import "../reading-motion.css";
 import { Library, type LibraryView } from "./Library";
 import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Me } from "../api";

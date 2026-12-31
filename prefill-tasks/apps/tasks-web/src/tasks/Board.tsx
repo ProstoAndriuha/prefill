@@ -519,7 +519,7 @@ export function Board({
         </TaskDialog>
       )}
       {dragging && drag && (
-        <div aria-hidden className="pointer-events-none fixed z-50 rotate-[1.5deg]" style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}>
+        <div aria-hidden className="task-drag-lift pointer-events-none fixed z-50 rotate-[1.5deg]" style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}>
           <Card task={dragging} ctx={ctx} lifted />
         </div>
       )}
@@ -528,7 +528,7 @@ export function Board({
 }
 
 function DropHere() {
-  return <div className="mb-2 flex h-10 items-center justify-center border border-dashed border-ink font-mono text-[11.5px] text-muted">Drop here</div>;
+  return <div className="task-drop-here mb-2 flex h-10 items-center justify-center border border-dashed border-ink font-mono text-[11.5px] text-muted">Drop here</div>;
 }
 
 function Card({ task, ctx, lifted, ...rest }: { task: Entry<Task>; ctx: RowContext; lifted?: boolean } & React.HTMLAttributes<HTMLDivElement>) {

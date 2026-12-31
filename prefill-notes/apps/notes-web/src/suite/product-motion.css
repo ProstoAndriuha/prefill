@@ -1,0 +1,90 @@
+/* Motion stays outside the editable document and spreadsheet canvases. */
+.suite-motion-mark {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid var(--color-live, #39865b);
+  border-radius: 4px;
+  animation: suite-mark 620ms cubic-bezier(.16,.8,.3,1) both;
+}
+.suite-motion-mark[data-kind="highlight"] { background: #f3c84a55; border-color: #e4b53f; }
+.suite-motion-mark[data-kind="copy"] { border-style: dashed; }
+.suite-motion-mark[data-kind="fill"] { background: var(--color-live, #39865b); border: 0; border-radius: 50%; animation-duration: 360ms; }
+.suite-motion-mark[data-kind="export"] { animation-name: suite-fold; transform-origin: top right; }
+.suite-motion-mark[data-kind="chart"] { animation-name: suite-chart; }
+@keyframes suite-mark {
+  0% { opacity: .85; box-shadow: 0 0 0 0 #39865b44; }
+  55% { opacity: .55; box-shadow: 0 0 0 4px #39865b22; }
+  100% { opacity: 0; box-shadow: 0 0 0 8px transparent; }
+}
+@keyframes suite-fold {
+  0% { opacity: .85; transform: perspective(500px) rotateY(0); }
+  100% { opacity: 0; transform: perspective(500px) rotateY(-24deg); }
+}
+@keyframes suite-chart {
+  0% { opacity: .8; transform: scaleY(.88); transform-origin: bottom; }
+  100% { opacity: 0; transform: scaleY(1); }
+}
+.suite .upload-toast { animation: suite-toast-in 260ms cubic-bezier(.16,.8,.3,1) both; }
+.suite .upload-toast-bar i { transition: width 240ms ease-out; }
+.suite [data-drop-target="true"] { transition: background-color 150ms, box-shadow 150ms, transform 150ms; transform: scale(1.025); }
+.suite .drive-drop-card { animation: suite-toast-in 240ms cubic-bezier(.16,.8,.3,1) both; }
+.suite .folder-tree-row, .suite .file-card, .suite .listing { transition: background-color 160ms, box-shadow 160ms, transform 160ms; }
+.suite .doc-menu, .suite .doc-pop, .suite .sheet-pop, .suite .sheet-find, .suite .doc-table-bar { animation: suite-toast-in 180ms cubic-bezier(.16,.8,.3,1) both; }
+.suite .record-form input { transition: border-color 150ms, box-shadow 150ms; }
+.suite .mobile-form [role="status"] { animation: suite-toast-in 220ms ease-out both; }
+@keyframes suite-toast-in {
+  from { opacity: 0; translate: 0 5px; }
+  to { opacity: 1; translate: 0 0; }
+}
+html[data-motion="subtle"] .suite-motion-mark { animation-duration: 260ms; }
+html[data-motion="subtle"] .suite [data-drop-target="true"] { transform: none; }
+html[data-motion="reduced"] .suite-motion-mark,
+html[data-motion="reduced"] .suite :is(.upload-toast,.drive-drop-card,.doc-menu,.doc-pop,.sheet-pop,.sheet-find,.doc-table-bar,.mobile-form [role="status"]) { animation: none !important; }
+html[data-motion="reduced"] .suite :is(.upload-toast-bar i,[data-drop-target="true"],.record-form input) { transition: none !important; transform: none !important; }
+.share-notice, .suite .sheet-toast:not(:empty) { animation: suite-toast-in 220ms ease-out both; }
+html[data-motion="reduced"] :is(.share-notice,.sheet-toast) { animation: none !important; }
+/* The chart's marks grow and draw in their own SVG coordinate system. */
+.viz-svg rect { transform-box: fill-box; transform-origin: center bottom; animation: suite-bar-grow 400ms cubic-bezier(.16,.8,.3,1) both; }
+.viz-svg polyline { stroke-dasharray: 1; stroke-dashoffset: 0; animation: suite-line-draw 500ms ease-out both; }
+.viz-svg circle, .viz-pie-svg path { transform-box: fill-box; transform-origin: center; animation: suite-series-in 380ms ease-out both; }
+@keyframes suite-bar-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes suite-line-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes suite-series-in { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: scale(1); } }
+.suite.suite-document-fold {
+  display: block;
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 10001;
+  margin: 0;
+  padding: 0;
+  transform-origin: left center;
+  animation: suite-page-fold 300ms ease-in-out both;
+}
+@keyframes suite-page-fold {
+  from { opacity: .95; transform: perspective(900px) rotateY(0); }
+  to { opacity: 0; transform: perspective(900px) rotateY(-80deg) scale(.9); }
+}
+html[data-motion="subtle"] .suite-document-fold { animation-name: suite-fade-fold; }
+@keyframes suite-fade-fold { from { opacity: .8; } to { opacity: 0; } }
+html[data-motion="subtle"] :is(.viz-svg rect,.viz-svg polyline,.viz-svg circle,.viz-pie-svg path) { animation: suite-fade-fold-in 200ms ease-out both; }
+@keyframes suite-fade-fold-in { from { opacity: .5; } to { opacity: 1; } }
+html[data-motion="reduced"] :is(.suite-document-fold,.viz-svg rect,.viz-svg polyline,.viz-svg circle,.viz-pie-svg path) { animation: none !important; }
+@media print { .suite-document-fold { display: none !important; } }
+.drive-upload-progress { flex:none }
+.drive-upload-progress circle { transition:stroke-dashoffset 220ms ease-out }
+.drive-upload-finished { display:inline-block; vertical-align:middle; margin-right:5px }
+.drive-upload-finished path { stroke-dasharray:24; animation:pf-draw 280ms ease-out }
+html[data-motion="full"] .drive-folder path:last-child {
+  transform-box:fill-box; transform-origin:bottom; transition:transform 180ms ease;
+}
+html[data-motion="full"] [data-drop-target="true"] .drive-folder path:last-child {
+  transform:skewX(-10deg) scaleY(.72);
+}
+html[data-motion="full"] .suite [data-dragging="true"] :is(.row-thumb,.card-preview) { rotate:-3deg; scale:1.04 }
+.suite-motion-mark[data-kind="drop"] { animation:suite-drop 260ms ease-out both }
+@keyframes suite-drop { from { opacity:.8; scale:1.2; translate:0 -10px } to { opacity:0; scale:.28 } }
+.suite-motion-mark[data-kind="highlight"] { border:0; animation:suite-ink 380ms ease-out both }
+@keyframes suite-ink { from { clip-path:inset(0 100% 0 0) } 75% { clip-path:inset(0); opacity:1 } to { opacity:0 } }
