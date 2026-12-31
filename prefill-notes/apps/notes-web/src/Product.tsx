@@ -1,7 +1,8 @@
 import { lazy } from "react";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
-import "./styles.css";
+import styles from "./styles.css?inline";
+import { useProductStyles } from "../../../../prefill-web/src/useProductStyles";
 import { App } from "./App";
 import { applyTheme } from "./theme";
 import { Crashed } from "./Crashed";
@@ -24,10 +25,12 @@ if (warmSuite) void warmSuite.catch(() => { warmSuite = undefined; });
 const Suite = lazy(() => warmSuite ?? loadSuite());
 
 export function NotesProduct() {
+  useProductStyles(styles);
   return <Crashed><App Shell={Notes} /></Crashed>;
 }
 
 export function SuiteProduct() {
+  useProductStyles(styles);
   return <Crashed><App Shell={Suite} /></Crashed>;
 }
 
@@ -36,6 +39,7 @@ let warmBooks = typeof location !== "undefined" && location.pathname.startsWith(
 if (warmBooks) void warmBooks.catch(() => { warmBooks = undefined; });
 const Books = lazy(() => warmBooks ?? loadBooks());
 export function BooksProduct() {
+  useProductStyles(styles);
   return <Crashed><App Shell={Books} /></Crashed>;
 }
 
@@ -46,5 +50,6 @@ let warmCode = typeof location !== "undefined" && location.pathname.startsWith("
 if (warmCode) void warmCode.catch(() => { warmCode = undefined; });
 const Code = lazy(() => warmCode ?? loadCode());
 export function CodeProduct() {
+  useProductStyles(styles);
   return <Crashed><App Shell={Code} /></Crashed>;
 }
