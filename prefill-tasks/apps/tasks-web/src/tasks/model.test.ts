@@ -1,7 +1,7 @@
 // The task model's pure parts, run with Node's test runner: `pnpm --filter @prefill/tasks-web test`.
 import { diff, needsReminderRefresh, syncReminders, wanted } from "./remindPlan.ts";
 import { followingDue, nextDue, parseWhen, remindAt, repeatLabel } from "./when.ts";
-import { nextOccurrence, reopenOccurrence } from "./recurrence.ts";
+import { ensureSuccessor, successorId, nextOccurrence, reopenOccurrence } from "./recurrence.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, parseDay, timeLabel } from "./dates.ts";
@@ -612,4 +612,29 @@ test("nextOccurrence builds the following task, pins monthDay, resets subtasks a
   assert.equal(nextOccurrence({ ...daily, done: 12345 }, "2026-12-23"), null);
   assert.equal(nextOccurrence({ ...daily, repeat: null }, "2026-12-23"), null);
   assert.equal(nextOccurrence({ ...daily, repeat: { every: 1, unit: "day", until: "2026-12-23" } }, "2026-12-23"), null);
+});
+
+test("retry after a lost response and concurrent completions preserve a single edited successor", async () => {
+  const records = new Map<string, string>();
+  const create = async (id: string) => {
+    if (records.has(id)) throw Object.assign(new Error("conflict"), { code: "version_conflict" });
+    records.set(id, "original");
+    throw new Error("response lost");
+  };
+  await assert.rejects(ensureSuccessor("parent", undefined, create), /response lost/);
+  const id = await successorId("parent");
+  assert.equal(records.get(id), "original");
+  records.set(id, "edited elsewhere");
+  const retries = await Promise.all([undefined, 0, 0].map(g => ensureSuccessor("parent", g, create)));
+  assert.ok(retries.every(r => r.id === id && r.saved === null));
+  assert.deepEqual([...records], [[id, "edited elsewhere"]]);
+});
+
+test("independent routines and re-completion after Undo use separate successor IDs", async () => {
+  const first = await successorId("parent");
+  assert.notEqual(first, await successorId("other"));
+  assert.notEqual(first, await successorId("parent", 1));
+  const saved = await ensureSuccessor("parent", 1, async () => ({ version: 1 }));
+  assert.equal(saved.saved?.version, 1);
+  assert.equal(saved.id, await successorId("parent", 1));
 });

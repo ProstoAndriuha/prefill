@@ -7,7 +7,7 @@ import { vault } from "../crypto/client";
 import { report } from "../report";
 import { DEFAULT_PREFS, normalize, type Content, type Entry, type List, type Prefs, type Task } from "./types";
 import { PATTERNS, newTask, type Repeat } from "./types";
-import { nextOccurrence, reopenOccurrence } from "./recurrence";
+import { ensureSuccessor, nextOccurrence, reopenOccurrence } from "./recurrence";
 import { adoptSections } from "./views";
 import { preserveAttachment,fileStore, type FileStore } from "./files";
 
@@ -87,7 +87,10 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
   const chains = useRef(new Map<string, Promise<void>>());
   const cursor = useRef(warm ? warm.cursor : 0);
   /** The next copy each just-finished repeating task made, so Undo can take it back. */
-  const spawned = useRef(new Map<string, { next: string; copy: Task; repeat: Repeat }>());
+  // Kept until the child is confirmed, independent of the short Undo timer.
+  type Occurrence = { next: string; copy: Task; repeat: Repeat; generation?: number };
+  const successors = useRef(new Map<string, Occurrence>());
+  const spawned = useRef(new Map<string, Occurrence>());
   const usage = useRef(onUsage);
   usage.current = onUsage;
   const reportedOpen = useRef(false);
@@ -190,6 +193,25 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
       const sent = entry.data;
       setState({ save: { kind: "saving" } });
       try {
+        const plan = successors.current.get(id);
+        if (plan) {
+          const { id: next, saved } = await ensureSuccessor(id, plan.generation, next =>
+            backend.put(next, 0, plan.copy));
+          if (saved) {
+            used(saved.storage_used_bytes);
+            const existing = entries.current.get(next);
+            if (!existing || existing.version < saved.version) {
+              entries.current.set(next, { id: next, version: saved.version, data: plan.copy });
+            }
+            plan.next = next;
+          } else {
+            // A previous attempt or another client owns the existing child.
+            spawned.current.delete(id);
+            await pull();
+          }
+          successors.current.delete(id);
+          touch();
+        }
         const res = await backend.put(id, entry.version, sent);
         used(res.storage_used_bytes);
         const now = entries.current.get(id);
@@ -199,7 +221,10 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
         else schedule(id);
         setState({ save: dirty.current.size ? { kind: "saving" } : { kind: "saved" } });
       } catch (e) {
-        if (e instanceof ApiError && e.code === "version_conflict") {
+        if (successors.current.has(id) && e instanceof ApiError && e.code === "record_deleted") {
+          // A child tombstone is not a deletion of the parent.
+          setState({ save: { kind: "error", message: errorMessage(e) } });
+        } else if (e instanceof ApiError && e.code === "version_conflict") {
           // Another device saved first: take theirs, keep our changed fields, try again.
           await pull().catch(() => {});
           if (entries.current.has(id)) void flush(id);
@@ -333,9 +358,11 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
           change<Task>(id, { done: Date.now() });
           return;
         }
-        spawned.current.set(id, { next: create(copy), copy, repeat: t.repeat });
+        const plan = { next: "", copy, repeat: t.repeat, generation: t.repeatGeneration };
+        successors.current.set(id, plan);
+        spawned.current.set(id, plan);
         // The files go on with the next one, so no two tasks share a stored file.
-        change<Task>(id, { done: Date.now(), repeat: null, files: [] });
+        change<Task>(id, { done: Date.now(), repeat: null, files: [], repeatGeneration: (t.repeatGeneration ?? 0) + 1 });
         return;
       }
       if (done) {
@@ -344,13 +371,16 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
       }
       const made = spawned.current.get(id);
       spawned.current.delete(id);
-      const patch = reopenOccurrence(made, made && entries.current.get(made.next)?.data);
-      if (made && patch.repeat) {
-        // Only transfer ownership after the delete succeeds. A conflict keeps the series there.
-        void remove(made.next, made.copy).then((removed) => change<Task>(id, removed ? patch : { done: null }));
-      } else {
-        change<Task>(id, patch);
+      if (!made) {
+        change<Task>(id, { done: null });
+        return;
       }
+      // An immediate Undo may precede the child acknowledgement.
+      void chains.current.get(id)?.then(async () => {
+        const patch = reopenOccurrence(made, entries.current.get(made.next)?.data);
+        if (patch.repeat && await remove(made.next, made.copy)) change<Task>(id, patch);
+        else change<Task>(id, { done: null });
+      });
     },
     expireUndo: (id: string) => spawned.current.delete(id),
     removeTask: async (id: string) => { await remove(id); },

@@ -13,7 +13,7 @@ import {
   type Task,
 } from "../../../prefill-tasks/apps/tasks-web/src/tasks/types.ts";
 import { dayKey } from "../../../prefill-tasks/apps/tasks-web/src/tasks/dates.ts";
-import { nextOccurrence } from "../../../prefill-tasks/apps/tasks-web/src/tasks/recurrence.ts";
+import { nextOccurrence, ensureSuccessor } from "../../../prefill-tasks/apps/tasks-web/src/tasks/recurrence.ts";
 import { parseSentence } from "../../../prefill-tasks/apps/tasks-web/src/tasks/sentence.ts";
 import { counts, inList, logbook, sortLists, tagNames, today, upcoming, withTag } from "../../../prefill-tasks/apps/tasks-web/src/tasks/views.ts";
 import { boolFlag, CliError, flag, flagAll, hasFlag, numFlag, parseCliArgs, readTextInput, requirePositional } from "../args.ts";
@@ -239,21 +239,21 @@ export async function runTasks(client: PrefillClient, argv: string[]): Promise<u
       const next = nextOccurrence(entry.data, todayStr);
       let nextCreated: ReturnType<typeof formatTask> | null = null;
 
+      if (next) {
+        const nextTask: Task = { ...next, created: now, updated: now };
+        const result = await ensureSuccessor(id, entry.data.repeatGeneration, nextId =>
+          client.putRecord("tasks", nextId, 0, nextTask, "record"));
+        nextCreated = formatTask({ id: result.id, version: result.saved?.version ?? 1, data: nextTask }, listNames);
+      }
+
       const completed: Task = {
         ...entry.data,
         done: now,
         updated: now,
         // Repeating tasks hand off their attachments to the next occurrence
-        ...(next ? { files: [] } : {}),
+        ...(next ? { files: [], repeat: null, repeatGeneration: (entry.data.repeatGeneration ?? 0) + 1 } : {}),
       };
       const written = await client.putRecord("tasks", id, entry.version, completed, "record");
-
-      if (next) {
-        const nextId = randomUUID();
-        const nextTask: Task = { ...next, created: now, updated: now };
-        const nextWritten = await client.putRecord("tasks", nextId, 0, nextTask, "record");
-        nextCreated = formatTask({ id: nextId, version: nextWritten.version, data: nextTask }, listNames);
-      }
 
       return {
         ok: true,
