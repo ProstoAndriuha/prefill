@@ -92,7 +92,9 @@ onClearCaches(() => {
 
 export function useJournals() {
   const userId = getSharedMe()?.user.id ?? "";
-  const warm = warmJournals && warmJournals.userId === userId ? warmJournals : null;
+  // A pull replaces the shared cache. Re-running load cleanup on each replacement
+  // would cancel pending saves and rate-limit retries.
+  const warm = useRef(warmJournals && warmJournals.userId === userId ? warmJournals : null).current;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [state, setState] = useReducer(
     (s: { status: Status; save: SaveState; error: string | null }, patch: Partial<{ status: Status; save: SaveState; error: string | null }>) => ({ ...s, ...patch }),
@@ -203,12 +205,20 @@ export function useJournals() {
       }
     })();
     const stopSync = watchVisibleSync(sync);
+    const warnUnsaved = (event: BeforeUnloadEvent) => {
+      if (!dirty.current.size) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warnUnsaved);
     const pending = timers.current;
     return () => {
       stopped = true;
       stopSync();
+      window.removeEventListener("beforeunload", warnUnsaved);
       retry.current?.clear();
       pending.forEach(clearTimeout);
+      pending.clear();
     };
   }, [applyRecords, pull, warm]);
 
@@ -274,7 +284,7 @@ export function useJournals() {
           await conflict(id);
         } catch {
           setState({ save: { kind: "offline" } });
-          timers.current.set(id, setTimeout(() => void flush(id), RETRY_MS));
+          scheduleRetry(id);
           return;
         }
         setState({ save: dirty.current.size ? { kind: "saving" } : { kind: "saved" } });
@@ -285,6 +295,7 @@ export function useJournals() {
         setState({ save: { kind: "saved" } });
       } else if (e instanceof ApiError && isRateLimitError(e)) {
         clearTimeout(timers.current.get(id));
+        timers.current.delete(id);
         const { pending, retryAt } = retry.current!.deferAfterRateLimit(id, e.retryAfterMs);
         setState({ save: { kind: "waiting", pending, retryAt } });
       } else if (e instanceof ApiError && e.status !== 0 && e.status < 500) {
@@ -299,7 +310,7 @@ export function useJournals() {
         if (attempts.size > 5) attempts.delete(attempts.values().next().value!);
         uncertain.current.set(id, attempts);
         setState({ save: { kind: "offline" } });
-        timers.current.set(id, setTimeout(() => void flush(id), RETRY_MS));
+        scheduleRetry(id);
       }
     }
     touch();
@@ -308,6 +319,8 @@ export function useJournals() {
 
   /** Writes to one record are strictly one after another, so versions never race. */
   function flush(id: string): Promise<void> {
+    clearTimeout(timers.current.get(id));
+    timers.current.delete(id);
     if (retry.current?.enqueueIfCoolingDown(id)) {
       return Promise.resolve();
     }
@@ -316,8 +329,14 @@ export function useJournals() {
     return next;
   }
 
-  function schedule(id: string) {
+  function scheduleRetry(id: string) {
     clearTimeout(timers.current.get(id));
+    timers.current.set(id, setTimeout(() => void flush(id), RETRY_MS));
+  }
+
+  function schedule(id: string) {
+    // Keep the first deadline even while typing continuously.
+    if (timers.current.has(id)) return;
     if (retry.current?.enqueueIfCoolingDown(id)) return;
     timers.current.set(id, setTimeout(() => void flush(id), SAVE_DELAY_MS));
   }
@@ -497,6 +516,7 @@ export function useJournals() {
   async function remove(ids: string[]) {
     for (const id of ids) {
       clearTimeout(timers.current.get(id));
+      timers.current.delete(id);
       await chains.current.get(id); // let an in-flight save land first, so the version is right
       const entry = entries.current.get(id);
       dirty.current.delete(id);
@@ -582,7 +602,6 @@ export function useJournals() {
 
   /** Save every waiting change now, before the keys leave memory. */
   async function flushAll() {
-    for (const id of dirty.current.keys()) clearTimeout(timers.current.get(id));
     await Promise.all([...dirty.current.keys()].map((id) => flush(id)));
   }
 
