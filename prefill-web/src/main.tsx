@@ -2,7 +2,8 @@ import { lazy, Suspense, useSyncExternalStore } from "react";
 import { mount } from "./mount";
 import { canonicalPath, configureDocument, isSuiteAuth, productFromPath, type ProductId } from "./product";
 import { enableSpaRouter, getActiveProduct, getRouteSnapshot, prefetchMe, registerProductPrefetcher, subscribeRoute } from "./spa";
-import { isTasksLoadFailure, TasksLoadFailure } from "./tasks-load-failure";
+import { isTasksLoadFailure, ProductLoadFailure } from "./tasks-load-failure";
+import { isStylesheetFailure, shareProductLoad } from "./product-loader";
 
 const loaders: Record<ProductId, () => Promise<{ default: React.ComponentType }>> = {
   notes: () => import("./products/notes"),
@@ -11,32 +12,38 @@ const loaders: Record<ProductId, () => Promise<{ default: React.ComponentType }>
   docs: () => import("./products/docs"),
   sheets: () => import("./products/sheets"),
   journal: () => import("./products/journal"),
-  tasks: () => import("./products/tasks").catch((error: unknown) => {
-    if (!isTasksLoadFailure(error)) throw error;
-    reportRenderError(error);
-    return { default: TasksLoadFailure };
-  }),
+  tasks: () => import("./products/tasks"),
   code: () => import("./products/code"),
 };
 
-const prefetched = new Set<ProductId>();
-function warmProduct(id: ProductId) {
-  if (prefetched.has(id)) return;
-  prefetched.add(id);
-  void loaders[id]().catch(() => { prefetched.delete(id); });
+function productEntry(id: ProductId) {
+  const load = shareProductLoad(loaders[id]);
+  return {
+    load,
+    Component: lazy(() => load().catch((error: unknown) => {
+      if (!isStylesheetFailure(error) && !(id === "tasks" && isTasksLoadFailure(error))) throw error;
+      reportRenderError(error);
+      return { default: ProductLoadFailure };
+    })),
+  };
 }
-registerProductPrefetcher(warmProduct);
 
 const products = {
-  notes: lazy(loaders.notes),
-  drive: lazy(loaders.drive),
-  books: lazy(loaders.books),
-  docs: lazy(loaders.docs),
-  sheets: lazy(loaders.sheets),
-  journal: lazy(loaders.journal),
-  tasks: lazy(loaders.tasks),
-  code: lazy(loaders.code),
+  notes: productEntry("notes"),
+  drive: productEntry("drive"),
+  books: productEntry("books"),
+  docs: productEntry("docs"),
+  sheets: productEntry("sheets"),
+  journal: productEntry("journal"),
+  tasks: productEntry("tasks"),
+  code: productEntry("code"),
 };
+
+function warmProduct(id: ProductId) {
+  // Surface failures only when the user opens this product.
+  void products[id].load().catch(() => {});
+}
+registerProductPrefetcher(warmProduct);
 
 const path = canonicalPath(location.pathname);
 if (path !== location.pathname) history.replaceState(history.state, "", path + location.search + location.hash);
@@ -68,7 +75,7 @@ function reportRenderError(error: unknown) {
 function SuiteRoot() {
   const route = useSyncExternalStore(subscribeRoute, getRouteSnapshot, getRouteSnapshot);
   const product = getActiveProduct();
-  const Product = products[product];
+  const Product = products[product].Component;
   const isHome = product === "drive" && route.includes("home=1");
   const routeKey = product === "drive" ? (isHome ? "home" : "drive") : product;
   return (
