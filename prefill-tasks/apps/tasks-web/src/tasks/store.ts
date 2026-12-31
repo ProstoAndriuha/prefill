@@ -41,7 +41,14 @@ export const encrypted: Backend = {
     return { records: page.records.map((r) => ({ id: r.id, version: r.version, deleted: r.deleted, data: byId.get(r.id) ?? null })), next: page.next, more: page.more };
   },
   async put(id, base, data) {
-    return api.putRecord(id, base, await vault.sealRecord(id, data));
+    const uid = getSharedMe()?.user.id;
+    const ciphertext = await vault.sealRecord(id, data);
+    const result = await api.putRecord(id, base, ciphertext);
+    // Refresh the encrypted reload snapshot without skipping other devices' changes.
+    if (uid && uid === getSharedMe()?.user.id) {
+      await writeCiphertextCache(uid, "tasks", 0, [{ id, ciphertext, deleted: false, version: result.version, seq: result.seq }]);
+    }
+    return result;
   },
   remove: (id, base) => api.deleteRecord(id, base),
   files: fileStore,
@@ -64,7 +71,9 @@ onClearCaches(() => {
  */
 export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
   const userId = backend === encrypted ? (getSharedMe()?.user.id ?? "") : "";
-  const warm = backend === encrypted && warmTasks && warmTasks.userId === userId ? warmTasks : null;
+  // Only seed on mount. Each pull replaces warmTasks, which must not restart
+  // the sync effect and cancel pending saves.
+  const warm = useRef(backend === encrypted && warmTasks && warmTasks.userId === userId ? warmTasks : null).current;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const [state, setState] = useReducer(
     (s: { status: Status; save: SaveState; error: string | null }, patch: Partial<{ status: Status; save: SaveState; error: string | null }>) => ({ ...s, ...patch }),
@@ -160,6 +169,19 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
     };
   }, [backend, pull, warm]);
 
+  // Encryption and network writes may still be pending when the user reloads.
+  const pending = state.save.kind !== "saved";
+  useEffect(() => {
+    if (!pending) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!dirty.current.size) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pending]);
+
   const writeOnce = useCallback(
     async (id: string) => {
       const patch = dirty.current.get(id);
@@ -215,13 +237,23 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
   function change<T extends Content>(id: string, patch: Partial<T>) {
     const entry = entries.current.get(id);
     if (!entry) return;
+    const previous = entry.data;
     const stamp = entry.data.type === "task" ? { updated: Date.now() } : {};
     const full = { ...patch, ...stamp } as Partial<Content>;
     entry.data = { ...entry.data, ...full } as Content;
     dirty.current.set(id, { ...dirty.current.get(id), ...full });
     setState({ save: { kind: "saving" } });
     touch();
-    schedule(id);
+    // Checkbox clicks are discrete actions. Keep typing debounced.
+    const edits = patch as Partial<Task>;
+    if (entry.data.type === "task" && (edits.done !== undefined ||
+        edits.subtasks?.some((sub, i) => {
+          const old = previous.type === "task" && previous.subtasks[i];
+          return old && old.id === sub.id && old.done !== sub.done;
+        }))) {
+      clearTimeout(timers.current.get(id));
+      void flush(id);
+    } else schedule(id);
   }
 
   function create(data: Content, id: string = crypto.randomUUID()): string {
