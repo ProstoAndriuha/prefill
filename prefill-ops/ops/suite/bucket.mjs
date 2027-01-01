@@ -1,12 +1,13 @@
 // In-memory test double for the local suite. It deliberately interrupts the
 // second multipart PUT once. Never point production clients at this fixture.
 import { createServer } from "node:http";
+import { bucketPort, previewOrigin } from "./ports.mjs";
 const objects = new Map(),
   pending = new Map();
 const interrupted = new Set();
 export function startBucket() {
   createServer(async (req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", "http://127.0.0.1:19405");
+    res.setHeader("Access-Control-Allow-Origin", previewOrigin);
     res.setHeader("Access-Control-Allow-Methods", "PUT, GET, HEAD, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "*");
     res.setHeader("Access-Control-Expose-Headers", "ETag");
@@ -48,6 +49,6 @@ export function startBucket() {
     }
     res.setHeader("Content-Length", value.length);
     res.end(value);
-  }).listen(19406, "127.0.0.1");
-  return { R2_ENDPOINT: "http://127.0.0.1:19406", R2_BUCKET: "test", R2_ACCESS_KEY_ID: "test", R2_SECRET_ACCESS_KEY: "test" };
+  }).listen(bucketPort, "127.0.0.1");
+  return { R2_ENDPOINT: "http://127.0.0.1:" + bucketPort, R2_BUCKET: "test", R2_ACCESS_KEY_ID: "test", R2_SECRET_ACCESS_KEY: "test" };
 }

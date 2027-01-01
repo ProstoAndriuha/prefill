@@ -1,8 +1,12 @@
 // Run against the local preview after pnpm build. Uses the same Playwright setup as check-web.
 const assert = require("node:assert/strict");
+const previewPort = Number(process.env.PREFILL_PREVIEW_PORT || 19405);
+if (!Number.isInteger(previewPort) || previewPort < 1 || previewPort > 65535) {
+  throw Error("PREFILL_PREVIEW_PORT must be a valid local port");
+}
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
-const origin = "http://127.0.0.1:19405";
+const origin = "http://127.0.0.1:" + previewPort;
 const sizes = [[1440,900], [390,844], [844,390], [768,1024], [1024,768], [820,1180], [1180,820], [320,568], [667,320]];
 
 (async () => {
@@ -42,12 +46,14 @@ const sizes = [[1440,900], [390,844], [844,390], [768,1024], [1024,768], [820,11
       }
       if (app === "docs") {
         await button("New document");
+        await page.locator(".browser-new-menu").getByRole("button", { name: "Blank document", exact: true }).tap();
         await page.fill(".ProseMirror", "Project schedule");
         await page.tap(".doc-tools-compact .doc-menu-btn");
         await page.tap(".doc-panel-done");
       }
       if (app === "sheets") {
         await button("New spreadsheet");
+        await page.locator(".browser-new-menu").getByRole("button", { name: "Blank spreadsheet", exact: true }).tap();
         await page.tap(".sheet-bottom-format");
         await page.tap(".sheet-bottom-format");
         await page.getByRole("tab", { name: "Form" }).tap();
@@ -118,7 +124,13 @@ const sizes = [[1440,900], [390,844], [844,390], [768,1024], [1024,768], [820,11
         if (width <= 600 || (width < 960 && height <= 500)) {
           await button("Switch apps");
           await page.waitForSelector("#prefill-apps[open]");
-          assert.equal(await page.locator("#prefill-apps nav a").count(), 8);
+          const links = await page.locator("#prefill-apps nav a").evaluateAll(els =>
+            els.map(el => ({ name: el.getAttribute("aria-label"), href: el.getAttribute("href") })));
+          assert.deepEqual(links, [
+            { name: "Prefill Home", href: "/drive/?home=1" },
+            ...["Notes", "Journal", "Tasks", "Drive", "Docs", "Sheets", "Books", "Code"]
+              .map(name => ({ name, href: "/" + name.toLowerCase() + "/" })),
+          ]);
           await button("Close app menu");
           assert.equal(await page.isVisible(".app-rail"), false);
         } else {
