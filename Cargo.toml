@@ -9,6 +9,8 @@ members = [
     "prefill-tasks/apps/tasks-api",
     "prefill-code/apps/code-api",
     "prefill-compute",
+    "prefill-backend",
+    "prefill-object-store",
     "prefill-accounts/crates/prefill-account",
     "prefill-api",
     "service-config",
