@@ -4,14 +4,15 @@ import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { apiPort, previewPort, previewOrigin } from "./ports.mjs";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const db = new URL("postgres://postgres@127.0.0.1:55493/prefill_preview");
 db.password = (await readFile(root + ".preview/postgres.env", "utf8")).match(/^POSTGRES_PASSWORD=(.+)$/m)[1];
 if (!["127.0.0.1", "localhost"].includes(db.hostname)) throw Error("Use a disposable local database");
-const port = 19400;
+const port = apiPort;
 const modules = ["accounts", "notes", "drive", "journal", "tasks", "code"];
 const apps = ["notes", "journal", "tasks", "drive", "docs", "sheets", "books", "code"];
-const base = "http://127.0.0.1:19405";
+const base = previewOrigin;
 const env = {
   DATABASE_URL: db.href,
   AUTH_SECRET: randomBytes(32).toString("hex"),
@@ -23,8 +24,10 @@ const env = {
 if (process.env.TEST_BUCKET === "1") Object.assign(env, (await import("./bucket.mjs")).startBucket());
 const dir = await mkdtemp(root + ".preview/services-");
 const files = [];
+const schemaPrefix = process.env.PREFILL_PREVIEW_SCHEMA_PREFIX || "suiteqa_";
+if (!/^[a-z][a-z0-9_]{0,40}$/.test(schemaPrefix)) throw Error("Invalid preview schema prefix");
 for (const app of modules) {
-  const config = { ...env, ...(app === "accounts" ? { BIND_ADDR: "127.0.0.1:" + port } : {}), APP_ID: app, DATABASE_SCHEMA: "suiteqa_" + app };
+  const config = { ...env, ...(app === "accounts" ? { BIND_ADDR: "127.0.0.1:" + port } : {}), APP_ID: app, DATABASE_SCHEMA: schemaPrefix + app };
   const file = dir + "/" + app + ".env";
   await writeFile(file, Object.entries(config).map(([key, value]) => key + "=" + value).join("\n") + "\n", {mode: 0o600});
   files.push(file);
@@ -42,7 +45,7 @@ createServer(async (req, res) => {
     res.writeHead(308, { Location: "/pricing/" + url.search });
     return res.end();
   }
-  if (["/", "/pricing/", "/pricing/pricing.css", "/pricing/pricing.js", "/styles.css", "/favicon.svg"].includes(url.pathname)) {
+  if (["/", "/pricing/", "/pricing/pricing.css", "/pricing/pricing.js", "/app.js", "/app-tour.js", "/app-cinema.js", "/app-explorer.js", "/styles.css", "/styles.base.css", "/styles.sections.css", "/styles.responsive.css", "/favicon.svg"].includes(url.pathname)) {
     const file = url.pathname + (url.pathname.endsWith("/") ? "index.html" : "");
     const type = {html: "text/html", css: "text/css", js: "text/javascript", svg: "image/svg+xml"}[file.split(".").at(-1)];
     try {
@@ -117,4 +120,4 @@ createServer(async (req, res) => {
     res.writeHead(404);
     res.end();
   }
-}).listen(19405, "127.0.0.1", () => console.log(base + "/drive/"));
+}).listen(previewPort, "127.0.0.1", () => console.log(base + "/drive/"));
