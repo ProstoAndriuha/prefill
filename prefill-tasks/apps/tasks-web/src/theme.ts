@@ -1,4 +1,4 @@
-import { beginThemeChange } from "../../../../prefill-web/src/shared/motion";
+import { beginThemeChange } from "../../../../prefill-web/src/shared/motion.ts";
 import { useSyncExternalStore } from "react";
 
 /** The look of the app. Colours live in CSS variables (see styles.css), so a theme is one attribute. */
