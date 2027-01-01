@@ -1,0 +1,264 @@
+
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Pixel button: hard shadow that the button presses down into */
+.px-btn {
+  display: inline-flex;
+  filter: drop-shadow(4px 4px 0 var(--color-ink));
+  transition:
+    transform 100ms steps(2),
+    filter 100ms steps(2);
+}
+.px-btn:has(:enabled):hover {
+  transform: translate(-1px, -1px);
+  filter: drop-shadow(5px 5px 0 var(--color-ink));
+}
+.px-btn:has(:enabled):active {
+  transform: translate(3px, 3px);
+  filter: drop-shadow(1px 1px 0 var(--color-ink));
+}
+.px-btn.on-ink {
+  filter: drop-shadow(4px 4px 0 var(--color-paper));
+}
+.px-btn.on-ink:has(:enabled):hover {
+  filter: drop-shadow(5px 5px 0 var(--color-paper));
+}
+.px-btn.on-ink:has(:enabled):active {
+  filter: drop-shadow(1px 1px 0 var(--color-paper));
+}
+
+/* ── Rich text editor (TipTap / ProseMirror) ──────────────────────── */
+
+.page-body {
+  min-height: 60dvh;
+  font-size: 16.5px;
+  line-height: 1.7;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.page-body > * + * { margin-top: 0.75em; }
+.page-body h1 { margin-top: 1.6em; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -0.025em; }
+.page-body h2 { margin-top: 1.5em; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; }
+.page-body h3 { margin-top: 1.4em; font-size: 18px; line-height: 1.3; font-weight: 600; }
+.page-body strong { font-weight: 650; }
+.page-body a { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
+.page-body code { background: color-mix(in srgb, var(--color-hair) 70%, transparent); padding: 1px 4px; font-family: var(--font-mono); font-size: 0.88em; }
+.page-body pre { overflow-x: auto; background: color-mix(in srgb, var(--color-hair) 60%, transparent); padding: 16px; font-family: var(--font-mono); font-size: 13.5px; line-height: 1.6; }
+.page-body pre code { background: none; padding: 0; font-size: inherit; }
+.page-body blockquote { border-left: 2px solid var(--color-ink); padding-left: 16px; color: var(--color-muted); }
+.page-body hr { border: 0; border-top: 1px solid var(--color-hair); margin: 1.6em 0; }
+.page-body ul, .page-body ol { padding-left: 1.5em; }
+.page-body ul { list-style: square; }
+.page-body ol { list-style: decimal; }
+.page-body li > p { margin: 0; }
+.page-body li + li { margin-top: 0.15em; }
+.page-body ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+.page-body ul[data-type="taskList"] ul[data-type="taskList"] { padding-left: 1.5em; }
+.page-body ul[data-type="taskList"] > li { display: flex; gap: 10px; align-items: flex-start; }
+.page-body ul[data-type="taskList"] > li > label { margin-top: 0.42em; flex: none; user-select: none; }
+.page-body ul[data-type="taskList"] > li > label input { width: 16px; height: 16px; accent-color: var(--color-ink); cursor: pointer; }
+.page-body ul[data-type="taskList"] > li > div { flex: 1; min-width: 0; }
+.page-body li[data-checked="true"] > div { color: var(--color-muted); text-decoration: line-through; }
+.page-body p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--color-muted) 55%, transparent);
+}
+
+/* Things that appear fade and settle in over three steps (120 ms), like the sidebar: no animation
+   is smooth in the soft sense, they move like a sprite. `enter` also rises a few pixels (set the
+   distance with --enter-y); `enter-fade` is opacity only. Reduced motion turns both off globally. */
+@keyframes enter-step {
+  from { opacity: 0; transform: translateY(var(--enter-y, 4px)); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes enter-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.enter { animation: enter-step 120ms steps(3) both; }
+.enter-fade { animation: enter-fade 120ms steps(3) both; }
+
+/* The sidebar opens and closes in discrete steps, like the rest of the app's motion: the column
+   steps its width while the panel slides and fades inside it. Reduced motion is handled globally. */
+@media (width >= 60rem) {
+  .sidebar-shell { transition: width 150ms steps(4); }
+  .sidebar-slide { transition: transform 150ms steps(4), opacity 150ms steps(4); }
+  .sidebar-slide[data-open="false"] {
+    transform: translateX(-100%);
+    opacity: 0;
+    visibility: hidden;
+    transition: transform 150ms steps(4), opacity 150ms steps(4), visibility 0s linear 150ms;
+  }
+}
+/* dragging the sash must follow the pointer, not ease behind it */
+html.resizing-vertical .sidebar-shell { transition: none; }
+
+/* while a pane or the sidebar is being resized, keep the cursor and block text selection everywhere */
+html.resizing-vertical, html.resizing-vertical * { cursor: col-resize !important; user-select: none !important; }
+html.resizing-horizontal, html.resizing-horizontal * { cursor: row-resize !important; user-select: none !important; }
+
+/* thin, square scrollbars in the paper colours */
+* { scrollbar-width: thin; scrollbar-color: var(--color-hair) transparent; }
+
+/* A drawing embedded in a text page: the exported SVG's black and white follow the theme. */
+.drawing-embed svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 456px;
+}
+.drawing-embed svg [fill="#fff"] {
+  fill: var(--color-paper);
+}
+.drawing-embed svg [fill="#000"] {
+  fill: var(--color-ink);
+}
+.drawing-embed svg [stroke="#000"] {
+  stroke: var(--color-ink);
+}
+.drawing-embed svg [fill="#666"],
+.drawing-embed svg [fill="#ddd"] {
+  fill: var(--color-muted);
+}
+.drawing-embed svg [stroke="#fff"] {
+  stroke: var(--color-paper);
+}
+
+/* A link to another page inside text */
+.page-link { color: inherit; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; cursor: pointer; }
+.page-link:hover { background: var(--color-ink); color: var(--color-paper); text-decoration: none; }
+
+/* ── phones and tablets ─────────────────────────────────────────── */
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  /* the app owns the whole screen: no pull-to-refresh or rubber band behind it */
+  overscroll-behavior: none;
+}
+/* press and hold opens our menu, not the system's link or image callout */
+[role="treeitem"], [role="tab"], [role="menuitem"], [role="application"], button, a {
+  -webkit-touch-callout: none;
+}
+@media (pointer: coarse) {
+  /* iOS zooms the page into any field smaller than 16px */
+  input:not([aria-label$="title"]), textarea, select { font-size: max(16px, 1em); }
+  [role="treeitem"], [role="tab"] { -webkit-user-select: none; user-select: none; }
+}
+
+/* ── Journal covers: the small swatch beside each journal ───────────── */
+
+.cover-leather {
+  background-color: var(--color-ink);
+  background-image: radial-gradient(var(--color-paper) 0.7px, transparent 0.9px);
+  background-size: 4px 4px;
+}
+.cover-cloth {
+  background-color: var(--color-paper);
+  background-image:
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--color-ink) 55%, transparent) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--color-ink) 55%, transparent) 0 1px, transparent 1px 3px);
+}
+.cover-kraft {
+  background-color: var(--color-desk-dot);
+  background-image: radial-gradient(var(--color-ink) 0.6px, transparent 0.8px);
+  background-size: 3px 3px;
+}
+.cover-check {
+  background-color: var(--color-paper);
+  background-image: conic-gradient(var(--color-ink) 25%, transparent 0 50%, var(--color-ink) 0 75%, transparent 0);
+  background-size: 8px 8px;
+}
+.cover-stripe {
+  background-color: var(--color-paper);
+  background-image: repeating-linear-gradient(45deg, var(--color-ink) 0 2px, transparent 2px 6px);
+}
+
+.paper-lined {
+  background-color: var(--color-sheet);
+  background-image: repeating-linear-gradient(180deg, transparent 0 5px, var(--color-muted) 5px 6px);
+}
+.paper-dots {
+  background-color: var(--color-sheet);
+  background-image: radial-gradient(var(--color-ink) 0.8px, transparent 1px);
+  background-size: 6px 6px;
+}
+.paper-grid {
+  background-color: var(--color-sheet);
+  background-image: linear-gradient(var(--color-hair) 1px, transparent 1px), linear-gradient(90deg, var(--color-hair) 1px, transparent 1px);
+  background-size: 6px 6px;
+}
+.paper-blank {
+  background-color: var(--color-sheet);
+}
+
+/* A choice tile (cover, paper, extras) and a segmented row (size, pages). */
+.opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--color-hair);
+  background: var(--color-sheet);
+  padding: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.opt:hover { border-color: var(--color-ink); }
+.opt[aria-pressed="true"] {
+  border-color: var(--color-ink);
+  box-shadow: 2px 2px 0 var(--color-ink);
+}
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--color-ink);
+}
+.seg > button {
+  height: 32px;
+  padding: 0 12px;
+  border-right: 1px solid var(--color-ink);
+  background: var(--color-sheet);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.seg > button:last-child { border-right: 0; }
+.seg > button[aria-pressed="true"] {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+.seg > button:disabled { cursor: not-allowed; opacity: 0.45; }
+
+.kbd {
+  display: inline-block;
+  border: 1px solid currentColor;
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  box-shadow: 0 1px 0 currentColor;
+}
+
+/* ── An open journal ─────────────────────────────────────────────────
+   Pages rule every 32px, starting under the 48px date line. Each pen is a
+   type style on that rhythm. */
+
+/* The ruling starts under the date: a strip of plain paper covers it above that. */
+.sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 92px;
+  background: var(--color-paper);
+  z-index: -1;
+}

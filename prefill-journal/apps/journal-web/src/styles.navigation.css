@@ -1,0 +1,274 @@
+
+.sheet {
+  position: relative;
+  isolation: isolate;
+  background-position: 0 92px;
+  padding: 44px 48px 56px;
+}
+@media (max-width: 640px) {
+  .sheet { padding: 44px 22px 56px; }
+}
+.sheet-lined { background-image: repeating-linear-gradient(180deg, transparent 0 31px, var(--color-hair) 31px 32px); }
+.sheet-grid {
+  background-image: linear-gradient(var(--color-hair) 1px, transparent 1px), linear-gradient(90deg, var(--color-hair) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.sheet-dots {
+  background-image: radial-gradient(var(--color-muted) 1px, transparent 1.2px);
+  background-size: 32px 32px;
+  background-position: -16px 76px;
+}
+
+.ink { line-height: 32px; color: var(--color-ink); }
+.ink-fountain { font-family: var(--font-serif); font-size: 19px; }
+.ink-ballpoint { font-family: var(--font-sans); font-size: 16px; }
+.ink-typewriter { font-family: var(--font-mono); font-size: 15px; letter-spacing: 0.02em; }
+.ink-pencil { font-family: var(--font-sans); font-size: 16px; color: var(--color-muted); }
+.ink-highlighter {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  background-image: linear-gradient(transparent 55%, var(--color-desk-dot) 55% 90%, transparent 90%);
+  background-size: 100% 32px;
+  background-attachment: local;
+}
+textarea.ink {
+  display: block;
+  width: 100%;
+  min-height: 448px;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  outline: none;
+  background-color: transparent;
+  padding: 0;
+  caret-color: var(--color-ink);
+}
+textarea.ink::placeholder { color: var(--color-muted); opacity: 0.8; }
+
+/* ── prints: photos, video, sound and files stuck onto a page. Always white paper, like a real print. */
+.print {
+  background: #ffffff;
+  border: 1px solid #0b0b0b;
+  box-shadow: 3px 3px 0 rgba(11, 11, 11, 0.22);
+  color: #0b0b0b;
+  z-index: 5;
+}
+.print:focus-visible, .print-picked { outline: 2px dashed var(--color-ink); outline-offset: 5px; z-index: 20; }
+.print-instant { padding: 10px 10px 40px; }
+.print-4x6 { padding: 8px; }
+.print-4x6:has(.print-caption) { padding-bottom: 30px; }
+.print-strip { padding: 8px 8px 24px; }
+.print-4x6-photo { width: 300px; height: 200px; display: block; }
+.print-4x6-photo.print-tall { width: 200px; height: 300px; }
+.print-photo { display: block; }
+.print-caption {
+  position: absolute;
+  left: 12px;
+  bottom: 11px;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: #0b0b0b;
+}
+.print-strip .print-caption { font-size: 10px; bottom: 6px; left: 8px; }
+.tape {
+  position: absolute;
+  top: -11px;
+  left: calc(50% - 32px);
+  width: 64px;
+  height: 20px;
+  z-index: 2;
+  transform: rotate(-5deg);
+  background: rgba(201, 197, 188, 0.85);
+  background-image: repeating-linear-gradient(90deg, rgba(11, 11, 11, 0.12) 0 1px, transparent 1px 4px);
+  border-left: 1px dashed #0b0b0b;
+  border-right: 1px dashed #0b0b0b;
+}
+.corner { position: absolute; width: 18px; height: 18px; background: #0b0b0b; z-index: 2; }
+@media (prefers-reduced-motion: reduce) {
+  .print * { transition: none !important; }
+}
+
+/* ── Journal settings that change the look */
+html[data-text="small"] .ink-fountain { font-size: 17px; }
+html[data-text="small"] :is(.ink-ballpoint, .ink-pencil, .ink-highlighter) { font-size: 14.5px; }
+html[data-text="small"] .ink-typewriter { font-size: 13.5px; }
+html[data-text="large"] .ink-fountain { font-size: 21.5px; }
+html[data-text="large"] :is(.ink-ballpoint, .ink-pencil, .ink-highlighter) { font-size: 18px; }
+html[data-text="large"] .ink-typewriter { font-size: 17px; }
+.hidden-page main .sheet { filter: blur(14px); }
+
+/* Shared actions in menus and bottom sheets */
+.dialog-body .choice {
+  display: flex; align-items: center; gap: .65rem; width: 100%; min-height: 44px;
+  text-align: left; padding: .55rem 1rem; overflow-wrap: anywhere;
+}
+.dialog-body .choice:hover, .action:hover { background: var(--color-hair); }
+.action {
+  display: inline-flex; justify-content: center; align-items: center; gap: .35rem;
+  min-height: 32px; padding: .25rem .65rem; border: 1px solid var(--color-hair);
+  font-size: 13px; white-space: nowrap;
+}
+.action[aria-pressed=true], .action.primary { color: var(--color-paper); background: var(--color-ink); }
+.dialog-body :disabled, .action:disabled { opacity: .5; cursor: default; }
+.dialog-body .choice.danger, .action.danger { color: color-mix(in srgb, var(--color-ink) 55%, #c62828); }
+.action.danger { border-color: color-mix(in srgb, var(--color-ink) 55%, #c62828); }
+.dialog-body :is(input:not([type=checkbox]),select) {
+  width: 100%; min-width: 0; display: block; margin-top: .35rem; border: 1px solid var(--color-hair);
+  padding: .55rem; background: var(--color-paper); font-size: 16px;
+}
+@media (pointer: coarse) { .action { min-height: 40px; } }
+
+.tool-dock {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  margin-inline: auto;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--color-hair) 72%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-paper) 38%, var(--color-side));
+  color: var(--color-ink);
+  box-shadow:
+    0 2px 4px #00000008,
+    0 5px 18px #00000012,
+    0 12px 35px #00000008;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.tool-dock > i {
+  width: 1px;
+  height: 21px;
+  flex: none;
+  margin-inline: 4px;
+  background: var(--color-hair);
+}
+.tool-dock :is(button, select) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding-inline: 7px;
+}
+.tool-dock :is(button, select):hover {
+  background: color-mix(in srgb, var(--color-ink) 9%, transparent);
+}
+.tool-dock button[aria-pressed="true"] {
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+.tool-dock :focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+.tool-dock button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .tool-dock :is(button, select) {
+    min-width: 40px;
+    height: 40px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tool-dock button {
+    transition:
+      background 0.13s,
+      color 0.13s;
+  }
+}
+
+.tool-dock {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.tool-dock .insert-tool {
+  background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+}
+.tool-dock button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--color-paper);
+}
+@media (max-width: 450px) {
+  .tool-dock {
+    gap: 0;
+    padding: 4px;
+  }
+  .tool-dock > i {
+    margin-inline: 2px;
+  }
+  .tool-dock button {
+    min-width: clamp(32px, 10vw, 40px);
+    padding-inline: 4px;
+  }
+  .insert-tool span {
+    display: none;
+  }
+}
+@media (max-width: 450px) {
+  .tool-dock select[aria-label="Handwriting"], .tool-dock select[aria-label="Pen width"], .tool-dock select[aria-label="Ink colour"] {
+    width: auto;
+    padding-inline: 2px;
+    font-size: 12px;
+  }
+  .tool-dock > i {
+    margin-inline: 1px;
+  }
+}
+
+
+/* ── micro animations ─────────────────────────────────────────────── */
+.sheet { animation: journal-page-in 220ms steps(4) both; }
+.print { animation: journal-print-in 360ms steps(5) both; }
+.save-icon-pop { animation: save-icon-pop 260ms steps(4) both; }
+.action:active, .tool-dock button:active, .tool-dock select:active, header button:active, aside button:active, .print button:active { transform: translateY(1px); }
+.action, .tool-dock button, .tool-dock select { transition: background-color 120ms steps(2), color 120ms steps(2), transform 70ms steps(2); }
+@keyframes journal-page-in { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+@keyframes journal-print-in { 0% { opacity: 0; translate: 0 10px; scale: .96; } 70% { opacity: 1; translate: 0 -2px; scale: 1.01; } 100% { opacity: 1; translate: 0 0; scale: 1; } }
+@keyframes save-icon-pop { 0% { transform: scale(.7); opacity: .5; } 55% { transform: scale(1.18); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+
+/* ── product accent colour ───────────────────────────────────────── */
+:root { --brand: #E89570; --brand-ink: #0b0b0b; }
+html[data-accent="mono"] { --brand: var(--color-ink) !important; }
+.tool-dock button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--brand); }
+.cal-written { background: color-mix(in srgb, var(--brand) 9%, var(--color-paper)) !important; }
+.cal-mood-symbol { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-top: -1px; color: var(--color-ink); opacity: 0.82; }
+.cal-written-dot { display: inline-block; width: 6px; height: 6px; background: color-mix(in srgb, var(--color-ink) 45%, var(--color-paper)); }
+.reflection-mood-track { flex: 1; min-width: 40px; height: 8px; background: var(--color-side, #efede7); }
+.reflection-mood-track i { display: block; height: 100%; }
+.reflection-fav { display: flex; width: 100%; align-items: flex-start; gap: 8px; padding: 6px 8px; margin-left: -8px; text-align: left; border: 1px solid transparent; }
+.reflection-fav:hover { border-color: var(--color-hair); background: var(--color-paper); }
+.reflection-photo { display: flex; flex: none; flex-direction: column; gap: 4px; width: 72px; padding: 4px; border: 1px solid var(--color-hair); background: var(--color-paper); text-align: left; }
+.reflection-photo img { width: 64px; height: 64px; object-fit: cover; }
+.reflection-photo span { font: 10px var(--font-mono); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.print-flow {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px 20px; margin: 14px 0 6px; padding: 4px 2px 10px;
+  position: relative; z-index: 2;
+}
+.sheet-has-flow textarea.ink { min-height: 96px; }
+.print-flow-item { position: relative; flex: none; }
+.print-flow-item .print { position: relative !important; left: auto !important; top: auto !important; animation: journal-print-in 360ms steps(5) both; }
+.print-flow-empty { font-size: 13px; color: var(--color-muted); }
+.print::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.mood-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--color-hair); background: var(--color-paper); font: 11px var(--font-mono); color: var(--color-muted); }
+.mood-chip[aria-pressed="true"] { border-color: var(--color-ink); color: var(--color-ink); background: color-mix(in srgb, var(--mood, var(--brand)) 45%, var(--color-paper)); }
+.cal-mood-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; }
+.cal-thumb { width: 22px; height: 22px; object-fit: cover; border: 1px solid var(--color-ink); display: block; }
+.cal-thumbs { display: flex; gap: 3px; align-items: center; }
+.cal-type-dot { width: 6px; height: 6px; display: inline-block; border: 1px solid var(--color-ink); background: var(--color-paper); }
+.cal-type-dot[data-type="photo"] { background: var(--brand); }
+.cal-type-dot[data-type="doodle"] { background: var(--color-ink); }
+.reflection { border: 1px solid var(--color-ink); background: var(--color-paper); box-shadow: 3px 3px 0 var(--color-ink); }
