@@ -1,0 +1,151 @@
+
+/* Keep the viewport dimensions stable when controls are hidden. */
+.bk .bk-reader.bk-focus footer {
+  visibility: visible;
+}
+.bk .bk-reader.bk-focus footer > :not(.bk-progress) {
+  visibility: hidden;
+}
+.bk .bk-reader.bk-focus .bk-progress {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+}
+.bk .bk-reader.bk-focus .bk-progress input,
+.bk .bk-reader.bk-focus .bk-progress-label small {
+  display: none;
+}
+.bk .bk-reader .bk-panel {
+  border: 1px solid var(--reader-rule);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px #0002;
+}
+.bk .bk-reader .bk-panel header {
+  border-bottom: 1px solid var(--reader-rule);
+}
+.bk .bk-reader .bk-panel h2 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+.bk .bk-reader .bk-panel :is(label, small) {
+  font-family: var(--font-sans);
+}
+.bk .bk-reader .bk-panel :is(button, select, textarea):focus-visible,
+.bk .bk-reader :is(.bk-head, footer) button:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+.bk-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.bk .bk-reader .bk-panel .bk-preset {
+  display: grid;
+  gap: 5px;
+  padding: 5px;
+  min-width: 0;
+  text-align: center;
+  font: 12px/1.4 var(--font-sans);
+  border: 1px solid var(--reader-rule);
+  border-radius: 10px;
+}
+.bk .bk-reader .bk-panel .bk-preset[aria-pressed="true"] {
+  border-color: var(--color-ink);
+}
+.bk-preset-sample {
+  display: grid;
+  place-items: center;
+  min-height: 45px;
+  border-radius: 6px;
+  font: 15px/1.2 Georgia, "Times New Roman", serif;
+  background: #f6ecd6;
+  color: #413320;
+}
+.bk-preset[data-preset="Quiet"] .bk-preset-sample {
+  background: white;
+  color: #151515;
+  font: 14px/1.3 var(--font-sans);
+}
+.bk-preset[data-preset="Night"] .bk-preset-sample {
+  background: #202122;
+  color: #eee;
+}
+.bk-preset[data-preset="Large Print"] .bk-preset-sample {
+  font-size: 19px;
+  background: white;
+  color: #151515;
+}
+.bk-turn-hint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  animation: bk-turn-fade 220ms ease-out both;
+}
+.bk-turn-left {
+  background: linear-gradient(to right, #0000000d, transparent 9%);
+}
+.bk-turn-right {
+  background: linear-gradient(to left, #0000000d, transparent 9%);
+}
+@keyframes bk-turn-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (max-width: 700px) {
+  .bk .bk-reader .bk-head {
+    min-height: 54px;
+    gap: 2px;
+    padding-inline: max(4px, env(safe-area-inset-left));
+  }
+  .bk .bk-reader .bk-head strong {
+    position: static;
+    transform: none;
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    text-align: start;
+    font-size: 13px;
+  }
+  .bk .bk-reader .bk-head-actions {
+    gap: 0;
+  }
+  .bk .bk-reader :is(.bk-head, footer) button {
+    min-width: 38px;
+    min-height: 42px;
+    padding-inline: 7px;
+  }
+  .bk .bk-reader footer {
+    min-height: 54px;
+    gap: 3px;
+    padding-inline: 6px;
+  }
+  .bk .bk-reader .bk-paginated .bk-text {
+    padding-block: clamp(16px, 4vh, 36px);
+  }
+}
+@media (max-width: 360px) {
+  .bk .bk-reader .bk-head-actions button {
+    min-width: 34px;
+    padding-inline: 5px;
+  }
+  .bk .bk-reader .bk-progress-label small {
+    display: none;
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .bk .bk-reader :is(.bk-head, footer) {
+    min-height: 42px;
+    padding-block: 1px;
+  }
+  .bk .bk-reader .bk-paginated .bk-text {
+    padding-block: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bk-turn-hint {
+    animation: none;
+    display: none;
+  }
+}
