@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordedChanges } from "./diffStats.ts";
+import { recordedChanges, turnEdits } from "./diffStats.ts";
 
 const patch = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -38,4 +38,14 @@ test("counts deleted files using the old path", () => {
   assert.deepEqual(recordedChanges([{
     title: "apply_patch", status: "ok", body: "--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-old",
   }]), [{ path: "x", additions: 0, deletions: 1 }]);
+});
+
+test("cloud edit confirmations support file-scoped reviews without invented patches", () => {
+  const edit = {title:"edit_file",status:"ok",body:"edited math.js (exact match at line 1)"};
+  const write = {title:"write_file",status:"ok",body:"wrote 42 bytes (2 lines) to src/name with spaces.js"};
+  const result = turnEdits([edit, edit, write, {...write,status:"error",body:"wrote 1 bytes (1 lines) to failed.js"},
+    {...edit,title:"bash",body:"edited ignored.js (exact match at line 1)"}]);
+  assert.deepEqual(result.changes.map(c => c.path), ["math.js","src/name with spaces.js"]);
+  assert.ok(result.changes.every(c=>c.countsUnknown));
+  assert.deepEqual(result.patches, []);
 });

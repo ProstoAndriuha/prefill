@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const server = await createServer({ root, configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", esbuild: { jsx: "automatic" } });
 after(() => server.close());
 const { MarkdownView } = await server.ssrLoadModule("/src/products/code/MarkdownView.tsx");
-const { ResponseCard, ToolCard, StatusCard } = await server.ssrLoadModule("/src/products/code/ResponseView.tsx");
+const { ResponseCard, ToolActivity, StatusCard } = await server.ssrLoadModule("/src/products/code/ResponseView.tsx");
 const { safeHref, isUnifiedDiff } = await server.ssrLoadModule("/src/products/code/ResponsePrimitives.tsx");
 const render = (component, props) => renderToStaticMarkup(createElement(component, props));
 
@@ -35,10 +35,15 @@ test("never executes HTML, loads remote images or renders unsafe links", () => {
 test("renders diff output and status with accessible controls", () => {
   const diff = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+new";
   assert.equal(isUnifiedDiff(diff), true);
-  const tool = render(ToolCard, { title: "edit", body: diff, status: "running" });
-  assert.match(tool, /Running/);
-  assert.match(tool, /response-diff-add/);
-  assert.match(tool, /Copy output/);
+  const tool = render(ToolActivity, { items: [{ id: "1", title: "edit", body: diff, status: "running" }], live: true });
+  assert.match(tool, /response-tool-running/);
+  assert.match(tool, /Editing files/);
+  assert.match(tool, /aria-expanded="false"/);
+  const failed = render(ToolActivity, { items: [{ id: "2", title: "edit", body: diff, status: "error" }], live: false });
+  assert.match(failed, /aria-expanded="true"/);
+  assert.match(failed, /Failed/);
+  assert.match(failed, /response-diff-add|dv-add/);
+  assert.match(failed, /Copy output/);
   assert.match(render(StatusCard, { title: "Error", body: "Failed" }), /role="alert"/);
   assert.match(render(ResponseCard, { text: "hello" }), /Copy response/);
   assert.doesNotMatch(render(ResponseCard, { text: "hello", streaming: true }), /Copy response/);

@@ -65,4 +65,3 @@ export function CodeBlock({ text, language }: { text: string; language?: string 
     {diff ? <DiffBlock text={text} /> : <pre tabIndex={0}><code>{text}</code></pre>}
   </div>;
 }
-
