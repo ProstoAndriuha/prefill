@@ -1,0 +1,232 @@
+
+.suite .share-confirm {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--ink) 45%, #b91c1c);
+  background: var(--side);
+}
+.suite .share-confirm p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.suite .share-people {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: var(--line);
+}
+.suite .share-people h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.suite .share-people ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.suite .share-people li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: var(--line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.suite .share-people li button {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+.suite .share-add-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+.suite .share-add-form input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px var(--font-sans);
+}
+.suite .share-add-form button {
+  flex: none;
+  min-height: 38px;
+  padding: 8px 12px;
+}
+.suite .share-notice {
+  min-height: 18px;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.suite.share-page {
+  overflow: hidden;
+}
+.suite .share-mast {
+  gap: 10px;
+}
+.suite .share-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.suite .share-spacer {
+  margin-left: auto;
+}
+.suite .share-who {
+  overflow: hidden;
+  max-width: 220px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11.5px var(--font-mono);
+  color: var(--muted);
+}
+.suite .share-home {
+  flex: none;
+  font-size: 13px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--color-hair);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+.suite .share-home:hover {
+  text-decoration-color: var(--ink);
+}
+.suite .share-sheet-head {
+  flex: none;
+  padding: 16px 22px 10px;
+  border-bottom: var(--line);
+}
+.suite .share-sheet-head h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.suite .share-view-actions {
+  border-top: 0;
+  border-bottom: var(--line);
+  background: var(--side);
+  padding: 6px 12px;
+  gap: 8px;
+}
+.suite .doc-view-tools {
+  padding: 6px 12px;
+  gap: 8px;
+  background: var(--side);
+  overflow: auto;
+}
+.suite .doc-view-tools button {
+  min-height: 32px;
+}
+.suite .share-file {
+  flex: 1;
+  overflow: auto;
+  padding: clamp(16px, 4vw, 42px);
+}
+.suite .share-file-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 900px;
+  margin: 0 auto 18px;
+}
+.suite .share-file-head h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.suite .share-download {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13px;
+  text-decoration: none;
+}
+.suite .share-download:hover {
+  background: var(--muted);
+}
+.suite .share-file-body {
+  max-width: 900px;
+  margin: 0 auto;
+}
+.suite .share-file-body img,
+.suite .share-file-body video {
+  display: block;
+  max-width: 100%;
+  max-height: 75dvh;
+  margin: 0 auto;
+  border: var(--line);
+}
+.suite .share-file-body audio {
+  width: 100%;
+}
+.suite .share-pdf {
+  display: block;
+  width: 100%;
+  height: 75dvh;
+  border: var(--line);
+  background: white;
+}
+.suite .share-text {
+  max-height: 75dvh;
+  overflow: auto;
+  margin: 0;
+  padding: 16px;
+  border: var(--line);
+  background: var(--side);
+  color: var(--ink);
+  font: 13px/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .suite .share-access {
+    grid-template-columns: 1fr;
+  }
+}
+@media (width < 60rem) {
+  .suite .share-mast {
+    gap: 4px;
+    padding: 8px;
+    font-size: 12px;
+  }
+  .suite .share-who {
+    display: none;
+  }
+  .suite .share-sheet-head {
+    padding: 12px 14px 8px;
+  }
+  .suite .share-sheet-head h1 {
+    font-size: 19px;
+  }
+  .suite .share-file {
+    padding: 16px 12px;
+  }
+  .suite .share-file-head {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .suite .share-file-head h1 {
+    font-size: 20px;
+  }
+}

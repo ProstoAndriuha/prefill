@@ -1,0 +1,253 @@
+
+
+/* ── Sort direction & clickable headers ────────────────────────────── */
+.suite[data-screen="library"] .sort-dir-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--browser-rule);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: 600 14px/1 var(--font-sans);
+}
+.suite[data-screen="library"] .sort-dir-btn:hover {
+  background: var(--browser-hover);
+}
+.suite[data-screen="library"] .listing.labels button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.suite[data-screen="library"] .listing.labels button:hover {
+  color: var(--ink);
+  background: var(--browser-hover);
+}
+.suite[data-screen="library"] .empty-trash-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, #c62828 45%, var(--browser-rule));
+  border-radius: 8px;
+  background: transparent;
+  color: color-mix(in srgb, var(--color-ink) 40%, #c62828);
+  font: 550 13px var(--font-sans);
+}
+.suite[data-screen="library"] .empty-trash-btn:hover {
+  background: color-mix(in srgb, #c62828 10%, var(--paper));
+}
+
+/* ── Card thumbnail bleed fix ──────────────────────────────────────── */
+.suite[data-screen="library"] .card-preview:has(.card-thumb-img) {
+  padding: 0;
+}
+.suite[data-screen="library"] .card-thumb-img {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  object-fit: cover;
+  display: block;
+}
+
+/* ── Context menu separator ────────────────────────────────────────── */
+.suite .browser-file-menu {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.suite .browser-file-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--color-hair);
+}
+
+/* ── FileDialog details & folder style actions ─────────────────────── */
+.suite .fd-details-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--side);
+  font: 12px/1.45 var(--font-mono);
+  margin: 0;
+}
+.suite .fd-details-grid dt {
+  color: var(--muted);
+}
+.suite .fd-details-grid dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.suite .fd-folder-style-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+}
+.suite .fd-folder-style-actions .primary-action {
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+/* ── Text/code preview truncation notice ───────────────────────────── */
+.suite .file-text-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.suite .preview-truncate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.suite .preview-truncate-bar .preview-note {
+  margin: 0;
+}
+.suite .preview-toggle-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-hair);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 550 12px var(--font-sans);
+}
+.suite .preview-toggle-btn:hover {
+  background: var(--side);
+}
+
+/* ── Mobile bulk bar + select-all harmony ──────────────────────────── */
+.suite[data-screen="library"] .library .listing-head {
+  gap: 10px;
+}
+.suite[data-screen="library"] .listing .col-size button {
+  padding: 3px 2px;
+}
+.suite .inline-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: var(--line);
+  background: color-mix(in srgb, #c62828 10%, var(--paper));
+  color: var(--ink);
+  font: 13px/1.4 var(--font-sans);
+}
+.suite .inline-error button {
+  padding: 3px 8px;
+  border: 1px solid var(--color-hair);
+  border-radius: 6px;
+  background: var(--paper);
+  font: 500 12px var(--font-sans);
+}
+
+/* ── Google-Drive-style row hover quick-actions ────────────────────── */
+.suite[data-screen="library"] .listing:not(.labels) {
+  --row-bg: var(--browser-surface);
+  position: relative;
+}
+.suite[data-screen="library"] .listing:not(.labels):hover {
+  --row-bg: var(--browser-hover);
+}
+.suite[data-screen="library"] .listing:not(.labels).is-checked {
+  --row-bg: var(--browser-selected);
+}
+.suite[data-screen="library"] .row-quick-actions {
+  position: absolute;
+  top: 50%;
+  right: 74px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 20px;
+  padding-right: 4px;
+  background: linear-gradient(to right, transparent 0, var(--row-bg) 18px, var(--row-bg) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+  z-index: 2;
+}
+.suite[data-screen="library"] .listing:not(.labels):hover .row-quick-actions,
+.suite[data-screen="library"] .listing:not(.labels):focus-within .row-quick-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.suite[data-screen="library"] .row-quick-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.suite[data-screen="library"] .row-quick-btn:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.suite[data-screen="library"] .row-quick-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  color: var(--ink);
+}
+.suite[data-screen="library"] .row-quick-btn.is-danger:hover {
+  background: color-mix(in srgb, #c62828 14%, transparent);
+  color: color-mix(in srgb, var(--ink) 35%, #c62828);
+}
+.suite[data-screen="library"] .row-quick-btn svg {
+  width: 17px;
+  height: 17px;
+}
+@media (max-width: 59.99rem) {
+  .suite[data-screen="library"] .row-quick-actions {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .suite[data-screen="library"] .row-quick-actions {
+    transition: none;
+  }
+}
+
+/* ── Clean side-by-side modal footer buttons on desktop ────────────── */
+@media (min-width: 40rem) {
+  .suite dialog .dialog-actions:not(:has(.choice)):has(> button:nth-child(2):last-child) {
+    flex-direction: row;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .suite dialog .dialog-actions:not(:has(.choice)):has(> button:nth-child(2):last-child) > button {
+    width: auto;
+    min-width: 88px;
+    min-height: 36px;
+    padding: 0 16px;
+    justify-content: center;
+    text-align: center;
+    border-radius: 8px;
+    font: 550 13.5px/1 var(--font-sans);
+  }
+  .suite dialog .dialog-actions:not(:has(.choice)):has(> button:nth-child(2):last-child) > button:not(.solid) {
+    border: 1px solid var(--color-hair);
+    background: transparent;
+    color: var(--ink);
+  }
+  .suite dialog .dialog-actions:not(:has(.choice)):has(> button:nth-child(2):last-child) > button:not(.solid):hover {
+    background: var(--side);
+  }
+}

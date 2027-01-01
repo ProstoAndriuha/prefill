@@ -1,0 +1,198 @@
+/* The editors share a neutral workspace and retain their own accent colors. */
+.suite:has(.paperdesk),
+.suite:has(.sheet-stage) {
+  --edit-workspace: #f0f4f9;
+  --edit-page: #fff;
+  --edit-ink: #202124;
+  --edit-muted: #5f6368;
+  --edit-line: #dadce0;
+  --edit-accent: #0b57d0;
+  --edit-tint: #d3e3fd;
+  --edit-hover: #e1e7ef;
+}
+.suite:has(.sheet-stage) {
+  --edit-workspace: #edf2fa;
+  --edit-accent: #0b57d0;
+  --edit-tint: #d3e3fd;
+  --edit-hover: #dde3ea;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite:is(:has(.paperdesk), :has(.sheet-stage)) {
+  --edit-workspace: var(--color-side);
+  --edit-page: var(--color-paper);
+  --edit-ink: var(--color-ink);
+  --edit-muted: var(--color-muted);
+  --edit-line: var(--color-hair);
+  --edit-accent: #8ab4f8;
+  --edit-tint: color-mix(in srgb, #8ab4f8 22%, var(--color-paper));
+  --edit-hover: color-mix(in srgb, var(--color-ink) 9%, var(--color-paper));
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite:has(.sheet-stage) {
+  --edit-accent: #81c995;
+  --edit-tint: color-mix(in srgb, #81c995 22%, var(--color-paper));
+}
+.suite:is(:has(.paperdesk), :has(.sheet-stage)) .mast {
+  background: var(--edit-page);
+  border-bottom: 0;
+  color: var(--edit-ink);
+}
+.suite:is(:has(.paperdesk), :has(.sheet-stage)) .mast .title {
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--edit-ink);
+  border-radius: 5px;
+}
+.suite:is(:has(.paperdesk), :has(.sheet-stage)) .mast .title:focus {
+  border-color: var(--edit-accent);
+}
+.suite[data-editing] .mast .editor-share {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 20px;
+  background: #c2e7ff;
+  color: #001d35;
+  font: 600 14px var(--font-sans);
+}
+.suite[data-editing] .mast .editor-share:hover {
+  background: #abd8f5;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite[data-editing] .mast .editor-share {
+  background: #8ab4f8;
+  color: #041e49;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite[data-editing] .mast .editor-share:hover {
+  background: #a8c7fa;
+}
+.suite .editor-menubar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px 5px;
+  flex: none;
+  min-height: 32px;
+  color: var(--edit-ink);
+  background: var(--edit-page);
+  position: relative;
+  z-index: 25;
+}
+.suite .editor-menubar .doc-menu-btn,
+.suite .editor-menubar .sheet-menu-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--edit-ink);
+  font: 500 13px var(--font-sans);
+}
+.suite .editor-menubar button:hover,
+.suite .editor-menubar button[aria-expanded="true"] {
+  background: var(--edit-hover);
+}
+.suite :is(.doc-menubar, .sheet-menubar) .doc-menu {
+  top: calc(100% + 5px);
+}
+.suite .doc-menubar .doc-insert-menu {
+  max-height: calc(100dvh - 7rem);
+  overflow-y: auto;
+}
+.suite :is(.doc-menubar, .sheet-menubar) .doc-menu,
+.suite :is(.doc-tools, .sheet-toolbar) .doc-menu {
+  padding: 6px;
+  border: 1px solid var(--edit-line);
+  border-radius: 10px;
+  background: var(--edit-page);
+  box-shadow: 0 4px 16px #0002;
+  color: var(--edit-ink);
+}
+.suite :is(.doc-menubar, .sheet-menubar, .doc-tools, .sheet-toolbar) .doc-menu button {
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 10px;
+  text-align: left;
+}
+.suite :is(.doc-menubar, .sheet-menubar, .doc-tools, .sheet-toolbar) .doc-menu button:hover {
+  background: var(--edit-hover);
+}
+.suite :is(.doc-menubar, .sheet-menubar, .doc-tools, .sheet-toolbar) .doc-menu button:is(.on, [aria-checked="true"]) {
+  background: var(--edit-tint);
+  color: var(--edit-ink);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) {
+  flex: none;
+  gap: 3px;
+  min-height: 40px;
+  margin: 0 12px 8px;
+  padding: 4px 10px !important;
+  border: 0;
+  border-radius: 22px;
+  background: var(--edit-workspace);
+  color: var(--edit-ink);
+  position: relative;
+  z-index: 20;
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) > button,
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-quick button,
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-menu-btn {
+  min-height: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 16px;
+  margin: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--edit-ink);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) > button,
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-quick button {
+  width: 32px;
+  min-width: 32px;
+  padding: 0 !important;
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) .doc-menu-btn {
+  width: auto;
+  padding: 0 10px;
+  font: 500 13px var(--font-sans);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) button:hover:not(:disabled) {
+  background: var(--edit-hover);
+}
+.suite :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) button[aria-pressed="true"] {
+  background: var(--edit-tint);
+  color: var(--edit-accent);
+  box-shadow: none;
+}
+.suite :is(.doc-tools, .sheet-toolbar) .doc-sep {
+  background: var(--edit-line);
+}
+.suite .doc-style-select select {
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--edit-muted);
+  padding: 0 24px 0 6px;
+}
+.suite .sheet-toolbar .sheet-viz-btn {
+  width: auto !important;
+  padding: 0 10px !important;
+  border: 0 !important;
+  background: var(--edit-tint);
+  color: var(--edit-accent);
+}
+.suite .doc-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 6px 12px;
+  background: var(--edit-page);
+  border-bottom: 1px solid var(--edit-line);
+  color: var(--edit-ink);
+  font-size: 13px;
+}
