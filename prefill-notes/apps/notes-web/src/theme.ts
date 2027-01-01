@@ -1,4 +1,4 @@
-import { beginThemeChange } from "../../../../prefill-web/src/shared/motion";
+import { beginThemeChange } from "../../../../prefill-web/src/shared/motion.ts";
 import { useSyncExternalStore } from "react";
 import { APP_ID } from "./base";
 
