@@ -1,0 +1,190 @@
+/* Prefill Sheets polish: Google Docs / Sheets Material 3 chrome, toolbar, and grid feel */
+
+/* ── Desktop menubar & single-row Material 3 pill toolbar ─────────────────── */
+.suite .sheet-menubar {
+  position: relative;
+  z-index: 30;
+}
+
+.suite .sheet-toolbar,
+.suite[data-editing] .sheet-toolbar:not(.doc-tools-compact) {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap !important;
+  gap: 2px !important;
+  height: 38px;
+  min-height: 38px;
+  margin: 0 12px 6px;
+  padding: 0 10px !important;
+  border: 0 !important;
+  border-radius: 20px !important;
+  background: var(--edit-workspace, #edf2fa) !important;
+  color: var(--edit-ink, #444746);
+  position: relative;
+  z-index: 25;
+  overflow-x: visible;
+  overflow-y: visible;
+}
+
+/* The app rail reduces the editor width below the viewport width. */
+@media (max-width: 1350px) {
+  .suite .sheet-toolbar,
+  .suite[data-editing] .sheet-toolbar:not(.doc-tools-compact) {
+    flex-wrap: wrap !important;
+    height: auto;
+    padding-block: 3px !important;
+    row-gap: 4px;
+    border-radius: 14px !important;
+  }
+}
+
+.suite .sheet-toolbar .sheet-tool-btn,
+.suite .sheet-toolbar .sheet-ico,
+.suite[data-editing] .sheet-toolbar:not(.doc-tools-compact) > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 4px !important;
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: transparent;
+  color: var(--edit-ink, #444746);
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.suite .sheet-toolbar .sheet-ico,
+.suite[data-editing] .sheet-toolbar:not(.doc-tools-compact) > button.sheet-ico {
+  width: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+}
+
+.suite .sheet-toolbar .sheet-tool-btn:hover:not(:disabled),
+.suite .sheet-toolbar .sheet-ico:hover:not(:disabled) {
+  background: var(--edit-hover, #dce2eb) !important;
+}
+
+.suite .sheet-toolbar button:disabled,
+.suite .sheet-menu button:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.suite .sheet-toolbar button[aria-pressed="true"],
+.suite .sheet-toolbar button[aria-expanded="true"] {
+  background: var(--edit-tint, #d3e3fd) !important;
+  color: var(--edit-accent, #0b57d0) !important;
+}
+
+.suite .sheet-toolbar .doc-sep,
+.suite[data-editing] .sheet-toolbar .doc-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px !important;
+  background: var(--edit-line, #c7c7c7);
+  flex: none;
+}
+
+.suite .sheet-toolbar .sheet-tool-caret {
+  font-size: 9px;
+  margin-left: 1px;
+  opacity: 0.7;
+}
+
+.suite .sheet-tool-fmt {
+  font: 500 11.5px var(--font-sans);
+  min-width: 24px !important;
+}
+
+.suite .sheet-tool-color-btn {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 2px 5px !important;
+  width: 28px !important;
+  min-width: 28px !important;
+}
+
+.suite .sheet-tool-color-btn .sheet-color-bar {
+  display: block;
+  width: 15px;
+  height: 3px;
+  border-radius: 1px;
+  border: 0;
+}
+
+.suite .sheet-tool-color-btn .sheet-fill-bar[data-empty="true"] {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 2px,
+    color-mix(in srgb, var(--ink) 26%, transparent) 2px,
+    color-mix(in srgb, var(--ink) 26%, transparent) 3px
+  );
+}
+
+.suite .sheet-tool-fn {
+  font-size: 14px;
+  font-weight: 500;
+  min-width: 30px !important;
+}
+
+.suite .sheet-fn-name {
+  font: 600 11.5px var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.suite .sheet-pop-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Font family dropdown (Google Docs / Sheets borderless style) */
+.suite .sheet-font-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  border-radius: 4px;
+  flex: none;
+}
+
+.suite .sheet-font-wrap:hover {
+  background: var(--edit-hover, #dde3ea);
+}
+
+.suite .sheet-toolbar .sheet-font-family {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  line-height: 28px !important;
+  width: 82px !important;
+  max-width: 86px !important;
+  padding: 0 18px 0 6px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  background-image: none !important;
+  color: var(--edit-ink, #202124);
+  font: 500 12.5px/28px var(--font-sans) !important;
+  cursor: pointer;
+}
+
+.suite .sheet-font-caret {
+  position: absolute;
+  right: 5px;
+  pointer-events: none;
+  color: var(--edit-muted, #444746);
+  opacity: 0.75;
+}
