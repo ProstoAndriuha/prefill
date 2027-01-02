@@ -8,6 +8,42 @@ export interface DiffLine {
 export interface DiffHunk { header: string; lines: DiffLine[] }
 export interface DiffFile { path: string; oldPath: string; additions: number; deletions: number; hunks: DiffHunk[]; raw: string }
 
+export function isGeneratedReviewFile(file: DiffFile) {
+  return /(^|\/)(?:node_modules|dist|build|generated|__generated__|target|coverage)\/|(?:\.min\.[cm]?js|\.map|\.generated\.[\w]+|\.gen\.[\w]+|\.lock|(?:^|\/)package-lock\.json|(?:^|\/)pnpm-lock\.yaml)$/i.test(file.path);
+}
+
+export function orderReviewFiles(files: DiffFile[], findings: Record<string, number> = {}) {
+  return [...files].sort((a, b) => Number(isGeneratedReviewFile(a)) - Number(isGeneratedReviewFile(b)) || (findings[b.path] ?? 0) - (findings[a.path] ?? 0) ||
+    (b.additions + b.deletions) - (a.additions + a.deletions) || a.path.localeCompare(b.path));
+}
+
+export function reviewSummary(files: DiffFile[]) {
+  const tests = files.filter(f => /(^|\/)(?:tests?|__tests__|specs?)\/|(?:^|[./])(?:test|spec)\.[^/]+$/i.test(f.path)).length;
+  const generated = files.filter(isGeneratedReviewFile).length;
+  const nonText = files.filter(f => !f.hunks.length).length;
+  const additions = files.reduce((n, f) => n + f.additions, 0);
+  const deletions = files.reduce((n, f) => n + f.deletions, 0);
+  const sensitive = files.filter(f => /(?:auth|permission|security|crypto|migration|billing|payment)/i.test(f.path)).length;
+  return `Changes span ${files.length} files (+${additions}/−${deletions}), including ${tests} test file${tests === 1 ? "" : "s"}. Review larger changes and files with findings first.` +
+    (sensitive ? ` ${sensitive} paths suggest security, data or billing concerns worth checking.` : "") +
+    (generated ? ` ${generated} generated or lock files are listed last.` : "") +
+    (nonText ? ` ${nonText} files have no textual hunks and may need separate inspection.` : "");
+}
+
+export function hunkText(hunk: DiffHunk) {
+  return [hunk.header, ...hunk.lines.map(line => (line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ") + line.text)].join("\n");
+}
+
+export function hunkRange(hunk: DiffHunk) {
+  const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(hunk.header);
+  if (!match) return hunk.header;
+  function range(start: string, count?: string) {
+    const n = count === undefined ? 1 : Number(count);
+    return n === 0 ? `after ${start}` : n === 1 ? start : `${start}–${Number(start) + n - 1}`;
+  }
+  return `old lines ${range(match[1], match[2])}, new lines ${range(match[3], match[4])}`;
+}
+
 function cleanPath(value: string) {
   const path = value.split("\t")[0].trim();
   if (path.startsWith('"') && path.endsWith('"')) {

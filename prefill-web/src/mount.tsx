@@ -1,3 +1,5 @@
+import "./shared/motion";
+import "./shared/motion.css";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 

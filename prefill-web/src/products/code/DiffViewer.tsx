@@ -1,6 +1,6 @@
 import { CodeIcon } from "./CodeIcon";
 import { Fragment, useRef, useState, type ReactNode } from "react";
-import { changedRange, pairLines, parseDiff, type DiffFile, type DiffLine, type DiffSide } from "./diffModel";
+import { changedRange, pairLines, parseDiff, type DiffFile, type DiffHunk, type DiffLine, type DiffSide } from "./diffModel";
 import "./diffViewer.css";
 
 export interface DiffAnchor { path: string; side: DiffSide; line: number; text: string }
@@ -37,12 +37,15 @@ function Syntax({ value, other }: { value: string; other?: string }) {
   return <>{pieces}</>;
 }
 
-export function DiffFileBody({ file, mode, hideWhitespace = false, onComment, renderAfter, focused, visibleAnchors }: {
+export function DiffFileBody({ file, mode, hideWhitespace = false, onComment, renderAfter, focused, visibleAnchors, renderHunkActions, tabAnchor, onAnchorFocus }: {
   file: DiffFile; mode: "unified" | "split"; hideWhitespace?: boolean;
   onComment?: (anchor: DiffAnchor, endLine?: number) => void;
   renderAfter?: (anchor: DiffAnchor) => ReactNode;
   focused?: string;
   visibleAnchors?: ReadonlySet<string>;
+  renderHunkActions?: (hunk: DiffHunk, index: number) => ReactNode;
+  tabAnchor?: string;
+  onAnchorFocus?: (anchor: DiffAnchor) => void;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const drag = useRef<DiffAnchor | null>(null);
@@ -64,7 +67,7 @@ export function DiffFileBody({ file, mode, hideWhitespace = false, onComment, re
     const key = a ? anchorKey(a) : "";
     return <div data-gutter-anchor={a ? JSON.stringify(a) : undefined} className={`dv-cell dv-${line.kind}${focused === key || (a && dragRange && a.side === dragRange.side && a.line >= dragRange.start && a.line <= dragRange.end) ? " dv-focused" : ""}`}>
       <span className="dv-number">{hideNumber ? "" : side === "old" ? line.oldLine : line.newLine}</span>
-      {onComment && a && <button type="button" className="dv-comment-trigger" data-anchor={key} aria-label={`Comment on ${file.path}, ${side} line ${a.line}`} data-gutter-anchor={JSON.stringify(a)}
+      {onComment && a && <button type="button" className="dv-comment-trigger" data-anchor={key} tabIndex={key === tabAnchor ? 0 : -1} onFocus={() => onAnchorFocus?.(a)} aria-label={`Diff line ${a.line}: ${side} side of ${file.path}. Add comment`} data-gutter-anchor={JSON.stringify(a)}
         onPointerDown={e => {
           if (e.button !== 0) return;
           drag.current = a; dragged.current = false;
@@ -126,7 +129,7 @@ export function DiffFileBody({ file, mode, hideWhitespace = false, onComment, re
           {p.right && <><div className="dv-unified-row"><span className="dv-number" />{cell(p.right, "new", p.left)}</div>{after(right)}</>}
         </Fragment>;
       }
-      return <Fragment key={hi}><div className="dv-hunk">{hunk.header}</div>{rows}</Fragment>;
+      return <Fragment key={hi}><div className="dv-hunk">{hunk.header}</div>{renderHunkActions?.(hunk, hi)}{rows}</Fragment>;
     })}
     {!file.hunks.length && <div className="dv-hunk">{file.raw.split("\n").slice(1).join("\n") || "No textual changes available."}</div>}
   </div>;

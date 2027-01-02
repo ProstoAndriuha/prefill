@@ -7,7 +7,7 @@ export function Backlinks({ id, pages, open }: { id: string; pages: Map<string, 
   const from = backlinks(pages.values(), id);
   if (!from.length) return null;
   return (
-    <section aria-label="Linked from" className="mt-12 border-t border-hair pt-4">
+    <section aria-label="Linked from" className="reading-backlinks mt-12 border-t border-hair pt-4">
       <h2 className="m-0 mb-2 font-mono text-[12px] font-medium tracking-wide text-muted uppercase">Linked from {from.length === 1 ? "1 page" : `${from.length} pages`}</h2>
       <ul className="m-0 flex list-none flex-col p-0">
         {from.map((p) => (

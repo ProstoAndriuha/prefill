@@ -19,9 +19,36 @@ export function nextOccurrence(t: Task, today = dayKey()): Task | null {
     : t.repeat;
   return newTask({
     ...t,
+    repeatGeneration: 0,
     repeat,
     due,
     done: null,
     subtasks: (t.subtasks ?? []).map((s) => ({ ...s, done: false })),
   });
+}
+
+function isVersionConflict(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === "version_conflict";
+}
+
+/** Deterministic RFC 9562 UUIDv8 for a task's next occurrence so retries never create duplicates. */
+export async function successorId(taskId: string, generation = 0): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("task-next:" + taskId + ":" + generation)));
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  return Array.from(bytes.slice(0, 16), (b, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Every client creates the same child, even after unrelated edits to the parent.
+ * A lost acknowledgement must never overwrite a child another device already edited. */
+export async function ensureSuccessor<T>(
+  parent: string, generation: number | undefined, create: (id: string) => Promise<T>,
+) {
+  const id = await successorId(parent, generation);
+  try {
+    return { id, saved: await create(id) };
+  } catch (error) {
+    if (!isVersionConflict(error)) throw error;
+    return { id, saved: null };
+  }
 }

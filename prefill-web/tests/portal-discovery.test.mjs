@@ -23,3 +23,36 @@ test("empty portal explains automatic discovery", () => {
   assert.match(html, /retries automatically/);
   assert.match(html, /Scan Ports/);
 });
+
+test("preview health distinguishes HTTP services from raw TCP", async () => {
+  const { isRunningPortal } = await server.ssrLoadModule("/src/products/code/portalDiscovery.ts");
+  const portal = { port: 3000, url: "/preview", upstream: null };
+  assert.equal(isRunningPortal(portal), true);
+  assert.equal(isRunningPortal({ ...portal, health: "unknown" }), true);
+  assert.equal(isRunningPortal({ ...portal, health: "healthy" }), true);
+  assert.equal(isRunningPortal({ ...portal, health: "unhealthy" }), true);
+  assert.equal(isRunningPortal({ ...portal, health: "unreachable" }), false);
+});
+
+test("preview paths and annotation context are constrained", async () => {
+  const { safePortalPath, contextText } = await server.ssrLoadModule("/src/products/code/portalDiscovery.ts");
+  assert.equal(safePortalPath("/settings?tab=one#heading"), "/settings?tab=one#heading");
+  for (const path of ["https://example.com", "//example.com", "/\\example.com", "/\nfoo"]) assert.equal(safePortalPath(path), null);
+  assert.equal(contextText("a\n`b`", 20), "a  b");
+  assert.equal(contextText("abcdef", 3), "abc");
+});
+
+test("injected portal bridge is valid JavaScript", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { Script } = await import("node:vm");
+  const source = await readFile(new URL("../../prefill-code/apps/code-api/src/portal_bridge.js", import.meta.url), "utf8");
+  assert.doesNotThrow(() => new Script(source.replace(/^<script>/, "").replace(/<\/script>\s*$/, "")));
+});
+
+test("preview context redacts credentials and validates source paths", async () => {
+  const { sanitizePreviewText, safeSourcePath } = await server.ssrLoadModule("/src/products/code/portalDiscovery.ts");
+  const message = sanitizePreviewText("Authorization: Bearer abc123 token=private https://example.test/api?key=private");
+  assert.doesNotMatch(message, /abc123|private|Bearer abc123/);
+  assert.equal(safeSourcePath("src/App.tsx"), "src/App.tsx");
+  for (const path of ["../secret.ts", "/etc/passwd", "src/../secret.ts", "https://host/file.ts"]) assert.equal(safeSourcePath(path), null);
+});

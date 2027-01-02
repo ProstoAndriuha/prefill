@@ -1,3 +1,4 @@
+import { beginThemeChange } from "../../../../prefill-web/src/shared/motion.ts";
 import { useSyncExternalStore } from "react";
 import { APP_ID } from "./base";
 
@@ -91,6 +92,7 @@ export function applyTheme(id: ThemeId = getTheme()) {
 }
 
 export function setTheme(id: ThemeId) {
+  beginThemeChange();
   try {
     localStorage.setItem(KEY, id);
     sessionTheme = undefined;

@@ -133,3 +133,31 @@ code .dv-number { color: #b57630; font-size: inherit; }
 .dv-path { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .dv-path svg { flex: none; }
 .dv-file-head[aria-expanded="true"] .dv-path svg { transform: rotate(90deg); }
+
+.dv-progress { display: grid; gap: 5px; color: var(--color-muted); font-size: 12px; }
+.dv-progress progress { width: 100%; height: 5px; accent-color: var(--color-ink); }
+.dv-explorer { border: 1px solid var(--dv-border); border-radius: 7px; padding: 7px 9px; }
+.dv-explorer > summary, .dv-tree-level summary { cursor: pointer; font-size: 12px; }
+.dv-explorer > summary { font-weight: 600; }
+.dv-explorer .dv-controls { margin: 5px 0; }
+.dv-tree-level { padding-left: 10px; }
+.dv-tree-level summary { padding: 4px 0; color: var(--color-muted); }
+.dv-tree-level summary small { margin-left: 4px; }
+.dv-review .dv-explorer-file { width: 100%; display: flex; gap: 7px; align-items: center; border: 0; border-radius: 4px; padding: 4px 6px; text-align: left; font-size: 12px; }
+.dv-review .dv-explorer-file[aria-current="true"] { background: color-mix(in srgb, var(--color-ink) 9%, transparent); }
+.dv-explorer-name { overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.dv-finding-count { color: var(--color-muted); font-size: 10px; white-space: nowrap; }
+.dv-hunk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 5px 10px; font: 11px/1.4 var(--font-sans, system-ui, sans-serif); border-bottom: 1px solid var(--dv-border); }
+.dv-hunk-actions label { display: inline-flex; align-items: center; gap: 3px; color: var(--color-muted); }
+.dv-hunk-actions input { accent-color: var(--color-ink); margin: 0; }
+.dv-hunk-actions button { color: inherit; background: transparent; border: 1px solid var(--dv-border); border-radius: 4px; padding: 3px 6px; font: inherit; cursor: pointer; }
+.dv-hunk-actions button:disabled { opacity: .5; cursor: default; }
+.dv-summary { display: grid; gap: 4px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.dv-summary p { margin: 0; color: var(--color-muted); line-height: 1.5; }
+.dv-review-head, .dv-review .dv-file-head, .dv-review .dv-file-toggle { min-width: 0; }
+.dv-review .dv-file-toggle span { min-width: 0; overflow-wrap: anywhere; }
+.dv-review .dv-file-head { flex-wrap: wrap; }
+.dv-review .dv-file-toggle { flex: 1 1 110px; }
+.dv-review .dv-options > div { max-width: min(205px, 75vw); }
+.dv-review .dv-body { max-width: 100%; }
+.dv-review .dv-hunk { white-space: pre-wrap; overflow-wrap: anywhere; }

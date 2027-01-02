@@ -1,0 +1,132 @@
+/* Font size stepper (Google Docs / Sheets crisp style) */
+.suite .sheet-font-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 28px;
+  flex: none;
+}
+
+.suite .sheet-font-stepper button {
+  width: 22px !important;
+  min-width: 22px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 4px !important;
+  background: transparent;
+  color: var(--edit-ink, #444746);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.suite .sheet-font-stepper button:hover:not(:disabled) {
+  background: var(--edit-hover, #dce2eb);
+}
+
+.suite .sheet-font-stepper select,
+.suite[data-editing] .sheet-toolbar .sheet-font-stepper select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  line-height: 22px !important;
+  min-width: 34px !important;
+  width: 34px !important;
+  padding: 0 !important;
+  border: 1px solid var(--edit-line, #c7c7c7) !important;
+  border-radius: 4px !important;
+  background-color: var(--edit-page, #ffffff) !important;
+  background-image: none !important;
+  font: 500 12px/22px var(--font-sans) !important;
+  color: var(--edit-ink, #202124);
+  text-align: center !important;
+  text-align-last: center !important;
+  margin: 0 !important;
+  cursor: pointer;
+}
+
+.suite[data-editing] .sheet-toolbar:not(.doc-tools-compact) .sheet-viz-btn {
+  width: auto !important;
+  min-width: auto !important;
+  height: 28px !important;
+  padding: 0 10px !important;
+  border-radius: 14px !important;
+  gap: 5px;
+  font: 500 12px var(--font-sans);
+  background: var(--edit-tint, #d3e3fd) !important;
+  color: var(--edit-accent, #0b57d0) !important;
+}
+
+.suite[data-editing] .sheet-toolbar:not(.doc-tools-compact) .sheet-viz-btn:hover {
+  filter: brightness(0.96);
+}
+
+/* Format painter active cursor cue on the grid */
+.suite .sheet-stage[data-painter="true"] .sheet-canvas,
+.suite .sheet-stage[data-painter="true"] .sheet-canvas canvas {
+  cursor: cell !important;
+}
+
+.suite .sheet-painter-banner {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--edit-line, #dadce0);
+  border-radius: 8px;
+  background: var(--edit-tint, #d3e3fd);
+  box-shadow: 0 2px 8px rgba(60, 64, 67, 0.18);
+  font: 500 12px var(--font-sans);
+  color: var(--edit-ink, #041e49);
+}
+
+.suite .sheet-painter-banner button {
+  border: 1px solid var(--edit-line, #dadce0);
+  border-radius: 5px;
+  background: var(--edit-page, #ffffff);
+  padding: 2px 8px;
+  font: 500 11.5px var(--font-sans);
+}
+
+/* Clean Google Sheets active cell focus & canvas polish (no white inner gap!) */
+.suite .sheet-canvas .ic-workbook-container:focus,
+.suite .sheet-canvas .ic-workbook-container:focus-visible {
+  outline: none !important;
+}
+
+.suite .sheet-canvas .ic-worksheet-cell-outline {
+  border: 2px solid var(--palette-sheet-outline-color) !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
+.suite .sheet-canvas .ic-worksheet-area-outline {
+  border-radius: 0 !important;
+}
+
+.suite .sheet-canvas .ic-worksheet-editor-wrapper {
+  outline: none !important;
+  border: 2px solid var(--palette-sheet-outline-color) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 2px 6px rgba(60, 64, 67, 0.22);
+  font-family: var(--font-sans) !important;
+}
+
+.suite .sheet-canvas .ic-sheet-tab-bar-container {
+  background: var(--edit-workspace, #f9fbfd);
+  border-top: 1px solid var(--edit-line, #e1e3e1);
+}
+
+.suite .sheet-canvas .ic-sheet-tab--selected {
+  background: var(--edit-page, #ffffff);
+  color: var(--edit-accent, #0b57d0);
+  font-weight: 600;
+  border-bottom: 2px solid var(--edit-accent, #0b57d0);
+}

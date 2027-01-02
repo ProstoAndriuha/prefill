@@ -1,0 +1,61 @@
+
+@keyframes journal-turn-back {
+  from { opacity: .4; translate: -12px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes journal-bloom {
+  from { opacity: 0; scale: .65; }
+  75% { opacity: 1; scale: 1.08; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes journal-record-pulse {
+  0%, 100% { opacity: 1; scale: 1; }
+  50% { opacity: .55; scale: .8; }
+}
+html:not([data-motion="reduced"]) .sheet.journal-page-turn-next {
+  animation: journal-turn-next 240ms ease-out both;
+}
+html:not([data-motion="reduced"]) .sheet.journal-page-turn-back {
+  animation: journal-turn-back 240ms ease-out both;
+}
+html:not([data-motion="reduced"]) :is(.journal-calendar-bloom, .mood-chip[aria-pressed="true"]) {
+  animation: journal-bloom 240ms ease-out both;
+}
+html:not([data-motion="reduced"]) .journal-recording {
+  animation: journal-record-pulse 1s ease-in-out infinite;
+}
+html:not([data-motion="reduced"]) :is(.memory-row, .reflection-fav, .reflection-photo, .mood-chip, .journal-calendar-day) {
+  transition: background-color 160ms ease-out, color 160ms ease-out, box-shadow 160ms ease-out;
+}
+html:not([data-motion="reduced"]) .memory-row:hover {
+  box-shadow: inset 3px 0 var(--brand);
+}
+html:not([data-motion="reduced"]) .reflection-mood-track i {
+  transform-origin: left;
+  animation: journal-bloom 300ms ease-out both;
+}
+html[data-motion="subtle"] :is(.sheet.journal-page-turn-next, .sheet.journal-page-turn-back) {
+  animation-name: enter-fade;
+  animation-duration: 150ms;
+}
+html[data-motion="subtle"] .journal-recording { animation: none; }
+html[data-motion="reduced"] :is(.sheet, .print, .save-icon-pop, .journal-calendar-bloom, .mood-chip, .journal-recording, .reflection-mood-track i, .enter, .enter-fade) {
+  animation: none !important; transition: none !important;
+}
+.journal-milestone-toast {
+  position: fixed; bottom: 24px; left: 50%; translate: -50% 0; z-index: 45;
+  padding: 10px 16px; background: var(--color-ink); color: var(--color-paper);
+  font-size: 14px; box-shadow: 3px 3px 0 var(--color-hair);
+}
+html:not([data-motion="reduced"]) .journal-milestone-toast { animation: journal-bloom 240ms ease-out both; }
+html:not([data-motion="reduced"]) .journal-sound span { transition: background-color 180ms ease-out; }
+html[data-motion="reduced"] .journal-milestone-toast { animation: none !important; }
+.journal-recording-wave { display: block; width: 100%; height: 44px; color: var(--brand); border-bottom: 1px solid var(--color-hair); }
+.journal-milestone-toast { display: flex; align-items: center; gap: 10px; }
+.journal-milestone-plant { flex: none; }
+.journal-milestone-plant :is(.plant-stem, .plant-leaf) { stroke-dasharray: 48; }
+html[data-motion="full"] .journal-milestone-plant .plant-stem { animation: journal-grow 380ms ease-out both; }
+html[data-motion="full"] .journal-milestone-plant .plant-leaf { animation: journal-grow 380ms ease-out both; }
+html[data-motion="full"] .journal-milestone-plant .plant-leaf-left { animation-delay: 180ms; }
+html[data-motion="full"] .journal-milestone-plant .plant-leaf-right { animation-delay: 300ms; }
+@keyframes journal-grow { from { stroke-dashoffset: 48; } to { stroke-dashoffset: 0; } }

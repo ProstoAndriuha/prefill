@@ -1,0 +1,281 @@
+
+@source "./";
+
+@theme {
+  /* Keep md in sync with usePhone in device.ts. */
+  --breakpoint-md: 60rem;
+  --color-paper: #f7f6f2;
+  --color-ink: #0b0b0b;
+  --color-side: #efede7;
+  --color-muted: #5c5952;
+  --color-hair: #d6d3cb;
+  /* the drawing board's selection and active-tool colour */
+  --color-accent: #6965db;
+
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+    scroll-padding-top: 72px;
+  }
+  ::selection {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+/* ── Themes ───────────────────────────────────────────────────────────
+   The default (paper) is the @theme block above. Each other theme only
+   swaps the five colours, so every component follows. Set by theme.ts. */
+
+html[data-theme="sepia"] {
+  --color-paper: #f4ecd8;
+  --color-ink: #2b2218;
+  --color-side: #ebe1c8;
+  --color-muted: #6b5d47;
+  --color-hair: #d4c7a8;
+}
+html[data-theme="latte"] {
+  color-scheme: light;
+  --color-paper: #eff1f5;
+  --color-ink: #4c4f69;
+  --color-side: #e6e9ef;
+  --color-muted: #6c6f85;
+  --color-hair: #ccd0da;
+  --color-accent: #7287fd;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper: #151515;
+  --color-ink: #ece9e1;
+  --color-side: #0e0e0e;
+  --color-muted: #a09c92;
+  --color-hair: #302f2c;
+  --color-accent: #a8a5ff;
+}
+html[data-theme="nord"] {
+  color-scheme: dark;
+  --color-paper: #2e3440;
+  --color-ink: #eceff4;
+  --color-side: #272c36;
+  --color-muted: #a3aec2;
+  --color-hair: #444d5f;
+  --color-accent: #88c0d0;
+}
+html[data-theme="terminal"] {
+  color-scheme: dark;
+  --color-paper: #0a0f0a;
+  --color-ink: #6ee787;
+  --color-side: #060a06;
+  --color-muted: #51a566;
+  --color-hair: #1a3320;
+  --color-accent: #6ee787;
+}
+
+/* ── Loading: one dither animation for every wait ─────────────────────
+   A 1-bit mask painted in the current text colour. The density pulses
+   (sparse, medium, checker, medium) while the pattern drifts a pixel at a
+   time. --px is the size of one dither pixel. Use <Dither/> or <Loading/>. */
+.dither-loader {
+  --px: 2px;
+  display: inline-block;
+  flex: none;
+  background: currentColor;
+  image-rendering: pixelated;
+  -webkit-mask-size: calc(var(--px) * 4) calc(var(--px) * 4);
+  mask-size: calc(var(--px) * 4) calc(var(--px) * 4);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h1v1H1z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h1v1H1z'/%3E%3C/svg%3E");
+  animation:
+    dither-density 1.6s steps(1) infinite,
+    dither-drift 0.8s steps(4) infinite;
+}
+@keyframes dither-density {
+  0%, 100% { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h1v1H1z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h1v1H1z'/%3E%3C/svg%3E"); }
+  20% { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z'/%3E%3C/svg%3E"); }
+  45% { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 0h1v1H2zM1 1h1v1H1zM3 1h1v1H3zM0 2h1v1H0zM2 2h1v1H2zM1 3h1v1H1zM3 3h1v1H3z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 0h1v1H2zM1 1h1v1H1zM3 1h1v1H3zM0 2h1v1H0zM2 2h1v1H2zM1 3h1v1H1zM3 3h1v1H3z'/%3E%3C/svg%3E"); }
+  70% { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h4v1H0zM0 2h4v1H0z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h4v1H0zM0 2h4v1H0z'/%3E%3C/svg%3E"); }
+  85% { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z'/%3E%3C/svg%3E"); mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z'/%3E%3C/svg%3E"); }
+}
+@keyframes dither-drift {
+  to { -webkit-mask-position: calc(var(--px) * 4) calc(var(--px) * 4); mask-position: calc(var(--px) * 4) calc(var(--px) * 4); }
+}
+
+/* ── Pixel primitives ─────────────────────────────────────────────── */
+
+@utility notch {
+  /* 2-step pixel corners */
+  clip-path: polygon(
+    0 6px, 3px 6px, 3px 3px, 6px 3px, 6px 0,
+    calc(100% - 6px) 0, calc(100% - 6px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 6px, 100% 6px,
+    100% calc(100% - 6px), calc(100% - 3px) calc(100% - 6px), calc(100% - 3px) calc(100% - 3px), calc(100% - 6px) calc(100% - 3px), calc(100% - 6px) 100%,
+    6px 100%, 6px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 6px), 0 calc(100% - 6px)
+  );
+}
+
+@utility notch-sm {
+  clip-path: polygon(
+    0 3px, 3px 3px, 3px 0,
+    calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px,
+    100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%,
+    3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px)
+  );
+}
+
+/* A tab: three 2px steps off each top corner, flat at the bottom. Nest two of these (the outer
+   one a colour, the inner one paper) to get a stepped outline. */
+@utility tab-notch {
+  clip-path: polygon(
+    0 100%, 0 6px, 2px 6px, 2px 4px, 4px 4px, 4px 2px, 6px 2px, 6px 0,
+    calc(100% - 6px) 0, calc(100% - 6px) 2px, calc(100% - 4px) 2px, calc(100% - 4px) 4px, calc(100% - 2px) 4px, calc(100% - 2px) 6px, 100% 6px,
+    100% 100%
+  );
+}
+
+/* Hard offset shadow that survives clip-path (put it on the wrapper). */
+@utility hard-shadow {
+  filter: drop-shadow(4px 4px 0 var(--color-ink));
+}
+@utility hard-shadow-sm {
+  filter: drop-shadow(2px 2px 0 var(--color-ink));
+}
+
+/* 1-bit dither textures */
+@utility dither-25 {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--color-ink);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    -webkit-mask-size: 4px 4px;
+    mask-size: 4px 4px;
+    image-rendering: pixelated;
+  }
+}
+@utility dither-50 {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--color-ink);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM1 1h1v1H1z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM1 1h1v1H1z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    -webkit-mask-size: 4px 4px;
+    mask-size: 4px 4px;
+    image-rendering: pixelated;
+  }
+}
+@utility dither-12 {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--color-ink);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h1v1H1z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h1v1H1z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    -webkit-mask-size: 6px 6px;
+    mask-size: 6px 6px;
+    image-rendering: pixelated;
+  }
+}
+@utility dither-lines {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--color-ink);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h4v1H0z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h4v1H0z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    -webkit-mask-size: 4px 4px;
+    mask-size: 4px 4px;
+    image-rendering: pixelated;
+  }
+}
+@utility dither-diag {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: var(--color-ink);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3z' fill='%230b0b0b'/%3E%3C/svg%3E");
+    -webkit-mask-size: 6px 6px;
+    mask-size: 6px 6px;
+    image-rendering: pixelated;
+  }
+}
+@utility dot-grid {
+  background-image: radial-gradient(var(--color-hair) 1px, transparent 1.2px);
+  background-size: 16px 16px;
+}
+
+/* Block cursor */
+@utility block-cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  vertical-align: -0.15em;
+  background: currentColor;
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Pixel button: hard shadow that the button presses down into */
+.px-btn {
+  display: inline-flex;
+  filter: drop-shadow(4px 4px 0 var(--color-ink));
+  transition:
+    transform 100ms steps(2),
+    filter 100ms steps(2);
+}
+.px-btn:has(:enabled):hover {
+  transform: translate(-1px, -1px);
+  filter: drop-shadow(5px 5px 0 var(--color-ink));
+}
+.px-btn:has(:enabled):active {
+  transform: translate(3px, 3px);
+  filter: drop-shadow(1px 1px 0 var(--color-ink));
+}
+.px-btn.on-ink {
+  filter: drop-shadow(4px 4px 0 var(--color-paper));
+}

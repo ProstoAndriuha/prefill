@@ -1,0 +1,220 @@
+
+@media (width < 60rem) {
+  .suite .paperdesk {
+    background: var(--edit-page);
+  }
+  .suite[data-editing] .mast .editor-share {
+    min-height: 36px;
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+  .suite .paperdesk .doc-sheet {
+    width: 100%;
+    padding: 0;
+  }
+  .suite .paperdesk .doc-sheet > article {
+    min-height: 80dvh;
+    padding: clamp(20px, 5vw, 42px);
+    border: 0;
+    box-shadow: none;
+  }
+  .suite .doc-sheet .page-body {
+    min-height: 65dvh;
+  }
+  .suite .doc-tools-compact {
+    background: var(--edit-workspace);
+    color: var(--edit-ink);
+    border-top: 1px solid var(--edit-line);
+  }
+  .suite .sheet-mobile-bar {
+    background: var(--edit-page);
+    border-bottom-color: var(--edit-line);
+  }
+  .suite .sheet-mobile-bar button[aria-selected="true"] {
+    background: var(--edit-tint);
+    border-color: transparent;
+    color: var(--edit-accent);
+  }
+}
+@media print {
+  .suite .editor-menubar,
+  .suite .doc-find,
+  .suite .doc-ruler {
+    display: none !important;
+  }
+  .suite .doc-match {
+    background: transparent;
+    outline: none;
+  }
+  .suite .paperdesk .doc-sheet {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+  .suite .paperdesk .doc-sheet > article {
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+}
+
+/* Editor chrome */
+.suite[data-editing] .mast {
+  min-height: 52px;
+  padding-block: 4px;
+  border-bottom: 1px solid var(--edit-line);
+}
+.suite[data-editing] .mast .title,
+.suite[data-editing] .mast .title-btn {
+  min-width: 80px;
+  color: var(--edit-ink);
+  font: 500 18px/1.3 var(--font-sans);
+}
+.suite[data-editing] .mast .title:hover,
+.suite[data-editing] .mast .title:focus {
+  border: 1px solid var(--edit-line);
+  border-radius: 6px;
+}
+.suite[data-editing] .editor-menubar {
+  padding: 2px 12px 4px;
+  gap: 2px;
+  border-bottom: 0;
+}
+.suite[data-editing] :is(.doc-tools, .sheet-toolbar):not(.doc-tools-compact) {
+  flex-wrap: wrap !important;
+  align-items: center;
+  gap: 4px;
+  margin: 0 12px 8px;
+  padding: 5px 10px !important;
+  border: 1px solid var(--edit-line);
+  border-radius: 12px;
+  background: var(--edit-workspace);
+}
+.suite[data-editing] :is(.doc-tools, .sheet-toolbar) select,
+.suite[data-editing] :is(.doc-panel, .sheet-bottom-sheet) select {
+  min-height: 30px;
+  max-width: 132px;
+  padding: 3px 24px 3px 6px;
+  border: 1px solid var(--edit-line);
+  border-radius: 6px;
+  background-color: var(--edit-page);
+  color: var(--edit-ink);
+  font: 500 12px var(--font-sans);
+}
+.suite[data-editing] select[aria-label="Font size"],
+.suite[data-editing] select[aria-label="Cell font size"] { width: 58px; }
+.suite[data-editing] :is(.doc-tools, .sheet-toolbar) .doc-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.suite[data-editing] :is(.doc-tools, .sheet-toolbar) .doc-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 3px;
+  background: var(--edit-line);
+}
+.suite[data-editing] :is(.doc-tools, .sheet-toolbar) button {
+  border-radius: 7px;
+}
+.suite[data-editing] :is(.doc-tools, .sheet-toolbar) button:focus-visible,
+.suite[data-editing] select:focus-visible {
+  outline: 2px solid var(--edit-accent);
+  outline-offset: 1px;
+}
+.suite[data-editing] .doc-menu {
+  z-index: 50;
+  border: 1px solid var(--edit-line);
+  border-radius: 10px;
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  box-shadow: 0 6px 20px #0002;
+}
+.suite[data-editing] .doc-menu button {
+  width: 100%;
+  min-height: 34px;
+  text-align: left;
+  border-radius: 6px;
+}
+.suite[data-editing] .editor-error {
+  padding: 8px 12px;
+  color: var(--edit-ink);
+  background: var(--edit-workspace);
+  border-bottom: 1px solid var(--edit-line);
+}
+.suite[data-editing="docs"] .paperdesk {
+  background: var(--edit-workspace);
+}
+.suite[data-editing="docs"] .doc-sheet > article {
+  border-radius: 2px;
+}
+.suite[data-editing="sheets"] .sheet-stage {
+  border-top: 1px solid var(--edit-line);
+}
+.suite[data-editing="sheets"] .sheet-bottom-sheet,
+.suite[data-editing="docs"] .doc-panel {
+  border: 1px solid var(--edit-line);
+  border-radius: 12px;
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  box-shadow: 0 4px 16px #0002;
+}
+@media (width < 60rem) {
+  .suite[data-editing] .mast .title-btn { font-size: 15px; }
+  .suite[data-editing] .doc-tools.doc-tools-compact {
+    margin: 0;
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom)) !important;
+    border: 0;
+    border-top: 1px solid var(--edit-line);
+    border-radius: 0;
+    background: var(--edit-workspace);
+    overflow: visible !important;
+  }
+  .suite[data-editing] .doc-panel {
+    max-height: 45dvh;
+    overflow-y: auto;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  }
+  .suite[data-editing] .doc-panel-row { gap: 6px; }
+  .suite[data-editing] .sheet-bottom-panel {
+    flex-wrap: wrap;
+    justify-content: space-around;
+    gap: 2px;
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+  }
+  .suite[data-editing] .sheet-bottom-panel .sheet-menu-btn,
+  .suite[data-editing] .sheet-bottom-format {
+    min-height: 40px;
+    border-radius: 7px;
+    color: var(--edit-ink);
+  }
+  .suite[data-editing] .sheet-bottom-sheet {
+    max-height: 60dvh;
+    overflow-y: auto;
+  }
+  .suite[data-editing] .sheet-bottom-row select { flex: 1 1 auto; min-height: 36px; }
+  .suite[data-editing] .sheet-bottom-panel .sheet-menu {
+    position: fixed;
+    inset: auto 8px calc(56px + env(safe-area-inset-bottom));
+    max-height: 60dvh;
+    overflow-y: auto;
+  }
+  .suite[data-editing="docs"] .doc-sheet > article { border-radius: 0; }
+}
+@media print {
+  .suite[data-editing] .editor-menubar,
+  .suite[data-editing] .doc-tools,
+  .suite[data-editing] .sheet-toolbar,
+  .suite[data-editing] .sheet-bottom-panel { display: none !important; }
+}
+
+@media (width < 60rem) {
+  .suite.suite--rail:is([data-editing="docs"], [data-editing="sheets"]) .mast .title-btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .suite.suite--rail:is([data-editing="docs"], [data-editing="sheets"]) .mast > :is(.mast-back, .mast-more, .editor-share, .app-menu-button, .suite-wordmark) {
+    flex: none;
+  }
+}
