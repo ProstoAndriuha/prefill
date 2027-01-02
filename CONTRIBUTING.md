@@ -56,9 +56,17 @@ pnpm preview:db
 )
 ```
 
+### Source file length
+
+Run `node scripts/check-file-length.mjs` to check the 300-line limit for tracked and untracked source files, including tests. The check excludes generated `worker-configuration.d.ts` and non-source documentation, data and static markup.
+
 ### Browser checks
 
 The preview serves built files. Rebuild after edits with `pnpm build` or `pnpm build:api`. With the database running and the ordinary preview stopped, run `TEST_BUCKET=1 pnpm preview` in one terminal and `pnpm test:browser` in another. The smoke check needs Playwright and Chromium. Set `PLAYWRIGHT_MODULE` and `CHROMIUM_BIN` to their installed paths if needed. The [mock bucket](prefill-ops/ops/suite/bucket.mjs) loses its contents on restart.
+
+The browser suite also runs `TEST_SHEETS_LOCAL=1 node scripts/check-sheets.cjs` for Sheets tables, formatting, find, context menus, keyboard navigation, and mobile controls. It uses the local preview at port 19405 by default. Set `PREFILL_PREVIEW_PORT` to use a different local port. An existing synthetic account can be supplied through `PREFILL_SHEETS_TEST_EMAIL` and `PREFILL_SHEETS_TEST_PASSWORD`.
+
+For a focused Docs and Sheets persistence check, run `node scripts/check-editors.cjs` against the local preview with the same Playwright and Chromium environment variables. It creates synthetic documents, reloads them, checks the spreadsheet formula result and verifies Drive navigation.
 
 ## Open a pull request
 

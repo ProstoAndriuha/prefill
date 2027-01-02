@@ -29,7 +29,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(caches.open(ASSETS).then(async (cache) => (await cache.match(request)) || fetch(request)));
   } else if (request.mode === "navigate" && /^\/books\/(?:read\/[^/]+\/[^/]+|login|signup|recover)?$/.test(url.pathname)) {
     event.respondWith(
-      fetch(request).catch(() => caches.open(SHELL).then(async (cache) => (await cache.match(SHELL_KEY)) || Response.error())),
+      fetch(request, { cache: "no-store" }).catch(() => caches.open(SHELL).then(async (cache) => (await cache.match(SHELL_KEY)) || Response.error())),
     );
   }
 });

@@ -1,26 +1,42 @@
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListeningPort {
-    pub port: u16,
-    pub protocol: String,
-}
 
 /// Discovers local TCP ports listening inside the sandbox or runner host.
 pub async fn list_listening_ports() -> Result<Value, String> {
     let ports = discover_ports().await;
-    let items: Vec<ListeningPort> = ports
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_millis(650))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut items = Vec::new();
+    let mut probes = tokio::task::JoinSet::new();
+    for port in ports
         .into_iter()
-        .filter(|&p| p >= 1024 && p != 5432 && p != 6379)
-        .map(|port| ListeningPort {
-            port,
-            protocol: "http".to_string(),
-        })
-        .collect();
-    serde_json::to_value(items).map_err(|e| e.to_string())
+        .filter(|&p| p >= 1024 && !matches!(p, 5432 | 6379 | 7681 | 22022))
+        .take(32)
+    {
+        let client = client.clone();
+        probes.spawn(async move {
+        let response = client.head(format!("http://127.0.0.1:{port}/")).send().await;
+        let (health, service_type) = match response {
+            Ok(r) => {
+                let status = r.status();
+                let html = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("text/html"));
+                (if status.is_server_error() { "unhealthy" } else { "healthy" }, if html { "web" } else { "api" })
+            },
+            Err(_) => ("unreachable", "tcp"),
+        };
+        serde_json::json!({"port": port, "protocol": "http", "health": health, "service_type": service_type})
+        });
+    }
+    while let Some(Ok(item)) = probes.join_next().await {
+        items.push(item);
+    }
+    items.sort_by_key(|item| item["port"].as_u64());
+    Ok(serde_json::json!(items))
 }
 
 async fn discover_ports() -> Vec<u16> {

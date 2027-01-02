@@ -28,6 +28,8 @@ export type Task = {
   priority: Priority;
   /** Finishing it makes the next one, this far from its due day. */
   repeat: Repeat | null;
+  /** Advances only on completion, so Undo can start a fresh occurrence after deletion. */
+  repeatGeneration?: number;
   /** Minutes before the due time to remind; 0 is at the time. Null for none. */
   remind: number | null;
   tags: string[];

@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 const source = await readFile(new URL("../../prefill-notes/apps/notes-web/public/sw.js", import.meta.url), "utf8");
 
-function worker() {
+function worker(offline = false) {
   const listeners = new Map();
   const deleted = [];
   const opened = [];
@@ -23,7 +23,7 @@ function worker() {
       return { match: async () => "cached shell", put: async () => {} };
     },
   };
-  vm.runInNewContext(source, { self, caches, URL, Request, Response, location: { origin }, fetch: async () => new Response("network") });
+  vm.runInNewContext(source, { self, caches, URL, Request, Response, location: { origin }, fetch: async () => { if (offline) throw new TypeError("offline"); return new Response("network"); } });
   return { listeners, deleted, opened, origin };
 }
 
@@ -41,7 +41,7 @@ test("Code portal navigations and subresources bypass the service worker", () =>
 });
 
 test("Code uses a fresh shell cache and leaves other products' caches alone", async () => {
-  const { listeners, deleted, opened, origin } = worker();
+  const { listeners, deleted, opened, origin } = worker(true);
   let response;
   listeners.get("fetch")({
     request: { method: "GET", url: origin + "/code/", mode: "navigate" },

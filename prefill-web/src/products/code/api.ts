@@ -81,9 +81,12 @@ export interface PortalInfo {
   port: number;
   url: string;
   upstream: string | null;
+  health?: string;
+  service_type?: string;
 }
 
 export interface PortalsResponse {
+  scripts?: { name: string; manager: string }[];
   preview_url: string | null;
   portals: PortalInfo[];
 }
@@ -167,7 +170,7 @@ export const codeApi = {
     req<{ sandbox_id: string; sandbox_state: string }>(`/threads/${id}/wake`, { method: "POST" }),
   threadReady: (id: string) => req<{ ready: boolean }>(`/threads/${id}/ready`),
   getDiff: (id: string) => req<GitDiffResult>(`/threads/${id}/diff`),
-  getPortals: (id: string) => req<PortalsResponse>(`/threads/${id}/portals`),
+  getPortals: (id: string, scripts = true) => req<PortalsResponse>(`/threads/${id}/portals${scripts ? "" : "?scripts=false"}`),
   getPr: (id: string) => req<PrStatus>(`/threads/${id}/pr`),
   savePrDraft: (id: string, body: PrDraft) => req<PrDraft>(`/threads/${id}/pr`, { method: "PUT", body: JSON.stringify(body) }),
   createPr: (id: string, body: { title: string; body?: string; commit_message?: string; draft?: boolean }) =>

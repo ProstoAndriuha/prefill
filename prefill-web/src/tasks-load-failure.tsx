@@ -10,15 +10,17 @@ export function isTasksLoadFailure(error: unknown): boolean {
     (error instanceof TypeError && /^Importing a module script failed\.?$/i.test(message));
 }
 
-export function TasksLoadFailure() {
+export function ProductLoadFailure() {
+  const id = document.documentElement.dataset.product || "app";
+  const name = id[0].toUpperCase() + id.slice(1);
   // The app stylesheet may be unavailable, so this screen has no CSS dependencies.
   return (
     <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "1.5rem", boxSizing: "border-box", background: "Canvas", color: "CanvasText", fontFamily: "system-ui, sans-serif" }}>
       <div style={{ maxWidth: "24rem" }}>
-        <h1 style={{ margin: 0, fontSize: "1.5rem" }}>Tasks couldn’t load</h1>
+        <h1 style={{ margin: 0, fontSize: "1.5rem" }}>{name} couldn’t load</h1>
         <p>A required app file didn’t load. Reload to try again.</p>
         <button type="button" onClick={() => window.location.reload()} style={{ padding: "0.5rem 0.875rem", font: "inherit", cursor: "pointer" }}>
-          Reload Tasks
+          Reload {name}
         </button>
       </div>
     </main>

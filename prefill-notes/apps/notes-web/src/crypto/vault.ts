@@ -1,153 +1,8 @@
-/**
- * Key handling for a prefill account. Runs inside a Web Worker (see
- * crypto.worker.ts) so Argon2 never blocks typing and the unlocked account key
- * never exists on the main thread.
- *
- *   password ──Argon2id(salt)──▶ master key ──KDF──▶ auth key   (sent to the server)
- *                                               └──▶ wrap key   (never leaves the browser)
- *
- *   account key (random)  = encrypts everything of the user's
- *     wrapped by the wrap key      → lets the password unlock it
- *     wrapped by the recovery key  → lets the recovery key unlock it
- *   keypair: public key is stored in the clear, private key wrapped by the account key
- */
+import { openPublicShare, openAccountShare, readAccountKey, openRecords } from "./vault.sharing.ts";
 import sodium from "libsodium-wrappers-sumo";
-
-export type Kdf = { salt: string; opslimit: number; memlimit_kib: number };
-
-export type KeyBundle = {
-  wrapped_account_key: string;
-  recovery_wrapped_account_key: string;
-  public_key: string;
-  wrapped_private_key: string;
-  /** Proof (not the key itself) that we hold the recovery key. */
-  recovery_auth_key: string;
-};
-
-/** What the server needs to swap in new password keys and a new recovery key. */
-export type PasswordChange = { currentAuthKey: string; authKey: string; kdf: Kdf; wrapped_account_key: string };
-export type RecoveryKeyChange = {
-  currentAuthKey: string;
-  recovery_wrapped_account_key: string;
-  recovery_auth_key: string;
-  recoveryKey: string;
-};
-export type Recovered = {
-  authKey: string;
-  kdf: Kdf;
-  wrapped_account_key: string;
-  recovery_wrapped_account_key: string;
-  new_recovery_auth_key: string;
-  /** The replacement recovery key, to show once. */
-  recoveryKey: string;
-};
-
-export type NewAccount = { authKey: string; kdf: Kdf; keys: KeyBundle; recoveryKey: string };
-
-/** Interactive-plus Argon2id: ~64 MiB, 3 passes. Stored per account so it can be raised later. */
-const DEFAULT_OPS = 3;
-const DEFAULT_MEM_KIB = 65_536;
-
-const AUTH_CONTEXT = "pfauth01";
-const WRAP_CONTEXT = "pfwrap01";
-const RECOVERY_AUTH_CONTEXT = "pfrecov1";
-
-/** Files are sealed in pieces this big; each piece adds a 24-byte nonce and a 16-byte tag. */
-export const BLOB_CHUNK = 4 * 1024 * 1024;
-const BLOB_OVERHEAD = 40;
-
-const b64 = () => sodium.base64_variants.URLSAFE_NO_PADDING;
-const enc = (bytes: Uint8Array) => sodium.to_base64(bytes, b64());
-const dec = (text: string) => sodium.from_base64(text, b64());
-
-/** Authenticated encryption with the purpose bound in, so a blob can't be swapped for another kind. */
-function seal(key: Uint8Array, purpose: string, plaintext: Uint8Array): Uint8Array {
-  const nonce = sodium.randombytes_buf(sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
-  const ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plaintext, purpose, null, nonce, key);
-  const out = new Uint8Array(nonce.length + ct.length);
-  out.set(nonce);
-  out.set(ct, nonce.length);
-  return out;
-}
-
-function open(key: Uint8Array, purpose: string, blob: Uint8Array): Uint8Array | null {
-  const n = sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
-  if (blob.length < n + sodium.crypto_aead_xchacha20poly1305_ietf_ABYTES) return null;
-  try {
-    return sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, blob.subarray(n), purpose, blob.subarray(0, n), key);
-  } catch {
-    return null;
-  }
-}
-
-function derive(password: string, kdf: Kdf): { authKey: Uint8Array; wrapKey: Uint8Array } {
-  // NFKC so the same password typed on another device or keyboard derives the same key.
-  const master = sodium.crypto_pwhash(
-    32,
-    password.normalize("NFKC"),
-    dec(kdf.salt),
-    kdf.opslimit,
-    kdf.memlimit_kib * 1024,
-    sodium.crypto_pwhash_ALG_ARGON2ID13,
-  );
-  const authKey = sodium.crypto_kdf_derive_from_key(32, 1, AUTH_CONTEXT, master);
-  const wrapKey = sodium.crypto_kdf_derive_from_key(32, 2, WRAP_CONTEXT, master);
-  sodium.memzero(master);
-  return { authKey, wrapKey };
-}
-
-/** What we send to prove we hold the recovery key: a subkey, so the key itself never leaves. */
-function recoveryProof(recoveryKey: Uint8Array): string {
-  return enc(sodium.crypto_kdf_derive_from_key(32, 3, RECOVERY_AUTH_CONTEXT, recoveryKey));
-}
-
-/** New password keys: a fresh salt and the keys derived from it. */
-function newPasswordKeys(password: string): { kdf: Kdf; authKey: Uint8Array; wrapKey: Uint8Array } {
-  const kdf: Kdf = {
-    salt: enc(sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES)),
-    opslimit: DEFAULT_OPS,
-    memlimit_kib: DEFAULT_MEM_KIB,
-  };
-  return { kdf, ...derive(password, kdf) };
-}
-
-// Crockford base32: no I, L, O, U, so a recovery key survives being read aloud or copied by hand.
-const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-export function encodeRecoveryKey(bytes: Uint8Array): string {
-  let bits = 0;
-  let value = 0;
-  let out = "";
-  for (const byte of bytes) {
-    value = (value << 8) | byte;
-    bits += 8;
-    while (bits >= 5) {
-      out += ALPHABET[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) out += ALPHABET[(value << (5 - bits)) & 31];
-  return out.match(/.{1,4}/g)!.join("-");
-}
-
-export function decodeRecoveryKey(text: string): Uint8Array | null {
-  const clean = text.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
-  if (clean.length !== 52) return null;
-  const out: number[] = [];
-  let bits = 0;
-  let value = 0;
-  for (const ch of clean) {
-    const v = ALPHABET.indexOf(ch);
-    if (v < 0) return null;
-    value = (value << 5) | v;
-    bits += 5;
-    if (bits >= 8) {
-      out.push((value >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-  }
-  return out.length === 32 ? new Uint8Array(out) : null;
-}
+import { DEFAULT_OPS, DEFAULT_MEM_KIB, enc, dec, seal, open, derive, recoveryProof, newPasswordKeys, encodeRecoveryKey, decodeRecoveryKey, type Kdf, type KeyBundle, type PasswordChange, type RecoveryKeyChange, type Recovered, type NewAccount } from "./vault.primitives.ts";
+import { sealBlob, openBlob } from "./vault.blobs.ts";
+export { BLOB_CHUNK, encodeRecoveryKey, decodeRecoveryKey, type Kdf, type KeyBundle, type PasswordChange, type RecoveryKeyChange, type Recovered, type NewAccount } from "./vault.primitives.ts";
 
 export class Vault {
   #accountKey: Uint8Array | null = null;
@@ -309,61 +164,25 @@ export class Vault {
     return enc(seal(this.#accountKey, `record:${id}`, sodium.from_string(JSON.stringify(value))));
   }
 
-  /**
-   * Encrypt a file for object storage. Cut into 4 MiB pieces, each sealed with its place in the file
-   * and whether it is the last bound in, so pieces can't be reordered, dropped or cut off at the end.
-   */
+  /** Encrypt a file in authenticated chunks. */
   async sealBlob(id: string, bytes: Uint8Array): Promise<Uint8Array> {
     await sodium.ready;
     if (!this.#accountKey) throw new Error("locked");
-    const pieces = Math.max(1, Math.ceil(bytes.length / BLOB_CHUNK));
-    const out = new Uint8Array(bytes.length + pieces * BLOB_OVERHEAD);
-    let at = 0;
-    for (let i = 0; i < pieces; i++) {
-      const sealed = seal(this.#accountKey, `blob:${id}:${i}:${i === pieces - 1 ? 1 : 0}`, bytes.subarray(i * BLOB_CHUNK, (i + 1) * BLOB_CHUNK));
-      out.set(sealed, at);
-      at += sealed.length;
-    }
-    return out;
+    return sealBlob(this.#accountKey, id, bytes);
   }
 
-  /** The reverse of `sealBlob`. Null if any piece is wrong, missing or out of place. */
+  /** Return null when a file chunk fails authentication. */
   async openBlob(id: string, bytes: Uint8Array): Promise<Uint8Array | null> {
     await sodium.ready;
     if (!this.#accountKey) throw new Error("locked");
-    const stride = BLOB_CHUNK + BLOB_OVERHEAD;
-    const pieces = Math.max(1, Math.ceil(bytes.length / stride));
-    const parts: Uint8Array[] = [];
-    let total = 0;
-    for (let i = 0; i < pieces; i++) {
-      const plain = open(this.#accountKey, `blob:${id}:${i}:${i === pieces - 1 ? 1 : 0}`, bytes.subarray(i * stride, (i + 1) * stride));
-      if (!plain) return null;
-      parts.push(plain);
-      total += plain.length;
-    }
-    const out = new Uint8Array(total);
-    let at = 0;
-    for (const p of parts) {
-      out.set(p, at);
-      at += p.length;
-    }
-    return out;
+    return openBlob(this.#accountKey, id, bytes);
   }
 
-  /** Decrypt many records at once (one trip to the worker). A record that won't open comes back as null. */
+  /** Decrypt records in a single worker request. */
   async openRecords(items: { id: string; ciphertext: string }[]): Promise<(unknown | null)[]> {
     await sodium.ready;
     if (!this.#accountKey) throw new Error("locked");
-    const key = this.#accountKey;
-    return items.map(({ id, ciphertext }) => {
-      const plain = open(key, `record:${id}`, dec(ciphertext));
-      if (!plain) return null;
-      try {
-        return JSON.parse(sodium.to_string(plain));
-      } catch {
-        return null;
-      }
-    });
+    return openRecords(this.#accountKey, items);
   }
 
   // ── View-only sharing ─────────────────────────────────────────────────
@@ -432,13 +251,10 @@ export class Vault {
   /** Open a public link snapshot with the key carried in the URL fragment. */
   async openPublicShare(token: string, keyText: string, ciphertext: string): Promise<unknown> {
     await sodium.ready;
-    const key = dec(keyText);
-    const plain = open(key, `share:${token}`, dec(ciphertext));
-    if (!plain) throw new Error("share_key");
-    return JSON.parse(sodium.to_string(plain));
+    return openPublicShare(token, keyText, ciphertext);
   }
 
-  /** Open an account-granted share with the recipient's keypair and wrapped share key. */
+  /** Open an account-granted share with the recipient's keypair. */
   async openAccountShare(
     wrappedPrivateKey: string,
     publicKey: string,
@@ -448,18 +264,7 @@ export class Vault {
   ): Promise<unknown> {
     await sodium.ready;
     if (!this.#accountKey) throw new Error("locked");
-    const privateKey = open(this.#accountKey, "private-key", dec(wrappedPrivateKey));
-    if (!privateKey) throw new Error("share_key");
-    try {
-      const key = sodium.crypto_box_seal_open(dec(wrappedShareKey), dec(publicKey), privateKey);
-      const plain = open(key, `share:${token}`, dec(ciphertext));
-      if (!plain) throw new Error("share_key");
-      return JSON.parse(sodium.to_string(plain));
-    } catch {
-      throw new Error("share_key");
-    } finally {
-      sodium.memzero(privateKey);
-    }
+    return openAccountShare(this.#accountKey, wrappedPrivateKey, publicKey, wrappedShareKey, token, ciphertext);
   }
 
   /** Forget everything. */
@@ -485,18 +290,8 @@ export class Vault {
   /** Take an account key another prefill app handed over, if it opens this account's wrapped private key. */
   async adoptAccountKey(encoded: string, wrappedPrivateKey: string): Promise<boolean> {
     await sodium.ready;
-    let key: Uint8Array;
-    try {
-      key = dec(encoded);
-    } catch {
-      return false;
-    }
-    const check = key.length === 32 ? open(key, "private-key", dec(wrappedPrivateKey)) : null;
-    if (!check) {
-      sodium.memzero(key);
-      return false;
-    }
-    sodium.memzero(check);
+    const key = readAccountKey(encoded, wrappedPrivateKey);
+    if (!key) return false;
     if (this.#accountKey) sodium.memzero(this.#accountKey);
     this.#accountKey = key;
     return true;

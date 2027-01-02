@@ -1,0 +1,64 @@
+.prefill-motion-setting {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:10px; padding:14px 18px; font-size:14px; font-weight:500;
+  border-bottom:1px solid color-mix(in srgb,currentColor 14%,transparent);
+}
+.prefill-motion-setting small { display:block; font-size:12px; font-weight:400; opacity:.72; margin-top:3px }
+.prefill-motion-select { position:relative; display:inline-flex; align-items:center }
+.prefill-motion-select > select {
+  appearance:none; background:transparent; font:inherit; color:inherit; min-height:34px;
+  border:1px solid color-mix(in srgb,currentColor 35%,transparent); border-radius:6px;
+  padding:4px 30px 4px 10px; cursor:pointer;
+}
+.prefill-motion-select > svg { position:absolute; right:9px; pointer-events:none }
+@keyframes pf-appear { from { opacity:0; scale:.98 } }
+@keyframes pf-rise { from { opacity:0; translate:0 8px } }
+@keyframes pf-sheet { from { opacity:.4; translate:0 32px } 76% { translate:0 -2px } }
+@keyframes pf-check { from { scale:.74 } 65% { scale:1.1 } }
+@keyframes pf-meter { from { scale:0 1 } }
+@keyframes pf-pulse { 50% { opacity:.48 } }
+@keyframes pf-confirm { from { background-color:color-mix(in srgb,#36ad69 23%,transparent) } }
+@keyframes pf-draw { from { stroke-dashoffset:24 } }
+@layer prefill-motion {
+  :root { --pf-curve:cubic-bezier(.2,.8,.2,1); --pf-fast:140ms; --pf-medium:220ms }
+  :root[data-motion="subtle"] { --pf-fast:80ms; --pf-medium:110ms }
+  :where(button, [role="button"], .app-rail-item, [role="switch"], [role="tab"]) {
+    transition:scale 100ms, background-color var(--pf-fast), color var(--pf-fast), border-color var(--pf-fast);
+  }
+  :where([role="menu"], .context-menu, .palette-box, .dialog-notch, .code-modal, .bk-dialog, [role="tooltip"], .popover, .dv-editor) {
+    animation:pf-appear var(--pf-fast) var(--pf-curve);
+  }
+  :where(.toast, .upload-toast, .sheet-toast, .dv-note, .response-output, .response-steps) {
+    animation:pf-rise var(--pf-medium) var(--pf-curve);
+  }
+  :where(.phone-sheet,.phone-more-sheet > div) { animation:pf-sheet 280ms var(--pf-curve) }
+  :where(.account-plan-meter > *) { transform-origin:left; animation:pf-meter 380ms var(--pf-curve); transition:width 280ms }
+  :where(.code-file-entry svg, [aria-expanded] > svg) { transition:rotate var(--pf-fast), transform var(--pf-fast) }
+  :where(.code-review-loading,.code-tool-activity,.skeleton) { animation:pf-pulse 1.4s ease-in-out infinite }
+  :where(.dv-body) { animation:pf-rise var(--pf-medium) var(--pf-curve) }
+  :where(.dv-focused, .response-step[data-completed]) { animation:pf-confirm 550ms ease-out }
+  :where(.response-step[data-completed] .response-step-toggle > svg:first-child, .response-copy-btn[data-copied] svg) path {
+    stroke-dasharray:24; animation:pf-draw 250ms ease-out;
+  }
+  html[data-motion="full"] :where(button:enabled, .app-rail-item):active { scale:.975 }
+  html[data-motion="full"] :where(input:is([type="checkbox"],[type="radio"]):checked:focus, .app-rail-item.is-active .app-rail-tile) {
+    animation:pf-check 200ms var(--pf-curve);
+  }
+}
+html:not([data-motion="full"]) .prefill-particles, html[data-motion="subtle"] .task-burst, html[data-motion="reduced"] .task-burst { display:none !important }
+html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-motion="reduced"] *::after {
+  animation-duration:.01ms !important; animation-delay:0s !important; animation-iteration-count:1 !important;
+  transition-duration:0s !important; transition-delay:0s !important; scroll-behavior:auto !important;
+}
+html[data-motion] [role="switch"] > span[aria-hidden], html[data-motion] [role="switch"]::after {
+  transition:left var(--pf-medium) var(--pf-curve), background-color var(--pf-fast), scale var(--pf-fast);
+}
+html[data-motion="full"] [role="switch"]:active > span[aria-hidden],
+html[data-motion="full"] [role="switch"]:active::after { scale:1.12 .95 }
+html[data-motion="full"] :is(.home-empty-mark, .bk-empty > svg, .task-empty > [aria-hidden]) { animation:pf-rise 240ms var(--pf-curve) }
+html[data-motion="full"] :is(.dv-hunk-actions,.dv-hunk) { animation:pf-appear 180ms var(--pf-curve) }
+html.prefill-theme-changing, html.prefill-theme-changing :is(body,main,aside,nav,header,footer,.sheet,.note-paper,.app-rail) {
+  transition:background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+html[data-motion="reduced"] [role="switch"]::after,
+html[data-motion="reduced"] [role="switch"] > span[aria-hidden] { transition:none }

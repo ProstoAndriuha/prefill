@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { dueLabel, durationLabel, timeLabel } from "./dates";
 import { Bell, CalendarDays, Clock, FolderSmall, Hourglass, Paperclip, PriorityBars, Repeat, Tick } from "./pixels";
 import { repeatLabel } from "./when";
@@ -31,6 +31,19 @@ export const TaskRow = memo(function TaskRow({ task, ctx }: { task: Entry<Task>;
   const t = task.data;
   const done = t.done !== null;
   const justDone = done && ctx.recent.has(task.id);
+  const wasDone = useRef(done);
+  const [undoing, setUndoing] = useState(false);
+  useEffect(() => {
+    const undone = wasDone.current && !done;
+    wasDone.current = done;
+    if (!undone) {
+      if (done) setUndoing(false);
+      return;
+    }
+    setUndoing(true);
+    const timer = setTimeout(() => setUndoing(false), 220);
+    return () => clearTimeout(timer);
+  }, [done]);
   const late = !done && t.due !== null && t.due < ctx.today;
   const subDone = t.subtasks.filter((s) => s.done).length;
   const list = ctx.hideList ? null : ctx.listName(t.list);
@@ -39,6 +52,7 @@ export const TaskRow = memo(function TaskRow({ task, ctx }: { task: Entry<Task>;
       className="task-row"
       data-selected={ctx.selected === task.id}
       data-done={done}
+      data-undoing={undoing && !done || undefined}
       data-task={task.id}
       data-just-done={justDone || undefined}
       onPointerDown={() => ctx.onSelect(task.id)}
@@ -63,7 +77,7 @@ export const TaskRow = memo(function TaskRow({ task, ctx }: { task: Entry<Task>;
         className="min-w-0 flex-1 cursor-pointer [overflow-wrap:anywhere] bg-transparent py-2 text-left text-[14.5px] leading-[1.35] md:py-0 max-md:text-[15px]"
         onClick={() => ctx.onOpen(task.id)}
       >
-        <span className={justDone ? "strike" : done ? "struck" : ""}>{t.title || "Untitled"}</span>
+        <span className={justDone ? "strike" : done ? "struck" : undoing ? "unstrike" : ""}>{t.title || "Untitled"}</span>
         {/* On phones the details sit under the title. */}
         <Meta task={task} ctx={ctx} list={list} late={late} subDone={subDone} justDone={justDone} className="mt-1 flex md:hidden" />
       </button>
@@ -88,7 +102,7 @@ function Meta({ task, ctx, list, late, subDone, justDone, className }: { task: E
   return (
     <span className={`items-center gap-1.5 whitespace-nowrap font-mono text-[11.5px] text-muted md:ml-auto max-md:flex-wrap max-md:gap-1.5 ${className}`}>
       {showDue && (
-        <span className={`meta-pill due ${late ? "late" : ""}`} title={late ? `Overdue: was due ${dueLabel(t.due!, ctx.today)}` : `Due ${dueLabel(t.due!, ctx.today)}`}>
+        <span key={t.due} className={`meta-pill due ${late ? "late" : ""}`} title={late ? `Overdue: was due ${dueLabel(t.due!, ctx.today)}` : `Due ${dueLabel(t.due!, ctx.today)}`}>
           <CalendarDays size={11} />
           {late ? `Overdue · ${dueLabel(t.due!, ctx.today)}` : dueLabel(t.due!, ctx.today)}
         </span>
@@ -100,7 +114,7 @@ function Meta({ task, ctx, list, late, subDone, justDone, className }: { task: E
         </span>
       )}
       {t.priority > 0 && (
-        <span className="meta-pill priority" data-level={t.priority} title={`Priority ${t.priority} of 3`}>
+        <span key={t.priority} className="meta-pill priority" data-level={t.priority} title={`Priority ${t.priority} of 3`}>
           <PriorityBars level={t.priority} size={11} />P{t.priority}
         </span>
       )}
@@ -111,7 +125,7 @@ function Meta({ task, ctx, list, late, subDone, justDone, className }: { task: E
         </span>
       )}
       {t.repeat && (
-        <span className="meta-pill repeat" title={`Repeats ${repeatLabel(t.repeat, t.due)}`} aria-label="Repeats">
+        <span key={repeatLabel(t.repeat, t.due)} className="meta-pill repeat" title={`Repeats ${repeatLabel(t.repeat, t.due)}`} aria-label="Repeats">
           <Repeat size={11} />
         </span>
       )}

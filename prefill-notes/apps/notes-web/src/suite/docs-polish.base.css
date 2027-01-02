@@ -1,0 +1,297 @@
+/* Google Docs-grade typography, popovers, tables, layout blocks, dark-mode contrast, and print fidelity. */
+
+/* ── Page Setup CSS variables & dynamic ruler ── */
+.suite .paperdesk .doc-sheet {
+  --page-width: 816px;
+  --page-min-height: 1056px;
+  --page-pad-top: 96px;
+  --page-pad-right: 96px;
+  --page-pad-bottom: 96px;
+  --page-pad-left: 96px;
+  width: min(var(--page-width), calc(100% - 36px));
+}
+.suite .paperdesk .doc-sheet > article {
+  min-height: var(--page-min-height);
+  padding: var(--page-pad-top) var(--page-pad-right) var(--page-pad-bottom) var(--page-pad-left);
+}
+.suite .doc-ruler-margin--left {
+  width: var(--page-pad-left);
+  flex: none;
+}
+.suite .doc-ruler-margin--right {
+  width: var(--page-pad-right);
+  flex: none;
+}
+
+/* ── Single crisp Google-Docs toolbar row (wraps gracefully if narrow) ── */
+.suite[data-editing="docs"] .doc-tools:not(.doc-tools-compact) {
+  gap: 2px;
+  padding: 4px 8px !important;
+  border-radius: 22px;
+  min-height: 40px;
+}
+.suite .doc-tools .doc-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  flex: none;
+}
+.suite .doc-tools .doc-font-select {
+  max-width: 132px;
+  min-width: 96px;
+  height: 28px;
+  min-height: 28px !important;
+  padding: 0 24px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--edit-ink);
+  font: 500 12.5px var(--font-sans);
+  cursor: pointer;
+}
+.suite .doc-tools .doc-font-select:hover,
+.suite .doc-tools .doc-font-select:focus {
+  background-color: var(--edit-hover);
+  border-color: var(--edit-line);
+}
+.suite .doc-style-dropdown {
+  max-width: 120px;
+  min-width: 102px;
+  height: 28px;
+  min-height: 28px !important;
+  padding: 0 24px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--edit-ink);
+  font: 500 12.5px var(--font-sans);
+  cursor: pointer;
+}
+.suite .doc-style-dropdown:hover,
+.suite .doc-style-dropdown:focus {
+  background-color: var(--edit-hover);
+  border-color: var(--edit-line);
+}
+
+/* Font size stepper */
+.suite .doc-size-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 28px;
+  border-radius: 6px;
+}
+.suite .doc-size-stepper button {
+  width: 22px !important;
+  min-width: 22px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  border: 0;
+  border-radius: 4px !important;
+  background: transparent;
+  color: var(--edit-ink);
+  font: 500 15px/1 var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.suite .doc-size-stepper button:hover {
+  background: var(--edit-hover);
+}
+.suite .doc-size-stepper input {
+  width: 40px !important;
+  min-width: 40px !important;
+  height: 24px;
+  padding: 0 2px !important;
+  border: 1px solid var(--edit-line);
+  border-radius: 4px;
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  text-align: center;
+  font: 500 12px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.suite .doc-size-stepper input:focus {
+  outline: 2px solid var(--edit-accent);
+  outline-offset: -1px;
+}
+
+/* Color / highlight / icon toolbar buttons */
+.suite .doc-color-btn {
+  display: inline-flex !important;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 30px !important;
+  min-width: 30px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 2px 0 !important;
+  border: 0;
+  border-radius: 6px !important;
+  background: transparent;
+  color: var(--edit-ink);
+  position: relative;
+  gap: 0;
+}
+.suite .doc-color-btn:hover,
+.suite .doc-color-btn[aria-expanded="true"] {
+  background: var(--edit-hover);
+}
+.suite .doc-color-glyph {
+  font: 600 14px/1.05 var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.suite .doc-color-bar {
+  width: 16px;
+  height: 3px;
+  border-radius: 1px;
+  margin-top: 1px;
+}
+.suite .doc-tool-icon {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 28px !important;
+  min-width: 28px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+}
+.suite .doc-tools:not(.doc-tools-compact) > button,
+.suite .doc-tools:not(.doc-tools-compact) .doc-quick button {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  border-radius: 6px;
+}
+
+/* ── Popovers (color, highlight, spacing) ── */
+.suite .doc-pop {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 60;
+  min-width: 216px;
+  padding: 10px;
+  border: 1px solid var(--edit-line);
+  border-radius: 10px;
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.suite .doc-pop--right {
+  left: auto;
+  right: 0;
+}
+.suite .doc-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font: 600 11px var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--edit-muted);
+}
+.suite .doc-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 22px);
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.suite .doc-swatch {
+  width: 22px !important;
+  min-width: 22px !important;
+  height: 22px !important;
+  min-height: 22px !important;
+  padding: 0 !important;
+  border: 1px solid rgba(128, 128, 128, 0.35) !important;
+  border-radius: 50% !important;
+  cursor: pointer;
+  transition: transform 80ms ease;
+}
+.suite .doc-swatch:hover {
+  transform: scale(1.15);
+  border-color: var(--edit-ink) !important;
+}
+.suite .doc-swatch.on {
+  outline: 2px solid var(--edit-accent);
+  outline-offset: 1px;
+}
+.suite .doc-color-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--edit-line);
+}
+.suite .doc-color-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 12px var(--font-sans);
+  color: var(--edit-ink);
+  cursor: pointer;
+  flex: 1;
+}
+.suite .doc-color-custom input[type="color"] {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--edit-line);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.suite .doc-pop-reset {
+  height: 26px !important;
+  min-height: 26px !important;
+  width: auto !important;
+  padding: 0 9px !important;
+  border: 1px solid var(--edit-line) !important;
+  border-radius: 6px !important;
+  background: transparent;
+  color: var(--edit-ink);
+  font: 500 12px var(--font-sans);
+  cursor: pointer;
+}
+.suite .doc-pop-reset:hover {
+  background: var(--edit-hover);
+}
+.suite .doc-spacing-pop {
+  min-width: 224px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.suite .doc-spacing-pop button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100% !important;
+  min-height: 32px !important;
+  height: auto !important;
+  padding: 5px 10px !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: transparent;
+  color: var(--edit-ink);
+  font: 400 13px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.suite .doc-spacing-pop button:hover {
+  background: var(--edit-hover);
+}
+.suite .doc-spacing-pop button[aria-checked="true"] {
+  background: var(--edit-tint);
+  color: var(--edit-accent);
+  font-weight: 500;
+}

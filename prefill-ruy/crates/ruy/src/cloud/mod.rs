@@ -1,8 +1,11 @@
 pub mod daemon;
+pub mod files;
 pub mod git_ops;
 pub mod ports;
+pub mod preview;
 pub mod protocol;
 pub mod runner;
+pub mod terminal;
 pub mod ws;
 
 use crate::cli::CliArgs;
