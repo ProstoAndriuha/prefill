@@ -1,5 +1,6 @@
 export interface TurnChange {
   path: string;
+  countsUnknown?: boolean;
   additions: number;
   deletions: number;
 }
@@ -81,4 +82,27 @@ export function recordedChanges(tools: { title?: string; body: string; status?: 
     finishFile();
   }
   return Array.from(files.values());
+}
+
+// The cloud runner can acknowledge an edit without returning a unified diff.
+export function turnEdits(tools: {title?: string; body: string; status?: string}[]) {
+  const changes = recordedChanges(tools);
+  const paths = new Set(changes.map(c => c.path));
+  const patches = tools.filter(tool => recordedChanges([tool]).length).map(tool => tool.body);
+  for (const tool of tools) {
+    if (tool.status !== "ok") continue;
+    const match = tool.title === "edit_file"
+      ? /^edited (.+) \((?:(?:exact|trimmed) match at line \d+|replaced \d+ occurrences)\)$/.exec(tool.body.trim())
+      : tool.title === "write_file" ? /^wrote \d+ bytes \(\d+ lines\) to (.+)$/.exec(tool.body.trim()) : null;
+    const path = match?.[1].replace(/^\.\//, "");
+    if (!path || path.startsWith("/") || path.split("/").includes("..")) continue;
+    if (paths.has(path)) {
+      const change = changes.find(c => c.path === path);
+      if (change) change.countsUnknown = true;
+    } else {
+      changes.push({path, additions: 0, deletions: 0, countsUnknown: true});
+      paths.add(path);
+    }
+  }
+  return { changes, patches };
 }

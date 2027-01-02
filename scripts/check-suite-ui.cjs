@@ -1,10 +1,14 @@
 // Local preview only. Set PLAYWRIGHT_MODULE to a Playwright installation.
 // Optional AXE_SCRIPT points to axe.min.js. Run with TEST_BUCKET=1.
 const assert = require("node:assert/strict");
+const previewPort = Number(process.env.PREFILL_PREVIEW_PORT || 19405);
+if (!Number.isInteger(previewPort) || previewPort < 1 || previewPort > 65535) {
+  throw Error("PREFILL_PREVIEW_PORT must be a valid local port");
+}
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const { mkdirSync } = require("node:fs");
 if (process.env.TEST_BUCKET !== "1") throw Error("Use the disposable local preview with TEST_BUCKET=1");
-const base = "http://127.0.0.1:19405";
+const base = "http://127.0.0.1:" + previewPort;
 const apps = ["Notes", "Journal", "Tasks", "Drive", "Docs", "Sheets", "Books"];
 const widths = [320, 390, 768, 1280];
 const out = process.env.UI_SCREENSHOTS;

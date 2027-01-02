@@ -10,31 +10,18 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
     accounts::{self, db_error, Identity},
     usage,
-    util::{b64_decode, b64_encode, ApiError},
+    util::{b64_decode, ApiError},
     AppState,
 };
 
-/// A sanity bound on one write, not a product limit: what a person may keep is their plan's storage.
-pub const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
-/// A 24-byte nonce plus a 16-byte tag is the least any sealed record can be.
-const MIN_RECORD_BYTES: usize = 40;
-const PAGE_DEFAULT: i64 = 100;
-const PAGE_MAX: i64 = 500;
-
-#[derive(Deserialize)]
-pub struct PutRequest {
-    category: Option<String>,
-    /// The version this edit started from; 0 to create.
-    base_version: i32,
-    ciphertext: String,
-}
+pub use prefill_backend::records::{DeleteQuery, ListQuery, ListResponse, PutRequest, RecordOut, MAX_RECORD_BYTES};
+use prefill_backend::records::{existing, next_version, VersionError, MIN_RECORD_BYTES};
 
 #[derive(Serialize)]
 pub struct PutResponse {
@@ -43,45 +30,6 @@ pub struct PutResponse {
     /// Everything stored across prefill after this write, so the UI can update its bar.
     /// Missing when the account service couldn't be asked just now.
     storage_used_bytes: Option<i64>,
-}
-
-#[derive(Deserialize)]
-pub struct DeleteQuery {
-    base_version: i32,
-}
-
-#[derive(Deserialize)]
-pub struct ListQuery {
-    #[serde(default)]
-    since: i64,
-    limit: Option<i64>,
-}
-
-#[derive(FromRow)]
-struct RecordRow {
-    id: Uuid,
-    version: i32,
-    seq: i64,
-    deleted: bool,
-    ciphertext: Vec<u8>,
-}
-
-#[derive(Serialize)]
-pub struct RecordOut {
-    id: Uuid,
-    version: i32,
-    seq: i64,
-    deleted: bool,
-    /// Empty for a deleted record.
-    ciphertext: String,
-}
-
-#[derive(Serialize)]
-pub struct ListResponse {
-    records: Vec<RecordOut>,
-    /// Ask for `since=next` to continue.
-    next: i64,
-    more: bool,
 }
 
 /// Writes need a verified account and are rate limited per user.
@@ -93,24 +41,6 @@ pub(crate) fn check_can_write(state: &AppState, user: &Identity) -> Result<(), A
         return Err(ApiError::RATE_LIMITED);
     }
     Ok(())
-}
-
-struct Existing {
-    version: i32,
-    size: i64,
-    deleted: bool,
-}
-
-async fn existing(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, user_id: Uuid, id: Uuid) -> Result<Option<Existing>, ApiError> {
-    let row = sqlx::query_as::<_, (i32, i32, bool)>(
-        "SELECT version, octet_length(ciphertext), deleted FROM records WHERE user_id = $1 AND id = $2 FOR UPDATE",
-    )
-    .bind(user_id)
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(db_error)?;
-    Ok(row.map(|(version, size, deleted)| Existing { version, size: size as i64, deleted }))
 }
 
 pub async fn put(
@@ -130,34 +60,20 @@ pub async fn put(
 
     let mut tx = state.db.begin().await.map_err(db_error)?;
     usage::lock_user(&mut tx, user.id).await?;
-    let old = existing(&mut tx, user.id, id).await?;
-    let (old_size, next_version) = match &old {
-        None if req.base_version == 0 => (0, 1),
-        Some(o) if o.deleted => return Err(ApiError(StatusCode::GONE, "record_deleted")),
-        Some(o) if o.version == req.base_version => (o.size, o.version + 1),
-        _ => return Err(ApiError(StatusCode::CONFLICT, "version_conflict")),
-    };
+    let old = existing(&mut tx, user.id, id).await.map_err(db_error)?;
+    let (old_size, next_version) = next_version(old.as_ref(), req.base_version).map_err(|e| match e {
+        VersionError::Deleted => ApiError(StatusCode::GONE, "record_deleted"),
+        VersionError::Conflict => ApiError(StatusCode::CONFLICT, "version_conflict"),
+    })?;
     let delta = new_size - old_size;
     // Growing needs room on the plan first; shrinking is always allowed, so a full
     // account can always free space.
     let reserved = usage::reserve(&state, user.id, delta).await?;
 
     let written = async {
-        let seq: i64 = sqlx::query_scalar(
-            "INSERT INTO records (user_id, id, version, seq, ciphertext, storage_class)
-             VALUES ($1, $2, $3, nextval('record_seq'), $4, $5)
-             ON CONFLICT (user_id, id) DO UPDATE
-                 SET version = EXCLUDED.version, seq = EXCLUDED.seq,
-                     storage_class = EXCLUDED.storage_class, ciphertext = EXCLUDED.ciphertext, updated_at = now()
-             RETURNING seq",
-        )
-        .bind(user.id)
-        .bind(id)
-        .bind(next_version)
-        .bind(&ciphertext)
-        .bind(match req.category.as_deref() { Some("trash") => 0i16, Some("file") => 1, _ => 2 })
-        .fetch_one(&mut *tx)
-        .await?;
+        let seq = prefill_backend::records::put(
+            &mut tx, user.id, id, next_version, &ciphertext, req.category.as_deref(),
+        ).await?;
         tx.commit().await?;
         Ok::<_, sqlx::Error>(seq)
     }
@@ -188,7 +104,7 @@ pub async fn delete(
     }
     let mut tx = state.db.begin().await.map_err(db_error)?;
     usage::lock_user(&mut tx, user.id).await?;
-    let Some(old) = existing(&mut tx, user.id, id).await? else {
+    let Some(old) = existing(&mut tx, user.id, id).await.map_err(db_error)? else {
         return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
     };
     if old.deleted {
@@ -198,15 +114,7 @@ pub async fn delete(
     if old.version != q.base_version {
         return Err(ApiError(StatusCode::CONFLICT, "version_conflict"));
     }
-    let seq: i64 = sqlx::query_scalar(
-        "UPDATE records SET version = version + 1, seq = nextval('record_seq'), deleted = true,
-                            ciphertext = ''::bytea, updated_at = now()
-         WHERE user_id = $1 AND id = $2 RETURNING seq",
-    )
-    .bind(user.id)
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await
+    let seq = prefill_backend::records::tombstone(&mut tx, user.id, id).await
     .map_err(db_error)?;
     // A deleted task never reminds anyone.
     sqlx::query("DELETE FROM reminders WHERE user_id = $1 AND record_id = $2")
@@ -226,32 +134,8 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> Result<Json<ListResponse>, ApiError> {
     let user = accounts::session_user(&state, &headers).await?;
-    let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    // One extra row tells us whether there is another page.
-    let mut rows = sqlx::query_as::<_, RecordRow>(
-        "SELECT id, version, seq, deleted, ciphertext FROM records
-         WHERE user_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
-    )
-    .bind(user.id)
-    .bind(q.since.max(0))
-    .bind(limit + 1)
-    .fetch_all(&state.db)
-    .await
-    .map_err(db_error)?;
-    let more = rows.len() as i64 > limit;
-    rows.truncate(limit as usize);
-    let next = rows.last().map_or(q.since.max(0), |r| r.seq);
-    let records = rows
-        .into_iter()
-        .map(|r| RecordOut {
-            id: r.id,
-            version: r.version,
-            seq: r.seq,
-            deleted: r.deleted,
-            ciphertext: b64_encode(&r.ciphertext),
-        })
-        .collect();
-    Ok(Json(ListResponse { records, next, more }))
+    let page = prefill_backend::records::page(&state.db, user.id, q).await.map_err(db_error)?;
+    Ok(Json(page))
 }
 
 /// Resolve an attachment reference using the same account boundary as list.
@@ -261,20 +145,9 @@ pub async fn one(
     Path(id): Path<Uuid>,
 ) -> Result<Json<RecordOut>, ApiError> {
     let user = accounts::session_user(&state, &headers).await?;
-    let r = sqlx::query_as::<_, RecordRow>(
-        "SELECT id, version, seq, deleted, ciphertext FROM records WHERE user_id=$1 AND id=$2 AND NOT deleted",
-    )
-    .bind(user.id)
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(db_error)?
-    .ok_or(ApiError(StatusCode::NOT_FOUND, "not_found"))?;
-    Ok(Json(RecordOut {
-        id,
-        version: r.version,
-        seq: r.seq,
-        deleted: false,
-        ciphertext: b64_encode(&r.ciphertext),
-    }))
+    let record = prefill_backend::records::one(&state.db, user.id, id)
+        .await
+        .map_err(db_error)?
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "not_found"))?;
+    Ok(Json(record))
 }

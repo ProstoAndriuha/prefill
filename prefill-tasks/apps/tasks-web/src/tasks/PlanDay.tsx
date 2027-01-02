@@ -1,17 +1,10 @@
+import { Check } from "./PlanCheck";
 import { useMemo, useState } from "react";
 import { TaskDialog } from "./TaskDialog";
 import { addDays, dueLabel, durationLabel, timeLabel } from "./dates";
 import { parseHM, planDay, toHM, type PlanPrefs } from "./plan";
 import type { Entry, List, Prefs, Task } from "./types";
-
-const HALF_HOURS = (from: number, to: number) => Array.from({ length: (to - from) / 30 + 1 }, (_, i) => toHM(from + i * 30));
-const STARTS = HALF_HOURS(6 * 60, 22 * 60);
-const ENDS = HALF_HOURS(12 * 60, 23 * 60 + 30);
-const LUNCH_TIMES = HALF_HOURS(11 * 60, 15 * 60);
-const LUNCH_MINUTES = [15, 20, 30, 45, 60];
-const BREAK_MINUTES = [0, 5, 10, 15, 20];
-
-const roundUp30 = (min: number) => Math.ceil(min / 30) * 30;
+import { STARTS, ENDS, LUNCH_TIMES, LUNCH_MINUTES, BREAK_MINUTES, roundUp30 } from "./planOptions";
 
 /**
  * Plan my day: pick tasks and lay them out inside the working day.
@@ -296,13 +289,5 @@ export function PlanDay({
         </button>
       </div>
     </TaskDialog>
-  );
-}
-
-function Check() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 8 8" aria-hidden shapeRendering="crispEdges">
-      <path d="M1 4h1v1H1zM2 5h1v1H2zM3 4h1v1H3zM4 3h1v1H4zM5 2h1v1H5zM6 1h1v1H6z" fill="#0b0b0b" />
-    </svg>
   );
 }

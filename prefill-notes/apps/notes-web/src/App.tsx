@@ -214,6 +214,7 @@ function Main({ Shell }: { Shell: ComponentType<ShellProps> }) {
         <>
           <div style={inSecurity ? { display: "none" } : { display: "contents" }} aria-hidden={inSecurity || undefined}>
             <Suspense fallback={<Loading label="Opening" />}><Shell
+              key={me.user.id}
               me={me}
               onLogout={logout}
               onOpenSecurity={(to) => (setSection(to), setView("security"))}

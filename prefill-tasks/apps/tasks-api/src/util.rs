@@ -68,6 +68,7 @@ impl RateLimiter {
     }
 }
 
+#[cfg(test)]
 pub fn b64_encode(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }

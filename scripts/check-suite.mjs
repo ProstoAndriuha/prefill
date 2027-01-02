@@ -1,7 +1,8 @@
 // Verify the public route contract on a local preview or a Docker rehearsal.
 import assert from "node:assert/strict";
-const port = process.argv[2] ?? "19405";
+const port = process.argv[2] ?? process.env.PREFILL_PREVIEW_PORT ?? "19405";
 assert.match(port, /^\d{1,5}$/);
+assert.ok(Number(port) >= 1024 && Number(port) <= 65534, "Invalid local preview port");
 const origin = "http://127.0.0.1:" + port;
 
 async function check(path, expected) {

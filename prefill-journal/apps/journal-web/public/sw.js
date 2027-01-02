@@ -32,26 +32,13 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== location.origin || (!url.pathname.startsWith(BASE) && !sharedAsset)) return;
   if (url.pathname.startsWith(BASE + "api/") || url.pathname.startsWith(BASE + "bugs/")) return;
 
-  // Page loads: serve the cached app shell immediately (stale-while-revalidate) while
-  // refreshing from the network in the background so deploys roll out automatically.
+  // A cached shell pins the entire tab to an older set of JS and CSS.
+  // Keep the install-time shell paired with its precached assets for offline use.
   if (req.mode === "navigate") {
     e.respondWith(
-      caches.open(SHELL).then(async (cache) => {
-        const hit = await cache.match(SHELL_KEY);
-        const fresh = fetch(req).then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            copy.text().then((html) => {
-              if (html.includes('name="prefill-app"')) cache.put(SHELL_KEY, new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
-            });
-          }
-          return res;
-        });
-        if (hit) {
-          e.waitUntil(fresh.catch(() => {}));
-          return hit;
-        }
-        return fresh.catch(() => Response.error());
+      fetch(req, { cache: "no-store" }).catch(async () => {
+        const cache = await caches.open(SHELL);
+        return (await cache.match(SHELL_KEY)) || Response.error();
       }),
     );
     return;

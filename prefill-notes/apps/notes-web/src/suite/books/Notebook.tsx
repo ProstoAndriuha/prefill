@@ -1,3 +1,4 @@
+import { ChevronDown } from "../../../../../../prefill-web/src/shared/ChevronDown";
 import { useState, useRef, useLayoutEffect } from "react";
 import { download, type Item } from "../storage";
 import { noteNumbers, readingOrder, bookKey, title, colors, tags, type Mark } from "./model";
@@ -81,22 +82,22 @@ export function Notebook({
       />
       <div className="bk-line">
         {!edit && (
-          <select aria-label="Book" value={file} onChange={(e) => filter(e.target.value)}>
+          <span className="reading-select"><select aria-label="Book" value={file} onChange={(e) => filter(e.target.value)}>
             <option value="">All books</option>
             {items.map((i) => (
               <option key={bookKey(i)} value={bookKey(i)}>
                 {title(i, lib.books.get(bookKey(i)))}
               </option>
             ))}
-          </select>
+          </select><ChevronDown /></span>
         )}
-        <select aria-label="Tag" value={tag} onChange={(e) => chooseTag(e.target.value)}>
+        <span className="reading-select"><select aria-label="Tag" value={tag} onChange={(e) => chooseTag(e.target.value)}>
           <option value="">All tags</option>
           {[...new Set(all.flatMap(({ m }) => tags(m.tags)))].map((t) => (
             <option key={t}>{t}</option>
           ))}
-        </select>
-        <select aria-label="Location" value={page} onChange={(e) => choosePage(e.target.value)}>
+        </select><ChevronDown /></span>
+        <span className="reading-select"><select aria-label="Location" value={page} onChange={(e) => choosePage(e.target.value)}>
           <option value="">All locations</option>
           {[...new Set(all.map(({ m }) => m.page + 1))]
             .sort((a, b) => a - b)
@@ -105,21 +106,21 @@ export function Notebook({
                 Page / section {n}
               </option>
             ))}
-        </select>
-        <select aria-label="Mark type" value={kind} onChange={(e) => setKind(e.target.value)}>
+        </select><ChevronDown /></span>
+        <span className="reading-select"><select aria-label="Mark type" value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="">All marks</option>
           {[...new Set(all.map((x) => x.m.kind))].map((k) => (
             <option key={k}>{k}</option>
           ))}
-        </select>
-        <select aria-label="Color" value={color} onChange={(e) => paint(e.target.value)}>
+        </select><ChevronDown /></span>
+        <span className="reading-select"><select aria-label="Color" value={color} onChange={(e) => paint(e.target.value)}>
           <option value="">All colors</option>
           {Object.entries(colors).map(([k, v]) => (
             <option key={k} value={v}>
               {k}
             </option>
           ))}
-        </select>
+        </select><ChevronDown /></span>
         <label className="bk-review-filter">
           <input
             type="checkbox"

@@ -10,6 +10,7 @@ keywords = ["ai", "agent", "cli", "coding-agent", "tui"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
+base64 = "0.22"
 crossterm.workspace = true
 futures-util.workspace = true
 libc.workspace = true
@@ -21,5 +22,4 @@ thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 
-[dev-dependencies]
 tempfile.workspace = true

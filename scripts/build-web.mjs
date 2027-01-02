@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
-const products = ["notes", "drive", "docs", "sheets", "books", "journal", "tasks", "code"];
+import { products, publicSource } from "./product-public.mjs";
 const landings = ["notes", "journal", "tasks"];
 const env = { ...process.env };
 for (const product of landings) {
@@ -37,7 +37,7 @@ function offlineFiles(product) {
       if (/suite\/books\/(Books|Reader|export)\.tsx?$/.test(key)) visit(key);
       if (/assets\/(crypto\.worker|pdf\.worker)/.test(manifest[key].file)) visit(key);
     }
-    for(const icon of ["favicon.svg","apple-touch-icon.png","manifest.webmanifest"])files.add("/books/"+icon);
+    for (const icon of ["favicon.svg", "apple-touch-icon.png", "manifest.webmanifest"]) files.add("/books/" + icon);
   }
   if (product === "notes") {
     const shell = Object.keys(manifest).find((key) => key.endsWith("/notes-web/src/screens/Shell.tsx"));
@@ -56,7 +56,7 @@ function offlineFiles(product) {
 }
 rmSync("dist/app/.vite", { recursive: true, force: true });
 for (const product of products) {
-  const source = ["drive", "docs", "sheets", "books", "code"].includes(product) ? "notes" : product;
+  const source = publicSource(product);
   cpSync(`prefill-${source}/apps/${source}-web/public`, `dist/app/${product}`, {
     recursive: true,
     filter: (path) => product === "books" || !path.endsWith("/free-books"),
@@ -66,12 +66,11 @@ for (const product of products) {
   if (source !== product) {
     copyFileSync(`dist/app/${product}/manifest-${product}.webmanifest`, `dist/app/${product}/manifest.webmanifest`);
   }
-  if (products.includes(product)) {
-    const file = `dist/app/${product}/sw.js`;
-    const files = offlineFiles(product);
-    const version = createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 16);
-    const worker = readFileSync(product==="books" ? "dist/app/books/books-sw.js" : file, "utf8").replace(/const VERSION = "v\d+";/, `const VERSION = "${version}";`);
-    writeFileSync(file, worker + `
+  const file = `dist/app/${product}/sw.js`;
+  const files = offlineFiles(product);
+  const version = createHash("sha256").update(JSON.stringify(files)).digest("hex").slice(0, 16);
+  const worker = readFileSync(product === "books" ? "dist/app/books/books-sw.js" : file, "utf8").replace(/const VERSION = "v\d+";/, `const VERSION = "${version}";`);
+  writeFileSync(file, worker + `
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(ASSETS);
@@ -82,7 +81,6 @@ self.addEventListener("install", (event) => {
   })());
 });
 `);
-  }
 }
 for (const product of landings) {
   const landingEnv = { ...process.env };

@@ -1,6 +1,7 @@
+import { successorId } from "../../../../../prefill-tasks/apps/tasks-web/src/tasks/recurrence.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { persistTaskToggle, successorId, type HomeTaskRec } from "./home-tasks.ts";
+import { persistTaskToggle, type HomeTaskRec } from "./home-tasks.ts";
 
 function routine(overrides: Partial<HomeTaskRec["data"]> = {}): HomeTaskRec {
   return {
@@ -47,7 +48,7 @@ test("completing a repeating task from Home saves the next occurrence first and 
   );
 
   assert.equal(calls.length, 2);
-  const expectedId = await successorId(task.id, task.version);
+  const expectedId = await successorId(task.id, task.data.repeatGeneration);
   assert.match(expectedId, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
   // First write creates the next occurrence.
@@ -98,12 +99,12 @@ test("retrying after the successor saved and the original write failed does not 
   assert.equal(savedIds.size, 1);
 
   // Retry succeeds cleanly despite version_conflict on the already-created successor.
-  const retry = await persistTaskToggle(task, writeRecord, 2000, "2026-12-23");
+  const retry = await persistTaskToggle({ ...task, version: task.version + 1 }, writeRecord, 2000, "2026-12-23");
   assert.equal(savedIds.size, 1);
-  assert.equal(retry.updated.version, 4);
+  assert.equal(retry.updated.version, 5);
   assert.equal(retry.updated.data.done, 2000);
   assert.equal(retry.updated.data.repeat, null);
-  assert.equal(retry.created?.id, await successorId(task.id, task.version));
+  assert.equal(retry.created?.id, await successorId(task.id, task.data.repeatGeneration));
 });
 
 test("a failed successor write leaves the original task untouched", async () => {
@@ -124,7 +125,7 @@ test("a failed successor write leaves the original task untouched", async () => 
     /offline/,
   );
 
-  assert.deepEqual(calls, [await successorId(task.id, task.version)]);
+  assert.deepEqual(calls, [await successorId(task.id, task.data.repeatGeneration)]);
 });
 
 test("non-repeating tasks and tasks past their until date only update the original record", async () => {

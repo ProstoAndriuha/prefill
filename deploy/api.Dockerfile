@@ -5,6 +5,8 @@ COPY prefill-api prefill-api
 COPY service-config service-config
 COPY prefill-accounts/crates prefill-accounts/crates
 COPY prefill-compute prefill-compute
+COPY prefill-backend prefill-backend
+COPY prefill-object-store prefill-object-store
 COPY prefill-accounts/apps/accounts-api prefill-accounts/apps/accounts-api
 COPY prefill-notes/apps/notes-api prefill-notes/apps/notes-api
 COPY prefill-drive/apps/drive-api prefill-drive/apps/drive-api

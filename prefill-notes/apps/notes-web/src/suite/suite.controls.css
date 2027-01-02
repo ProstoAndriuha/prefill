@@ -1,0 +1,191 @@
+
+
+/* ── consistency pass: one height per control group ────────────────── */
+.suite .mast { gap: 8px; padding: 8px 14px; min-height: 54px; }
+.suite .mast > button,
+.suite .mast .settings-btn,
+.suite .mast .logout,
+.suite .mast [aria-haspopup="menu"],
+.suite .share-home {
+  height: 36px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.suite .mast > button { padding: 0 10px; }
+.suite .mast .settings-btn { padding: 0 10px; gap: 6px; }
+.suite .mast .logout { padding: 0 10px; }
+.suite .mast [aria-haspopup="menu"] { margin-left: -4px; padding: 0 8px; }
+.suite .theme-picker { height: 36px; box-sizing: border-box; padding: 0 9px; gap: 6px; }
+.suite .mast .search { height: 36px; box-sizing: border-box; padding: 0 12px; }
+.suite .mast .title { height: 36px; box-sizing: border-box; padding: 0 4px; line-height: 36px; }
+.suite .crumb button,
+.suite .crumb select { height: 34px; min-height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; padding: 0 10px; }
+.suite .rail .new button { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
+.suite .rail nav button,
+.suite .folders button { height: 34px; min-height: 34px; }
+.suite .rail-actions button { height: 36px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
+.suite .doc-tools button[aria-label] {
+  width: 32px; height: 32px; min-width: 0; min-height: 0; padding: 0; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.suite .doc-tools button:not([aria-label]) { height: 32px; min-height: 0; padding: 0 10px; box-sizing: border-box; display: inline-flex; align-items: center; }
+.suite .sheet-actions select,
+.suite .sheet-actions button { height: 34px; min-height: 34px; box-sizing: border-box; display: inline-flex; align-items: center; }
+.suite .sheet-actions select { padding: 0 8px; }
+.suite .sheet-actions button { padding: 0 10px; }
+.suite .share-link-row { align-items: center; }
+.suite .share-link-row input,
+.suite .share-link-row button { height: 40px; min-height: 40px; box-sizing: border-box; }
+.suite .share-link-row input,
+.suite .share-add-form input { padding: 0 10px; }
+.suite .share-link-row button,
+.suite .share-add-form button { display: inline-flex; align-items: center; justify-content: center; padding: 0 14px; }
+.suite .share-add-form { align-items: center; }
+.suite .share-add-form input,
+.suite .share-add-form button { height: 40px; min-height: 40px; box-sizing: border-box; }
+.suite .share-people li button { height: 32px; min-height: 32px; padding: 0 10px; display: inline-flex; align-items: center; }
+.suite .share-row-actions button { height: 36px; min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; }
+.suite .share-create .solid { height: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; padding: 0 16px; }
+.suite dialog .close { height: 32px; min-height: 32px; padding: 0 10px; display: inline-flex; align-items: center; }
+.suite .mast > button.mobile { display: none; flex: none; padding: 0 8px; }
+@media (width < 60rem) {
+  .suite .mast { padding: 6px 8px; gap: 4px; }
+  .suite .mast > button.mobile { display: inline-flex; }
+  .suite .mast .logout { display: none; }
+  .suite .mast > button,
+  .suite .mast .settings-btn,
+  .suite .mast [aria-haspopup="menu"],
+  .suite .share-home { height: 38px; }
+  .suite .theme-picker { height: 38px; padding: 0 7px; }
+  .suite .mast .search,
+  .suite .mast .title { height: 38px; }
+  .suite .doc-tools button[aria-label] { width: 36px; height: 36px; }
+  .suite .doc-tools button:not([aria-label]) { height: 36px; }
+}
+
+/* ── inline attachments inside Docs ─────────────────────────────────── */
+.suite .doc-attach-node { margin: 20px 0; animation: doc-attach-in 320ms steps(4) both; }
+.suite .doc-attach-node.is-selected .doc-attach { outline: 2px solid var(--ink); outline-offset: 2px; }
+.suite .doc-attach {
+  position: relative;
+  border: var(--line);
+  background: var(--side);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.suite .doc-attach--image { margin: 0; padding: 10px; background: var(--side); }
+.suite .doc-attach--image img {
+  display: block;
+  max-width: 100%;
+  max-height: 540px;
+  width: auto;
+  height: auto;
+  margin: 0 auto;
+  border: 1px solid var(--color-hair);
+  background: #fff;
+}
+.suite .doc-attach--image figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  font: 11.5px var(--font-mono);
+  color: var(--muted);
+}
+.suite .doc-attach__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suite .doc-attach__actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.suite .doc-attach--file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--paper);
+  box-shadow: 2px 2px 0 var(--color-hair);
+}
+.suite .doc-attach__icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: var(--line);
+  background: var(--side);
+}
+.suite .doc-attach__meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.suite .doc-attach__meta b { font-size: 13.5px; font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suite .doc-attach__meta small { font: 11px var(--font-mono); color: var(--muted); }
+.suite .doc-attach__loading { display: grid; place-items: center; min-height: 130px; font: 12px var(--font-mono); color: var(--muted); }
+.suite .doc-attach--missing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--color-hair);
+  background: var(--side);
+  font: 12px var(--font-mono);
+  color: var(--muted);
+}
+.suite .doc-attach__btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  border: var(--line);
+  background: var(--paper);
+  color: var(--muted);
+  font: 11.5px var(--font-mono);
+  text-decoration: none;
+  cursor: pointer;
+}
+.suite .doc-attach__btn:hover { background: var(--paper); color: var(--ink); border-color: var(--ink); }
+@media (width < 60rem) {
+  .suite .doc-attach-node { margin: 16px 0; }
+  .suite .doc-attach--image { padding: 6px; }
+  .suite .doc-attach--file { flex-wrap: wrap; }
+  .suite .doc-attach__meta { flex-basis: calc(100% - 50px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .suite .doc-attach-node { animation: none; }
+}
+@keyframes doc-attach-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+
+/* ── micro animations across the suite ──────────────────────────────── */
+.suite button:not(:disabled):active,
+.suite a.action:active,
+.suite .share-download:active,
+.suite .doc-attach__btn:active { transform: translateY(1px); }
+.suite button,
+.suite select,
+.suite .share-download { transition: background-color 110ms steps(2), color 110ms steps(2), border-color 110ms steps(2), transform 70ms steps(2); }
+.suite .mast .status { animation: status-in 180ms steps(3) both; }
+.suite .share-access button[aria-checked="true"] { animation: choice-pop 220ms steps(4) both; }
+.suite .share-dialog p[role="status"] { animation: notice-in 180ms steps(3) both; }
+.suite .sheet-toast {
+  margin-left: auto;
+  padding: 4px 8px;
+  border: var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font: 11.5px var(--font-mono);
+  white-space: nowrap;
+  animation: notice-in 180ms steps(3) both;
+}
+.suite .sheet-toast:empty { display: none; }
+@keyframes status-in { from { opacity: .35; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@keyframes choice-pop { 0% { transform: scale(.985); } 60% { transform: scale(1.012); } 100% { transform: scale(1); } }
+@keyframes notice-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .suite button, .suite select, .suite .share-download { transition: none; }
+  .suite .mast .status, .suite .share-access button[aria-checked="true"], .suite .share-dialog p[role="status"], .suite .sheet-toast { animation: none; }
+}

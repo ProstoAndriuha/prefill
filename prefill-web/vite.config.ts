@@ -3,11 +3,12 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { publicSource } from "../scripts/product-public.mjs";
 
-const productPublic = (product: string) => fileURLToPath(new URL(
-  `../prefill-${["drive", "docs", "sheets", "books", "code"].includes(product) ? "notes" : product}/apps/${["drive", "docs", "sheets", "books", "code"].includes(product) ? "notes" : product}-web/public/`,
-  import.meta.url,
-));
+const productPublic = (product: string) => {
+  const source = publicSource(product);
+  return fileURLToPath(new URL(`../prefill-${source}/apps/${source}-web/public/`, import.meta.url));
+};
 
 const publicFiles = new Set(["favicon.svg", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "manifest.webmanifest", "manifest-drive.webmanifest", "manifest-docs.webmanifest", "manifest-sheets.webmanifest", "manifest-books.webmanifest", "sw.js", "robots.txt", "sitemap.xml", "llms.txt", "ironcalc-notices.txt"]);
 const types: Record<string, string> = {
@@ -43,7 +44,7 @@ const productPaths: Plugin = {
         return;
       }
       if (publicFiles.has(file)) {
-        const actual = file === "manifest.webmanifest" && ["drive", "docs", "sheets", "books", "code"].includes(product)
+        const actual = file === "manifest.webmanifest" && publicSource(product) !== product
           ? `manifest-${product}.webmanifest` : file;
         const path = productPublic(product) + actual;
         if (!existsSync(path)) return next();

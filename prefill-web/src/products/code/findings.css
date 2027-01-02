@@ -1,0 +1,7 @@
+.code-review-presets, .code-finding-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.code-review-scope, .code-finding-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.code-review-scope input, .code-finding-filters select { min-width: 0; max-width: 100%; color: inherit; background: transparent; border: 1px solid var(--border, #8886); border-radius: 5px; padding: 5px; }
+.code-finding-filters { padding: 8px 0; }
+.code-finding-filters label { text-transform: capitalize; flex: 1 1 90px; }
+.code-finding-diff { overflow: auto; white-space: pre; padding: 8px; border: 1px solid #8885; border-radius: 5px; font-size: 12px; }
+.code-finding details small { display: block; }
