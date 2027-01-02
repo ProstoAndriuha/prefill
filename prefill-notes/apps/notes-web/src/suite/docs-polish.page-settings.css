@@ -1,0 +1,271 @@
+
+
+/* ── Page Setup modal ── */
+.suite .doc-page-setup {
+  min-width: min(440px, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.suite .doc-page-setup h2 {
+  margin: 0;
+  font: 600 18px var(--font-sans);
+}
+.suite .doc-ps-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.suite .doc-ps-group > label,
+.suite .doc-ps-label {
+  font: 600 11px var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.suite .doc-ps-group select,
+.suite .doc-ps-margins input {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px var(--font-sans);
+}
+.suite .doc-ps-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.suite .doc-ps-row button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 500 12.5px var(--font-sans);
+  cursor: pointer;
+}
+.suite .doc-ps-row button[aria-pressed="true"] {
+  border-color: var(--edit-accent, var(--ink));
+  background: var(--edit-tint, color-mix(in srgb, var(--brand) 25%, var(--paper)));
+  color: var(--edit-accent, var(--ink));
+}
+.suite .doc-ps-margins {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.suite .doc-ps-margins label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: 11.5px var(--font-sans);
+  color: var(--muted);
+}
+.suite .doc-page-setup .dialog-actions {
+  flex-direction: row;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.suite .doc-page-setup .dialog-actions button {
+  width: auto;
+  min-width: 88px;
+  justify-content: center;
+}
+
+/* ── Dark-mode contrast fixes (screen only) ── */
+@media screen {
+  html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite[data-editing] .mast .editor-share {
+    background: #8ab4f8;
+    color: #041e49;
+  }
+  html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite[data-editing] .mast .editor-share:hover {
+    background: #a8c7fa;
+  }
+  html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"])
+    .suite .doc-sheet .page-body span[data-doc-format][data-doc-dark-ink="true"]:not([style*="background-color"]) {
+    color: var(--edit-ink) !important;
+  }
+  html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"])
+    .suite .doc-sheet .page-body :is(td, th)[style*="background-color"] span[data-doc-format][data-doc-dark-ink="true"] {
+    color: #1f2937 !important;
+  }
+  html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"])
+    .suite .doc-sheet .page-body span[data-doc-format][style*="background-color"] {
+    color: #111111 !important;
+  }
+  html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"])
+    .suite .doc-sheet .page-body :is(p, h1, h2, h3, h4, h5, h6)[style*="border-bottom"][style*="#000000"],
+  html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"])
+    .suite .doc-sheet .page-body :is(p, h1, h2, h3, h4, h5, h6)[style*="border-bottom"][style*="rgb(0, 0, 0)"] {
+    border-bottom-color: var(--edit-ink) !important;
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) .suite[data-editing] .mast .editor-share {
+      background: #8ab4f8;
+      color: #041e49;
+    }
+    html:not([data-theme="light"])
+      .suite .doc-sheet .page-body span[data-doc-format][data-doc-dark-ink="true"]:not([style*="background-color"]) {
+      color: var(--edit-ink) !important;
+    }
+    html:not([data-theme="light"])
+      .suite .doc-sheet .page-body :is(td, th)[style*="background-color"] span[data-doc-format][data-doc-dark-ink="true"] {
+      color: #1f2937 !important;
+    }
+    html:not([data-theme="light"])
+      .suite .doc-sheet .page-body span[data-doc-format][style*="background-color"] {
+      color: #111111 !important;
+    }
+    html:not([data-theme="light"])
+      .suite .doc-sheet .page-body :is(p, h1, h2, h3, h4, h5, h6)[style*="border-bottom"][style*="#000000"],
+    html:not([data-theme="light"])
+      .suite .doc-sheet .page-body :is(p, h1, h2, h3, h4, h5, h6)[style*="border-bottom"][style*="rgb(0, 0, 0)"] {
+      border-bottom-color: var(--edit-ink) !important;
+    }
+  }
+}
+
+/* ── Shared DocsView paper parity ── */
+.suite .doc-statusbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin: 0 !important;
+  padding: 4px 16px !important;
+  border-top: 1px solid var(--edit-line, var(--hair));
+  background: var(--edit-workspace, var(--side));
+  color: var(--edit-muted, var(--muted));
+  font: 11.5px/1.3 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.suite .doc-statusbar .doc-status-metrics {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.suite .doc-statusbar .doc-status-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex: none;
+}
+.suite .doc-statusbar .doc-goal-edit input {
+  height: 22px;
+  font-size: 11px;
+}
+
+.suite .doc-view-sheet {
+  padding-top: 24px;
+}
+.suite .doc-view-title {
+  margin-top: 0;
+  margin-bottom: 18px;
+}
+
+/* ── Mobile polish ── */
+@media (width < 60rem) {
+  .suite .paperdesk .doc-sheet {
+    width: 100%;
+    padding: 0;
+  }
+  .suite .paperdesk .doc-sheet > article {
+    padding: clamp(20px, 5vw, 42px);
+  }
+  .suite .doc-table-bar {
+    border-radius: 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .suite .doc-link-pop {
+    max-width: calc(100vw - 16px);
+  }
+  .suite .doc-link-pop a {
+    max-width: 180px;
+  }
+  .suite .doc-ps-margins {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ── Print fidelity: always white paper & dark ink, clean page breaks ── */
+@media print {
+  html,
+  body,
+  .suite,
+  .suite .paperdesk,
+  .suite .paperdesk .doc-sheet,
+  .suite .paperdesk .doc-sheet > article {
+    background: #ffffff !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+    border: 0 !important;
+  }
+  .suite .doc-footer,
+  .suite .doc-table-bar,
+  .suite .doc-link-pop,
+  .suite .doc-link-editor,
+  .suite .doc-image-controls,
+  .suite .doc-image-resize,
+  .suite .doc-focus-exit,
+  .suite .doc-find,
+  .suite .doc-ruler,
+  .suite .editor-menubar,
+  .suite .doc-tools {
+    display: none !important;
+  }
+  .suite .doc-find-match,
+  .suite .doc-find-current,
+  .suite .doc-match {
+    background: transparent !important;
+    outline: none !important;
+  }
+  .suite .paperdesk .doc-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .suite .paperdesk .doc-sheet > article {
+    min-height: 0 !important;
+    padding: 0 !important;
+  }
+  .suite .doc-sheet .page-body {
+    min-height: 0 !important;
+    color: #111111 !important;
+  }
+  .suite .doc-sheet .page-body a {
+    color: #0b57d0 !important;
+  }
+  .suite .doc-sheet .page-body table td,
+  .suite .doc-sheet .page-body table th {
+    border-color: #c8ccd0;
+  }
+  .suite .doc-sheet .page-body table[data-border-style="none"] td,
+  .suite .doc-sheet .page-body table[data-border-style="none"] th {
+    border: 0 !important;
+    outline: none !important;
+    background: transparent !important;
+  }
+  .suite .doc-sheet .page-body .doc-page-break {
+    break-after: page;
+    page-break-after: always;
+    border: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: 0 !important;
+    visibility: hidden;
+  }
+  .suite .doc-sheet .page-body .doc-page-break span {
+    display: none !important;
+  }
+}

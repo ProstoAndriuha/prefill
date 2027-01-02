@@ -1,0 +1,280 @@
+
+
+/* ── Floating Contextual Table Toolbar (zero layout shift) ── */
+.suite .doc-table-bar {
+  position: fixed;
+  z-index: 35;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--edit-line);
+  border-radius: 999px;
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  font: 500 12px var(--font-sans);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+  animation: doc-float-in 120ms ease-out;
+}
+.suite .doc-table-bar-label {
+  font: 600 10.5px var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--edit-accent);
+  padding: 0 6px 0 2px;
+  flex: none;
+}
+.suite .doc-table-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--edit-ink);
+  font: 500 12px var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.suite .doc-table-bar button:hover:not(:disabled) {
+  background: var(--edit-hover);
+}
+.suite .doc-table-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.suite .doc-table-bar button[aria-pressed="true"] {
+  background: var(--edit-tint);
+  color: var(--edit-accent);
+}
+.suite .doc-table-bar button.danger {
+  color: #b3261e;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-table-bar button.danger {
+  color: #f28b82;
+}
+.suite .doc-table-bar .doc-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--edit-line);
+  flex: none;
+}
+
+/* ── Floating Anchored Link Popover & In-Place Editor ── */
+@keyframes doc-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes doc-float-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.suite .doc-link-pop {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(440px, calc(100vw - 16px));
+  margin: 0;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid var(--edit-line);
+  border-radius: 10px;
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  font: 13px var(--font-sans);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+  animation: doc-float-in 110ms ease-out;
+}
+.suite .doc-link-pop.doc-link-pop--above {
+  animation-name: doc-float-in-up;
+}
+.suite .doc-link-pop-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--edit-muted);
+  flex: none;
+}
+.suite .doc-link-pop a {
+  color: var(--edit-accent);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+  min-width: 48px;
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.suite .doc-link-pop a:hover {
+  text-decoration: underline;
+}
+.suite .doc-link-pop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding-left: 4px;
+  border-left: 1px solid var(--edit-line);
+}
+.suite .doc-link-pop button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--edit-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--edit-ink);
+  font: 500 12px var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.suite .doc-link-pop button:hover {
+  background: var(--edit-hover);
+}
+.suite .doc-link-pop button.doc-link-icon-btn {
+  min-width: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--edit-ink);
+}
+.suite .doc-link-pop button.doc-link-icon-btn.is-copied {
+  color: #137333;
+  background: rgba(19, 115, 51, 0.1);
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-link-pop button.doc-link-icon-btn.is-copied {
+  color: #81c995;
+  background: rgba(129, 201, 149, 0.14);
+}
+.suite .doc-link-pop button.doc-link-icon-btn.danger:hover {
+  color: #b3261e;
+  background: rgba(179, 38, 30, 0.08);
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-link-pop button.doc-link-icon-btn.danger:hover {
+  color: #f28b82;
+  background: rgba(242, 139, 130, 0.12);
+}
+.suite .doc-link-copied-label {
+  font: 600 11.5px var(--font-sans);
+}
+.suite .doc-link-pop.doc-link-editor {
+  width: min(410px, calc(100vw - 16px));
+  max-width: min(410px, calc(100vw - 16px));
+  flex-wrap: wrap;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--edit-line);
+  border-radius: 10px;
+  background: var(--edit-page);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.suite .doc-link-pop.doc-link-editor input {
+  flex: 1 1 160px;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--edit-line);
+  border-radius: 6px;
+  background: var(--edit-page);
+  color: var(--edit-ink);
+  font: 12.5px var(--font-sans);
+}
+.suite .doc-link-pop.doc-link-editor input:focus {
+  outline: 2px solid var(--edit-accent);
+  outline-offset: -1px;
+  border-color: var(--edit-accent);
+}
+.suite .doc-link-pop.doc-link-editor button.solid {
+  border-color: var(--edit-accent);
+  background: var(--edit-accent);
+  color: #ffffff;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-link-pop.doc-link-editor button.solid {
+  color: #041e49;
+}
+.suite .doc-link-pop.doc-link-editor button.solid:hover {
+  filter: brightness(0.95);
+}
+.suite .doc-link-error {
+  flex-basis: 100%;
+  font: 11.5px var(--font-sans);
+  color: #b3261e;
+  margin-top: 2px;
+  padding-left: 20px;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-link-error {
+  color: #f28b82;
+}
+
+/* ── Find & Replace highlights ── */
+.suite .doc-find-case {
+  min-width: 34px;
+  font: 600 12px var(--font-sans);
+  border: 1px solid var(--edit-line);
+  background: transparent;
+  color: var(--edit-ink);
+}
+.suite .doc-find-case[aria-pressed="true"] {
+  background: var(--edit-tint) !important;
+  border-color: var(--edit-accent);
+  color: var(--edit-accent);
+}
+.suite .doc-find-match {
+  background: rgba(251, 188, 4, 0.35);
+  border-radius: 2px;
+}
+.suite .doc-find-current,
+.suite .doc-match {
+  background: rgba(242, 153, 0, 0.55);
+  outline: 1.5px solid #e37400;
+  border-radius: 2px;
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-find-match {
+  background: rgba(251, 188, 4, 0.28);
+}
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-find-current,
+html:is([data-theme="dark"], [data-theme="nord"], [data-theme="terminal"]) .suite .doc-match {
+  background: rgba(242, 153, 0, 0.45);
+  outline-color: #fdd663;
+}
+
+/* ── Tab-stop split paragraphs (Word / Google Docs right-aligned tabs) ── */
+.suite .doc-sheet .page-body [data-tab-split="true"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0;
+}
+.suite .doc-sheet .page-body .doc-tab-stop {
+  display: inline-block;
+  flex: 1 1 12px;
+  min-width: 12px;
+  height: 1px;
+  user-select: none;
+}

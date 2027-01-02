@@ -28,8 +28,10 @@ test("all seven apps agree on legacy settings, live changes, Auto and restored t
   for (const app of ["journal", "drive", "tasks", "notes", "docs", "sheets", "books"]) {
     const project = ["journal", "tasks"].includes(app) ? app : "notes";
     const win = globalThis.window = new EventTarget();
+    win.setTimeout = setTimeout;
+    win.clearTimeout = clearTimeout;
     globalThis.location = { pathname: "/" + app + "/" };
-    const doc = globalThis.document = { querySelector: () => null, documentElement: { dataset: {} } };
+    const doc = globalThis.document = { querySelector: () => null, documentElement: { dataset: {}, classList: { add() {}, remove() {} } } };
     const theme = await import(`../../../prefill-${project}/apps/${project}-web/src/theme.ts?${app}`);
     theme.applyTheme();
     assert.equal(doc.documentElement.dataset.theme, "nord");

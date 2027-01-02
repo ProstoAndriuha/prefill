@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { AppSwitcher } from "./AppSwitcher";
 import { PRODUCT_ART } from "./product-art.mjs";
 import { prefetchProduct } from "./spa";
@@ -18,6 +19,9 @@ export const RAIL_APPS: { id: AppId; name: string; accent: string }[] = [
   { id: "books", name: "Books", accent: PRODUCT_ART.books.color },
   { id: "code", name: "Code", accent: PRODUCT_ART.code.color },
 ];
+
+// Products remount the rail when switching routes. Keep only the last active position.
+let previousTile: { id: RailId; top: number } | undefined;
 
 /** The permanent, icon-only app rail at the left edge (the same place in every product). */
 export function AppRail({
@@ -40,13 +44,26 @@ export function AppRail({
   accountInitial?: string;
   accountLabel?: string;
 }) {
+  const group = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const tile = group.current?.querySelector<HTMLElement>(".is-active .app-rail-tile");
+    if (!tile || !tile.offsetWidth) return;
+    const top = tile.getBoundingClientRect().top;
+    const from = previousTile;
+    previousTile = { id: current, top };
+    if (from && from.id !== current && document.documentElement.dataset.motion === "full") {
+      tile.animate?.([{ translate: `0 ${from.top - top}px` }, { translate: "0 0" }],
+        { duration: 230, easing: "cubic-bezier(.2,.8,.2,1)" });
+    }
+  }, [current]);
+
   const go = (e: MouseEvent<HTMLAnchorElement>, target: AppId) => {
     void switchApp(e, target, beforeSwitch);
   };
 
   return (
     <AppSwitcher><aside className="app-rail" aria-label="Prefill apps">
-      <nav className="app-rail-group" aria-label="Workspace">
+      <nav ref={group} className="app-rail-group" aria-label="Workspace">
         <a
           href="/drive/?home=1"
           aria-label="Prefill Home"

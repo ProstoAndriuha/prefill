@@ -1,3 +1,4 @@
+import { MotionSetting } from "../../../../../prefill-web/src/shared/MotionSetting";
 import { useState } from "react";
 import type { Me } from "../api";
 import { formatBytes } from "../format";
@@ -172,6 +173,7 @@ export function Settings({
               <h2 id="appearance-h" className="border-b border-hair px-[18px] py-3.5 text-[15px] font-semibold">
                 Appearance
               </h2>
+              <MotionSetting />
               <div className={row}>
                 <div>
                   <b className="block text-[14px] font-medium">Theme</b>

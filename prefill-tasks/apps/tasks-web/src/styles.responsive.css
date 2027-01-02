@@ -1,0 +1,85 @@
+
+.focus-overlay .task-row:has(input) {
+  border: 1px solid var(--color-hair);
+  border-radius: 10px;
+  margin-top: 8px;
+}
+.task-content .list-switch [role="group"] {
+  border-color: var(--color-hair);
+  border-radius: 8px;
+  overflow: hidden;
+}
+@media (width < 60rem) {
+  .calendar-toolbar { gap: 8px; }
+  .calendar-toolbar h1 { line-height: 1.2; }
+  .calendar-surface { margin-inline: 12px; width: calc(100% - 24px); flex: none; }
+  .calendar-unscheduled { margin-inline: 12px; width: calc(100% - 24px); }
+  .board-card { box-shadow: none; }
+}
+
+/* Task feedback */
+@keyframes task-row-arrive {
+  from { opacity: 0; translate: 0 5px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes task-unstrike {
+  from { transform: scaleX(1); opacity: .7; }
+  to { transform: scaleX(0); opacity: 0; }
+}
+@keyframes task-feedback-pop {
+  0% { scale: .85; opacity: .65; }
+  65% { scale: 1.12; opacity: 1; }
+  100% { scale: 1; opacity: 1; }
+}
+@keyframes task-finish {
+  0% { opacity: 0; translate: 0 8px; scale: .85; }
+  65% { opacity: 1; translate: 0 -3px; scale: 1.04; }
+  100% { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes task-drop-in {
+  from { opacity: .4; scale: .98; }
+  to { opacity: 1; scale: 1; }
+}
+html:not([data-motion="reduced"]) .task-row[data-task]:not([data-just-done]):not([data-undoing]) {
+  animation: task-row-arrive 180ms ease-out;
+}
+html:not([data-motion="reduced"]) .task-row[data-undoing] .cb {
+  animation: task-feedback-pop 200ms ease-out;
+}
+html:not([data-motion="reduced"]) .unstrike { position: relative; }
+html:not([data-motion="reduced"]) .unstrike::after {
+  content: ""; position: absolute; left: 0; top: 52%; width: 100%; height: 2px;
+  background: var(--color-muted); transform-origin: left;
+  animation: task-unstrike 200ms ease-out both;
+}
+html:not([data-motion="reduced"]) .task-today-celebration {
+  animation: task-finish 480ms cubic-bezier(.2,.8,.3,1) both;
+}
+html:not([data-motion="reduced"]) :is(.task-priority [aria-checked="true"], .task-repeat-options [aria-pressed="true"]) {
+  animation: task-feedback-pop 200ms ease-out;
+}
+html:not([data-motion="reduced"]) :is(.task-drop-here, .task-drag-lift) {
+  animation: task-drop-in 160ms ease-out;
+}
+html:not([data-motion="reduced"]) .task-delete-toast { animation: task-row-arrive 200ms ease-out; }
+html:not([data-motion="reduced"]) .day-progress i { transition: width 300ms ease-out; }
+html[data-motion="subtle"] :is(.task-today-celebration, .task-drag-lift) {
+  animation-duration: 180ms; scale: 1;
+}
+html[data-motion="reduced"] :is(.task-burst, .burst-ring, .burst-particle) { display: none !important; }
+html[data-motion="reduced"] :is(.cb, .cb svg, .task-row, .strike::after, .meter-seg, .task-card [data-card], .task-today-celebration, .task-delete-toast, .task-priority button, .task-repeat-options button, .task-drop-here, .task-drag-lift, .day-progress i) {
+  animation: none !important; transition: none !important;
+}
+html:not([data-motion="reduced"]) .task-date-grid button[aria-pressed="true"] {
+  animation: task-feedback-pop 180ms ease-out;
+}
+html[data-motion="reduced"] .task-date-grid button { animation: none !important; }
+html[data-motion="subtle"] .burst-particle { display: none; }
+.task-today-celebration { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.task-today-celebration svg:first-child { width: 130px; height: auto; }
+.task-today-celebration svg:last-child { width: 76px; height: auto; }
+
+html:not([data-motion="reduced"]) :is(.meta-pill.priority, .meta-pill.due, .meta-pill.repeat) { animation: task-feedback-pop 180ms ease-out; }
+.today-finished-sun { display:inline-flex; width:44px }
+.today-finished-sun svg { width:100%; height:auto }
+html[data-motion="full"] .today-finished-sun { animation:task-finish 440ms ease-out }

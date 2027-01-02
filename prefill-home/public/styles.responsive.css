@@ -1,0 +1,96 @@
+
+.lost__places { margin-top: 3.75rem; }
+.lost__places-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.4rem 1rem; margin-bottom: 1.2rem; }
+.lost__places-head h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.lost__places-head span { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.lost__grid { display: grid; gap: 1rem; }
+@media (min-width: 640px) { .lost__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 980px) { .lost__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.25rem; } }
+.place { --fill: var(--paper); --drop: 4px; display: flex; flex-direction: column; gap: 0.3rem; padding: 1.1rem 1.15rem 1rem; color: var(--ink); text-decoration: none; transition: transform 100ms steps(2); }
+.place:hover { transform: translate(-2px, -2px); --drop: 6px; }
+.place__top { display: flex; align-items: center; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.place__arrow { font-family: var(--sans); font-size: 15px; line-height: 1; color: var(--ink); transition: transform 100ms steps(2); }
+.place:hover .place__arrow { transform: translate(2px, -2px); }
+.place__name { margin-top: 0.2rem; font-size: 20px; font-weight: 600; letter-spacing: -0.025em; }
+.place__desc { font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.place__url { margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px solid var(--hair); font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.footer__row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1.25rem 2rem; }
+.footer__row nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; }
+.footer__row nav a { text-decoration: none; }
+.footer__row nav a:hover { color: var(--ink); }
+.footer__row .footer__legal { margin: 0; flex-basis: 100%; padding-top: 0; border: 0; }
+@media (max-width: 860px) { .topbar__nav a:nth-child(n+3) { display: none; } }
+@media (max-width: 640px) {
+  .topbar { gap: 0.75rem; }
+  .topbar__nav { display: none; }
+  .topbar__end { gap: 0.75rem; }
+  .lost__art { min-height: 230px; padding-top: 1.5rem; }
+  .lost__stamp { flex-direction: column; gap: 0.25rem; }
+}
+@media (max-width: 380px) { .topbar__signin { display: none; } }
+
+/* Full-length recordings, separate from the looping tour. */
+.hero:has(.demos) { padding-bottom: 0; }
+.demos { margin-top: clamp(3rem, 5vw, 5rem); }
+.demos h2 { margin: 0 0 1.25rem; font-size: clamp(26px, 2.5vw, 36px); letter-spacing: -.045em; line-height: 1.15; }
+.demos__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.7rem clamp(14px, 1.6vw, 24px); }
+.demo { display: block; text-decoration: none; }
+.demo__frame {
+  display: block; position: relative; isolation: isolate; aspect-ratio: 16/9; overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 64%, var(--paper)); clip-path: var(--notch);
+}
+.demo__frame img {
+  position: absolute; left: 6%; top: 11%; width: 88%; height: auto; border: 1px solid #242321;
+  box-shadow: 3px 3px #14131160; transition: transform 180ms ease;
+}
+.demo:is(:hover,:focus-visible) img { transform: translateY(-3%); }
+.demo__time {
+  position: absolute; right: 7px; bottom: 7px; padding: 4px 7px;
+  background: #111; color: white; font: 500 12px/1.2 var(--mono); display: flex; align-items: center; gap: 7px;
+}
+.demo__time::before { content: ''; border-left: 7px solid currentColor; border-block: 5px solid transparent; }
+.demo strong { display: flex; align-items: center; gap: 7px; margin: 10px 0 2px; font-size: 18px; letter-spacing: -.025em; line-height: 1.4; font-weight: 620; }
+.demo .icon { width: 21px; height: 21px; }
+.demo__desc { display: block; font-size: 13px; color: var(--muted); line-height: 1.45; }
+html:has(.cinema[open]) { overflow: hidden; }
+.cinema {
+  width: min(94vw, 1520px, calc(154dvh + 150px)); max-width: none; max-height: 94dvh;
+  padding: 0; color: var(--ink); background: var(--paper); border: 1px solid var(--edge);
+  box-shadow: 5px 5px var(--shadow); overscroll-behavior: contain;
+}
+.cinema::backdrop { background: rgb(8 8 10 / 74%); }
+.cinema header { display: flex; align-items: center; justify-content: space-between; padding: 5px 10px 5px 18px; border-bottom: 1px solid var(--hair); }
+.cinema h2 { font-size: 19px; letter-spacing: -.03em; margin: 0; }
+.cinema header button { width: 44px; height: 44px; font-size: 28px; line-height: 1; }
+.cinema header button:hover { background: var(--side); }
+.cinema__body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(250px, 23vw, 330px); }
+.cinema__screen { position: relative; background: #111; }
+.cinema video { display: block; width: 100%; aspect-ratio: 16/9; }
+.cinema__status:not(:empty) { position: absolute; top: 12px; left: 12px; background: #111; color: white; padding: 6px 10px; font-size: 14px; }
+.cinema aside { display: flex; flex-direction: column; height: 0; min-width: 0; min-height: 100%; }
+.cinema input { margin: 12px; padding: 9px; min-width: 0; color: var(--ink); background: var(--side); border: 1px solid var(--hair); font: inherit; font-size: 16px; }
+.cinema__list { overflow-y: auto; overscroll-behavior: contain; font-size: 14px; }
+.cinema__list button { width: 100%; text-align: left; padding: 11px 14px; border-top: 1px solid var(--hair); line-height: 1.45; }
+.cinema__list button:not([hidden]) { display: grid; grid-template-columns: 5ch 1fr; gap: 9px; }
+.cinema__list button:hover { background: var(--side); }
+.cinema__list button:focus-visible { outline-offset: -3px; }
+.cinema__list button[aria-current] { background: var(--ink); color: var(--paper); }
+.cinema__list span { font: 12px/1.7 var(--mono); }
+.cinema__list p { margin: 12px; color: var(--muted); }
+@media (max-width: 900px) {
+  .demos__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  .cinema__body { display: block; }
+  .cinema aside { height: min(40dvh, 360px); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .cinema__body { grid-template-columns: minmax(0, 1fr) 35%; }
+  .cinema video { max-height: calc(94dvh - 58px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo:is(:hover,:focus-visible) img { transform: none; }
+}
+
+.code-preview { display: grid; align-items: center; padding: 8%; background: #242832; color: #e7edf7; overflow: hidden; }
+.code-preview pre { font: 500 clamp(11px, 1.5vw, 20px)/1.7 ui-monospace, monospace; white-space: pre-wrap; }

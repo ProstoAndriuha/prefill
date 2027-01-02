@@ -1,3 +1,4 @@
+import { beginThemeChange } from "../../../../prefill-web/src/shared/motion.ts";
 import { useSyncExternalStore } from "react";
 
 /** The look of the app. Colours live in CSS variables (see styles.css), so a theme is one attribute. */
@@ -89,6 +90,7 @@ export function applyTheme(id: ThemeId = getTheme()) {
 }
 
 export function setTheme(id: ThemeId) {
+  beginThemeChange();
   try {
     localStorage.setItem(KEY, id);
     sessionTheme = undefined;

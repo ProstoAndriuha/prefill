@@ -1,0 +1,287 @@
+
+.bk-overlap {
+  position: fixed;
+  inset: auto 5vw 12vh;
+  max-width: 400px;
+  margin: auto;
+  display: grid;
+  max-height: 54dvh;
+  overflow: auto;
+  padding: 12px;
+  box-shadow: 0 8px 36px #0003;
+  z-index: 5;
+  background: var(--color-paper);
+  font: 14px var(--font-sans);
+  border: var(--edge);
+  border-radius: 10px;
+}
+.bk-pdf {
+  filter: none;
+}
+.bk-pdf canvas {
+  filter: brightness(var(--bk-light));
+}
+.bk-paginated .bk-prose::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: var(--bk-end, 0);
+  top: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.bk-prose .bk-text {
+  font-weight: var(--bk-weight);
+  letter-spacing: var(--bk-tracking);
+  hyphens: var(--bk-hyphens);
+}
+.bk-fixed {
+  overflow: hidden;
+  background: white;
+  color: #222;
+  box-shadow: 0 1px 5px #0002;
+  margin-bottom: 14px;
+  font:
+    16px/1.5 Georgia,
+    serif;
+}
+.bk-fixed .bk-text {
+  position: absolute;
+  inset: 0;
+  filter: brightness(var(--bk-light));
+}
+.bk-fixed img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.bk-prose :is(img, table),
+.bk-fixed img {
+  cursor: zoom-in;
+}
+.bk-dialog.bk-figure {
+  width: fit-content;
+  min-width: min(320px, 92vw);
+  max-width: 94vw;
+}
+.bk-figure article {
+  font:
+    18px/1.6 Georgia,
+    serif;
+  max-width: 85vw;
+  overflow: auto;
+}
+.bk-figure article img {
+  max-height: 70dvh;
+}
+.bk :is(th, td) {
+  border: var(--edge);
+  padding: 6px 12px;
+}
+.bk-figure article :is(p, aside) {
+  max-width: 55ch;
+}
+.bk-dialog header strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 40vw;
+}
+.bk-head:has(.bk-sync button) .bk-sync {
+  white-space: normal;
+  max-width: 38vw;
+}
+.bk-head:has(.bk-sync button) .bk-sync button {
+  font-size: 11px;
+  line-height: 1.2;
+}
+.bk-drawing,
+.bk-drawing * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+.bk-drawing .bk-text {
+  pointer-events: none;
+}
+.bk-scroll.bk-fit {
+  container-type: size;
+}
+.bk-fit :is(.bk-fixed, .bk-pdf) {
+  max-width: calc((100cqh - 4px) * var(--page-ratio, 0.707));
+}
+@media (min-width: 960px) {
+  .bk .bk-head button.bk-mobile[aria-label] {
+    display: none;
+  }
+}
+.bk-notebook .bk-choose {
+  display: none;
+  float: right;
+  margin-top: 8px;
+}
+.bk-notebook:has(details[open]) .bk-choose {
+  display: block;
+}
+.bk-notebook article > button:not(.bk-choose) {
+  max-width: calc(100% - 28px);
+}
+.bk-panel.bk-left {
+  order: -1;
+  left: 0;
+  right: auto;
+}
+.bk .bk-internal {
+  min-height: 0 !important;
+  padding: 0 !important;
+}
+.bk-quote {
+  max-height: 24dvh;
+  overflow: auto;
+  flex: none;
+}
+.bk .bk-pin::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.bk .bk-scroll:focus {
+  outline: none;
+}
+.bk .bk-scroll:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -3px;
+}
+.bk-work > aside {
+  border: 0;
+}
+@media (max-width: 959px) {
+  .bk-work > [role="separator"] {
+    display: none;
+  }
+}
+@media (min-width: 620px) {
+  .bk-panel:has(.bk-sketch) {
+    resize: horizontal;
+    min-width: 320px;
+    max-width: 65vw;
+  }
+}
+
+/* Library and dialogs use the suite's square controls and stepped active tiles. */
+.bk:not(:has(.bk-reader)) {
+  --bk-notch: polygon(
+    0 3px,
+    3px 3px,
+    3px 0,
+    calc(100% - 3px) 0,
+    calc(100% - 3px) 3px,
+    100% 3px,
+    100% calc(100% - 3px),
+    calc(100% - 3px) calc(100% - 3px),
+    calc(100% - 3px) 100%,
+    3px 100%,
+    3px calc(100% - 3px),
+    0 calc(100% - 3px)
+  );
+  font-family: var(--font-sans);
+}
+.bk:not(:has(.bk-reader)) :is(button, input, select, textarea, .bk-upload) {
+  border-radius: 0;
+}
+.bk:not(:has(.bk-reader)) :is(input:not([type="checkbox"], [type="range"]), select, textarea, .bk-upload) {
+  border: 1px solid var(--color-hair);
+}
+.bk:not(:has(.bk-reader)) :is(input, select, textarea):focus-visible {
+  border-color: var(--color-ink);
+}
+.bk:not(:has(.bk-reader)) button.bk-primary {
+  border: 1px solid var(--color-ink);
+  box-shadow: 2px 2px 0 var(--brand);
+}
+.bk:not(:has(.bk-reader)) button.bk-primary:hover {
+  background: var(--color-ink);
+}
+.bk:not(:has(.bk-reader)) .bk-head {
+  border-bottom: 1px solid var(--color-hair);
+}
+.bk:not(:has(.bk-reader)) .bk-nav button[aria-current="page"] {
+  position: relative;
+  z-index: 0;
+  color: var(--color-paper);
+  background: transparent;
+  font-weight: 600;
+}
+.bk:not(:has(.bk-reader)) .bk-nav button[aria-current="page"]::before,
+.bk:not(:has(.bk-reader)) .bk-nav button[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  inset: 1px 2px;
+  pointer-events: none;
+  clip-path: var(--bk-notch);
+}
+.bk:not(:has(.bk-reader)) .bk-nav button[aria-current="page"]::before {
+  z-index: -1;
+  background: var(--color-ink);
+}
+.bk:not(:has(.bk-reader)) .bk-nav button[aria-current="page"]::after {
+  z-index: -2;
+  background: var(--brand);
+  transform: translate(2px, 2px);
+}
+.bk:not(:has(.bk-reader)) .bk-nav button[aria-current="page"] span {
+  color: inherit;
+}
+.bk:not(:has(.bk-reader)) .bk-cover {
+  border: 1px solid var(--color-ink);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 var(--color-hair);
+}
+.bk:not(:has(.bk-reader)) .bk-cover::after {
+  display: none;
+}
+.bk:not(:has(.bk-reader)) .bk-cover strong {
+  font: 650 11cqw/1.08 var(--font-sans);
+}
+.bk:not(:has(.bk-reader)) .bk-hero {
+  border: 1px solid var(--color-ink);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 var(--brand);
+}
+.bk:not(:has(.bk-reader)) .bk-dialog {
+  border: 1px solid var(--color-ink);
+  border-radius: 0;
+  box-shadow: 4px 4px 0 var(--color-ink);
+}
+.bk:not(:has(.bk-reader)) .bk-dialog header {
+  border-bottom: 1px solid var(--color-hair);
+  padding-bottom: 10px;
+}
+.bk:not(:has(.bk-reader)) .bk-dialog button:not(.bk-primary) {
+  border: 1px solid var(--color-hair);
+}
+.bk:not(:has(.bk-reader)) .bk-dialog button:not(.bk-primary):hover {
+  border-color: var(--color-ink);
+}
+.bk-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.bk:not(:has(.bk-reader)) .bk-empty-actions > button:not(.bk-primary) {
+  border: 1px solid var(--color-hair);
+}
+.bk:not(:has(.bk-reader)) .bk-empty-actions .bk-upload {
+  margin: 0;
+}
+.bk:not(:has(.bk-reader)) :is(.bk-notebook blockquote, .bk-panel blockquote) {
+  font: 400 15px/1.5 var(--font-sans);
+}
+
+.bk .bk-review-filter {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  cursor: pointer;
+}

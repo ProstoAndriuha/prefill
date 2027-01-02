@@ -199,3 +199,5 @@ export function populatedBlock(
     return null; // A failed read cannot prove the suggestion is complete.
   }
 }
+
+export const address = (s: Selection) => (s.single ? `${col(s.left - 1)}${s.top}` : `${col(s.left - 1)}${s.top}:${col(s.right - 1)}${s.bottom}`);

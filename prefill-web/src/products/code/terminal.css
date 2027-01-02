@@ -1,0 +1,9 @@
+.code-terminal { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: #171717; color: #e5e5e5; }
+.code-terminal[hidden] { display: none; }
+.terminal-toolbar, .terminal-search { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid #333; font: 12px/1.4 system-ui, sans-serif; }
+.terminal-status { margin-right: auto; color: #a3a3a3; }
+.terminal-toolbar button, .terminal-search button { color: inherit; border: 1px solid #404040; background: transparent; border-radius: 5px; padding: 4px 8px; font: inherit; cursor: pointer; }
+.terminal-toolbar button:disabled { opacity: .45; cursor: default; }
+.terminal-search input { min-width: 0; flex: 1; color: inherit; background: #262626; border: 1px solid #404040; border-radius: 4px; padding: 4px; }
+.terminal-host { flex: 1; min-width: 0; min-height: 0; padding: 6px 8px; overflow: hidden; }
+.terminal-host .xterm { height: 100%; }

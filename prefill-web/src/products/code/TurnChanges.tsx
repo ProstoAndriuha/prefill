@@ -10,11 +10,11 @@ export const TurnChanges = memo(function TurnChanges({ changes, patches = [] }: 
   return <details className="code-turn-changes">
     <summary>
       <span>{changes.length} changed {changes.length === 1 ? "file" : "files"}</span>
-      <span className="code-change-counts"><span className="code-add-count">+{additions}</span><span className="code-del-count">−{deletions}</span></span>
+      {changes.every(c => !c.countsUnknown) && <span className="code-change-counts"><span className="code-add-count">+{additions}</span><span className="code-del-count">−{deletions}</span></span>}
     </summary>
     <ul>{changes.map((change) => <li key={change.path}>
       <span className="code-change-path"><FileReference path={change.path} titlePrefix="Open in workspace review" /></span>
-      <span className="code-change-counts"><span className="code-add-count">+{change.additions}</span><span className="code-del-count">−{change.deletions}</span></span>
+      {!change.countsUnknown && <span className="code-change-counts"><span className="code-add-count">+{change.additions}</span><span className="code-del-count">−{change.deletions}</span></span>}
     </li>)}</ul>
     {!!patches.length && <details className="response-turn-preview" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}>
       <summary>Preview this turn’s patches</summary>

@@ -12,7 +12,7 @@
     "test:cli": "pnpm --filter @prefill/cli test",
     "cli": "node prefill-cli/bin/prefill.mjs",
     "test:web": "node scripts/check-web.cjs",
-    "test:browser": "node scripts/check-suite.mjs && TEST_BUCKET=1 node prefill-ops/ops/suite/smoke.cjs",
+    "test:browser": "node scripts/check-suite.mjs && TEST_BUCKET=1 node prefill-ops/ops/suite/smoke.cjs && TEST_SHEETS_LOCAL=1 node scripts/check-sheets.cjs",
     "preview:db": "node scripts/preview-db.mjs",
     "dev": "pnpm preview:db && pnpm build:api && pnpm build && pnpm preview"
   }

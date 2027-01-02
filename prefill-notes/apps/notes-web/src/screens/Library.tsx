@@ -1,3 +1,5 @@
+import { noteRow, pageRow, pulseAfterMove, pulseReadingElement } from "../reading-motion";
+import { ChevronDown } from "../../../../../prefill-web/src/shared/ChevronDown";
 import { useState } from "react";
 import type { useNotes } from "../notes/store";
 import { pathOf } from "../notes/tree";
@@ -60,10 +62,10 @@ export function Library({
         <>
           <label className="block p-4">
             Create in
-            <select value={dest} onChange={(e) => setDest(e.target.value)}>
+            <span className="reading-select"><select value={dest} onChange={(e) => setDest(e.target.value)}>
               <option value="">Top level</option>
               {paths}
-            </select>
+            </select><ChevronDown /></span>
           </label>
           <button className="choice" onClick={() => pick(notes.createPage(dest))}>
             Blank note
@@ -108,6 +110,8 @@ export function Library({
             <button
               className="action primary"
               onClick={() => {
+                const selector = [...confirm.ids].reverse().map(noteRow).find((row) => document.querySelector(row));
+                if (selector) pulseReadingElement(selector, "trash");
                 trashed(notes.moveToTrash(confirm.ids, confirm.name));
                 close();
               }}
@@ -172,16 +176,17 @@ export function Library({
             </label>
             <label>
               Move to
-              <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <span className="reading-select"><select value={target} onChange={(e) => setTarget(e.target.value)}>
                 <option value="">Top level</option>
                 {paths}
-              </select>
+              </select><ChevronDown /></span>
             </label>
             <button className="action primary">Save changes</button>
           </form>
           <button
             className="choice"
             onClick={() => {
+              pulseReadingElement(pageRow(p.id), "star");
               notes.star(p.id);
               close();
             }}
@@ -192,7 +197,7 @@ export function Library({
             className="choice"
             onClick={() => {
               const id = notes.duplicatePage(p.id);
-              if (id) pick(id);
+              if (id) { pulseAfterMove(pageRow(id), "duplicate"); pick(id); }
             }}
           >
             Duplicate

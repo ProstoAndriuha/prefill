@@ -1,0 +1,232 @@
+
+@media print {
+  .suite {
+    height: auto;
+    display: block;
+    overflow: visible;
+    background: white;
+    color: black;
+  }
+  .suite .mast,
+  .suite .tools,
+  .suite .docoutline,
+  .suite .attachments button {
+    display: none;
+  }
+  .suite .paperdesk,
+  .suite article,
+  .suite .attachments {
+    display: block;
+    background: white;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    border: none;
+    max-height: none;
+    min-height: 0;
+    width: 100%;
+  }
+  .suite .attachments img {
+    max-height: 280px;
+  }
+}
+
+.suite .sheet-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+}
+.suite .sheet-actions {
+  border-top: var(--line);
+  border-bottom: 0;
+  background: var(--side);
+  padding-block: 1px;
+}
+@media (width < 60rem) {
+  .suite .sheet-actions {
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 4px 8px;
+    gap: 4px 8px;
+  }
+  .suite .sheet-actions select {
+    max-width: 128px;
+    min-height: 34px;
+    padding-block: 4px;
+  }
+  .suite .sheet-actions button {
+    min-height: 34px;
+    padding-block: 4px;
+  }
+  .suite .doc-tools {
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 4px 8px;
+    gap: 2px 4px;
+  }
+  .suite .doc-tools button[aria-label] {
+    min-height: 36px;
+    min-width: 36px;
+    padding: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .suite .doc-tools button:not([aria-label]) {
+    min-height: 36px;
+  }
+  .suite nav button {
+    min-height: 40px;
+  }
+}
+
+@keyframes upload-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* ── View-only shares ─────────────────────────────────────────────── */
+.suite .view-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 2px 6px;
+  border: var(--line);
+  font: 10.5px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.suite dialog .share-dialog {
+  font-size: 14px;
+}
+.suite dialog .share-dialog .share-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.suite .share-error {
+  background: var(--paper);
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ink) 45%, #b91c1c);
+  color: color-mix(in srgb, var(--ink) 55%, #b91c1c);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.suite .share-access {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.suite .share-access button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: var(--line);
+  background: var(--paper);
+  text-align: left;
+  white-space: normal;
+}
+.suite .share-access button[aria-checked="true"] {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--brand) 14%, var(--paper));
+}
+.suite .share-access button b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.suite .share-access button span {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.suite .share-create {
+  margin-top: 14px;
+}
+.suite .share-onlyme {
+  margin-top: 14px;
+}
+.suite .share-create .solid {
+  min-height: 40px;
+  padding: 8px 16px;
+}
+.suite .share-note {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.suite .share-link-block {
+  margin-top: 16px;
+}
+.suite .share-link-block label {
+  display: block;
+  margin-bottom: 5px;
+  font: 11px var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.suite .share-link-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.suite .share-link-row input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 9px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font: 11.5px var(--font-mono);
+}
+.suite .share-link-row button {
+  flex: none;
+  min-height: 38px;
+  padding: 8px 12px;
+}
+.suite .share-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.suite .share-row-actions button {
+  min-height: 36px;
+}
+.suite .share-expiry {
+  align-items: center;
+}
+.suite .share-expiry .share-note {
+  margin: 0;
+}
+.suite .share-expiry input {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 16px;
+}
+.suite .share-dialog button.danger {
+  color: color-mix(in srgb, var(--ink) 55%, #b91c1c);
+}
+.suite .share-dialog button.solid.danger {
+  background: color-mix(in srgb, var(--ink) 82%, #b91c1c);
+  color: var(--paper);
+}

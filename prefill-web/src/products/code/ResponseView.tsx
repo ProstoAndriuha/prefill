@@ -1,3 +1,4 @@
+import { burstOn } from "../../shared/celebrate";
 import { CodeIcon } from "./CodeIcon";
 import { activitySummary, toolCategory, toolLabel } from "./toolActivity";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -67,12 +68,27 @@ const ToolCard = memo(function ToolCard({ title, body, progress, status = "ok" }
     if (status === "error") setExpanded(true);
   }, [status]);
   const category = toolCategory(title);
+  const previous = useRef(status);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [completed, setCompleted] = useState(false);
+  useEffect(() => {
+    const finished = previous.current === "running" && status === "ok";
+    previous.current = status;
+    if (status !== "ok") setCompleted(false);
+    if (!finished) return;
+    setCompleted(true);
+    // Only celebrate explicit test summaries from a newly completed execution.
+    if (/\b[1-9]\d* (?:tests? )?passed\b|^# pass [1-9]\d*$/im.test(body) &&
+        !/\b[1-9]\d* (?:tests? )?failed\b|^# fail [1-9]|^FAIL\b/im.test(body)) {
+      burstOn(toggle.current?.querySelector("svg"), {count: 16, distance: 38, size: 4, colors: ["#27a86a", "#62c990", "#e6a740"]});
+    }
+  }, [status, body]);
   const lines = useMemo(() => body && status !== "running" ? body.trimEnd().split("\n").length : 0, [body, status]);
-  return <div className={`response-step response-tool-${status}`}>
+  return <div data-completed={completed || undefined} className={`response-step response-tool-${status}`}>
     {progress && <div className="response-progress-note"><MarkdownView text={progress} /></div>}
-    <button type="button" className="response-step-toggle" aria-expanded={expanded}
+    <button ref={toggle} type="button" className="response-step-toggle" aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}>
-      {status === "running" ? <span className="code-tool-activity" /> : <CodeIcon name={category.icon} size={15} />}
+      {status === "running" ? <span className="code-tool-activity" /> : <CodeIcon name={completed ? "check" : category.icon} size={15} />}
       <span className="response-step-name" title={title}>{status === "error" ? title : toolLabel(title, status === "running")}</span>
       {status === "error" ? <span className="response-failed">Failed</span>
         : !!lines && <span className="response-line-count">{lines} {lines === 1 ? "line" : "lines"}</span>}
